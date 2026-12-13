@@ -2,6 +2,7 @@
 FaceTime-native AI Impostor host built on Python 3.12+, FastAPI, LiveKit, and Chert APIs.
 
 ## Folder Ownership
+- `/app`: FastAPI entrypoint and shared settings; mounts each package's `router` (`CHE-19`)
 - `/game`: Plain-code Impostor state machine, word-pair selection, narrator script (`CHE-11`, `CHE-16`)
 - `/facetime`: LiveKit BYOR room/agent, TTS narration, fixed-order clue capture, winner camera frame (`CHE-7`)
 - `/imessage`: Chert `/api/v1` webhooks, private word DMs, anonymous voting, end-game recap (`CHE-6`)
