@@ -26,6 +26,18 @@ curl localhost:8000/healthz
 {"status": "ok", "modules": {"imessage": false, "facetime": false}}
 ```
 
+## Run the FaceTime agent
+
+Needs the three `LIVEKIT_*` values and the Chert CLI (`npm install -g @trychert/facetime@0.1.0-beta.22`, then `chert login` once).
+
+```sh
+python -m facetime.agent dev                          # terminal 1
+chert setup --env-file .env --project <CHERT_PROJECT_ID>   # terminal 2, once
+chert doctor --agent chert-imposter-host && chert dev      # terminal 2
+```
+
+Then FaceTime the line. Restart both terminals after changing agent code.
+
 ## Test
 
 ```sh
