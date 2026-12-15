@@ -13,6 +13,7 @@ class Settings(BaseModel):
     chert_tenant_slug: str = ""
     chert_signing_secret: str = ""
     chert_phone_number: str = ""
+    chert_project_id: str = ""
     chert_facetime_api_key: str = ""
     chert_facetime_line_id: str = ""
     livekit_url: str = ""
