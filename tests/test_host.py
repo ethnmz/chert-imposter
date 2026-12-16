@@ -1,0 +1,96 @@
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
+
+import pytest
+
+import game
+from facetime import camera
+from facetime.host import ask, play, welcome
+from facetime.question import interrogator
+
+
+@pytest.mark.asyncio
+async def test_fallback():
+    call = AsyncMock()
+    call.receive.side_effect = [TimeoutError, "  chewy "]
+    assert await ask(call, "A", "clue", "Ready?", True) == ("chewy", "text")
+    call.receive.assert_awaited_with("A", "clue", "text")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content,player", [("[1,2]", "Ben"), ("[-1,0]", "Ana"), ("invalid", "Ana")])
+async def test_neutral_question(content, player):
+    create = AsyncMock(return_value=NS(content=[NS(text=content)]))
+    choose = interrogator(NS(messages=NS(create=create)), "test")
+    name, prompt = await choose([("Ana", "red"), ("Ben", "crunchy")])
+    assert name == player and prompt.endswith("?")
+    assert "Ana" not in str(create.call_args)
+
+
+@pytest.mark.asyncio
+async def test_camera_cleanup(monkeypatch):
+    result = NS(outcome="crew_wins", game_number=2, accused=["Ben"])
+    frame = camera.card(result)
+    assert (frame.width, frame.height) == (960, 540)
+    participant = AsyncMock()
+    participant.publish_track.return_value = NS(sid="camera")
+    monkeypatch.setattr(camera.asyncio, "sleep", AsyncMock(side_effect=RuntimeError))
+    with pytest.raises(RuntimeError):
+        await camera.show_winner(NS(local_participant=participant), result)
+    participant.unpublish_track.assert_awaited_once_with("camera")
+
+
+@pytest.mark.skipif(not hasattr(game, "Game"), reason="requires CHE-17 draft or merged Game")
+@pytest.mark.asyncio
+async def test_two_rounds():
+    state = game.Game()
+    call = AsyncMock()
+    call.receive.side_effect = ["Ana", "yes", "Ben", "yes", "Cy", "yes"]
+    assert await welcome(state, call, 3)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    for name in state.players:
+        state.confirm_word(name)
+    first = list(state.order)
+
+    def reply(player, kind, source):
+        if kind == "decision":
+            return "Another round" if state.round == 1 else "Guess the Impostor"
+        if kind == "vote":
+            return "Ana" if player != "Ana" else "Ben"
+        return "cool" if kind == "clue" else "summer"
+
+    call.receive.side_effect = reply
+    timer = AsyncMock()
+    choose = AsyncMock(return_value=("Ana", "Why cool?"))
+    result = await play(state, call, choose, sleep=timer)
+    timer.assert_awaited_once_with(30)
+    assert state.order == first[1:] + first[:1]
+    assert len(result.votes) == 3 and len(result.interrogations) == 2
+    assert len(result.clues) == 6
+    assert "summer" in call.say.await_args.args[0]
+    assert "Mint" in call.say.await_args.args[0]
+
+
+@pytest.mark.skipif(not hasattr(game, "Game"), reason="requires CHE-17")
+@pytest.mark.asyncio
+async def test_all_voice_and_text_missing():
+    state = game.Game()
+    for name in ["Ana", "Ben", "Cy"]:
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    call = AsyncMock()
+    call.receive.return_value = None
+    choose = AsyncMock()
+    result = await play(state, call, choose, sleep=AsyncMock())
+    choose.assert_not_awaited()
+    assert result.votes == {}
+    assert all(c["source"] == "skipped" for c in result.clues)
+
+
+@pytest.mark.asyncio
+async def test_timeout_question():
+    create = AsyncMock(side_effect=TimeoutError)
+    choose = interrogator(NS(messages=NS(create=create)), "test")
+    name, prompt = await choose([("Ana", "crunchy"), ("Ben", "red")])
+    assert name == "Ben" and "red" in prompt
