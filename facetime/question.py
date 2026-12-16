@@ -5,9 +5,9 @@ import json
 from anthropic import APIError
 
 PROMPTS = (
-    "What made you think of that clue?",
-    "Can you describe a situation where that fits?",
-    "What detail connects your clue to the category?",
+    "what made you think of that clue?",
+    "can you describe a situation where that fits?",
+    "what detail connects your clue to the category?",
 )
 
 
@@ -20,8 +20,10 @@ def interrogator(client, model):
         style = 0
         try:
             response = await asyncio.wait_for(client.messages.create(
-                model=model, max_tokens=100,
-                output_config={"format": {"type": "json_schema", "schema": {
+                # Current models think before answering and thinking counts toward
+                # max_tokens, so leave room for it; low effort keeps latency short.
+                model=model, max_tokens=1024,
+                output_config={"effort": "low", "format": {"type": "json_schema", "schema": {
                     "type": "object",
                     "properties": {
                         "clue": {"type": "integer"},
@@ -37,11 +39,15 @@ def interrogator(client, model):
                     "clues": [text[:150] for _, text in clues], "questions": PROMPTS,
                 })}],
             ), 5)
-            selection = json.loads(response.content[0].text)
+            if response.stop_reason != "end_turn":
+                raise ValueError(response.stop_reason)
+            text = next(b.text for b in response.content if b.type == "text")
+            selection = json.loads(text)
             i, j = selection["clue"], selection["question"]
             if type(i) is int and type(j) is int and 0 <= i < len(clues) and 0 <= j < len(PROMPTS):
                 index, style = i, j
-        except (APIError, TimeoutError, LookupError, AttributeError, TypeError, ValueError):
+        except (APIError, TimeoutError, LookupError, AttributeError, TypeError, ValueError,
+                StopIteration):
             pass
         player, _ = clues[index]
         return player, f"{player}, {PROMPTS[style]}"

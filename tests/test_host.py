@@ -26,11 +26,30 @@ async def test_fallback():
     ('{}', "Ana"), ("invalid", "Ana"),
 ])
 async def test_neutral_question(content, player):
-    create = AsyncMock(return_value=NS(content=[NS(text=content)]))
+    reply = NS(stop_reason="end_turn", content=[NS(type="text", text=content)])
+    create = AsyncMock(return_value=reply)
     choose = interrogator(NS(messages=NS(create=create)), "test")
     name, prompt = await choose([("Ana", "red"), ("Ben", "crunchy")])
     assert name == player and prompt.endswith("?")
     assert "Ana" not in str(create.call_args)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply,player", [
+    # Thinking precedes the answer on current models.
+    (NS(stop_reason="end_turn", content=[NS(type="thinking", thinking=""),
+                                         NS(type="text", text='{"clue":1,"question":0}')]), "Ben"),
+    # Thinking used the whole budget: no text block, fall back.
+    (NS(stop_reason="max_tokens", content=[NS(type="thinking", thinking="")]), "Ana"),
+    (NS(stop_reason="refusal", content=[]), "Ana"),
+])
+async def test_question_skips_thinking(reply, player):
+    create = AsyncMock(return_value=reply)
+    choose = interrogator(NS(messages=NS(create=create)), "test")
+    name, prompt = await choose([("Ana", "red"), ("Ben", "crunchy")])
+    assert name == player and prompt.startswith(f"{player}, ") and prompt[len(player) + 2].islower()
+    kwargs = create.call_args.kwargs
+    assert kwargs["max_tokens"] >= 1024 and kwargs["output_config"]["effort"] == "low"
 
 
 @pytest.mark.asyncio
