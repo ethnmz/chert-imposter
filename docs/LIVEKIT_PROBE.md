@@ -1,0 +1,47 @@
+# Isolated LiveKit audio test
+
+Run from the diagnostics branch with its virtual environment active. This
+uses LiveKit Cloud and paid inference. It never starts Chert or calls a phone.
+Provide a synthetic mono PCM16 WAV at 16 kHz, at most 10 seconds long.
+Use a spoken question followed by a short silence. Keep the WAV and credentials
+outside Git. Use a fresh shell without other LiveKit credentials.
+
+```powershell
+$envFile = "$env:LOCALAPPDATA\ChertImposter\.env"
+python tools/livekit_probe.py sample16.wav $envFile
+python tools/livekit_probe.py sample16.wav $envFile --switch
+```
+
+The baseline worker pins its first input. The experimental worker only
+accepts a random matching probe room and switches the session input between
+two known synthetic peers through RoomIO.set_participant. Both modes inject
+a readiness flag into that temporary room. A client checks audio amplitude,
+not words or meaning. The harness drains readers, closes client audio and
+connections, waits for worker departure, removes its own room and stops the
+worker. Check the Python exit code and the final completion message.
+
+## December 16 observations
+
+One run timed out waiting for greeting audio and removed its room.
+The next baseline run measured 734 ms to greeting audio, no reply to peer
+2 and a reply to peer 0. The switch experiment measured 703 ms to greeting
+audio and responses after approximately 636 ms for peer 2 and 2621 ms for
+peer 0, relative to estimated sample end. Both completed runs exited 0.
+A separate check found no remaining probe rooms or worker processes.
+These single runs do not estimate typical latency or measure FaceTime.
+
+## Routing decision pending phone testing
+
+* **Separate tracks with verified bindings.** Select the expected participant
+  before prompting. Discard late recognition events on turn changes. Require
+  a new binding after a disconnect. A track alone is not a player's name.
+* **Mixed feed.** Retain the existing input. Use directed speaking turns and
+  confirmation. If attribution is uncertain, request a verified text response
+  for clues or votes. Loudness and a spoken name do not authenticate a voter.
+* **Overlapping or unknown feeds.** Repeat the prompt or fall back to text.
+  Automatic loudest-speaker switching can truncate the first words and
+  follow interruptions. Parallel transcription would need per-track cost,
+  privacy and duplicate-audio checks first.
+
+The experiment does not change the default worker's routing. Do not enable
+the test metadata control for production calls.

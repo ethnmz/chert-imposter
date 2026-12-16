@@ -39,6 +39,10 @@ server = AgentServer()
 
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: JobContext) -> None:
+    await start_session(ctx)
+
+
+async def start_session(ctx: JobContext) -> AgentSession:
     # Join at once. `chert dev` keeps a waiting room with the agent already in it.
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
 
@@ -72,6 +76,7 @@ async def entrypoint(ctx: JobContext) -> None:
         stop_greeting()
 
     ctx.add_shutdown_callback(on_shutdown)
+    return session
 
 
 if __name__ == "__main__":
