@@ -53,10 +53,20 @@ after edits and restart both. Do not upload raw logs.
    to first audible response on the phone. Report median and range.
 4. Repeat in reverse order, overlap two voices, mute one, then leave and
    rejoin. Compare remote peers and active speakers. This worker listens
-   to the first caller only. One mixed feed cannot identify human speakers
-   by peer ID. Separate feeds could leave others unheard. A repeated name
-   alone does not prove attribution.
+   to the first caller only. Chert documents one `chert-bridge-<call id>`
+   participant per call, so expect `peak_peers=1` and `subscribed_audio=1`
+   at every group size. Any other count is a finding to report to Chert.
+   One mixed feed cannot identify human speakers by peer ID. A repeated
+   name alone does not prove attribution.
 5. Repeat at 4, 5 and 8 humans and larger groups if available. Log each run.
+6. Winner card (CHE-20, only once the host is wired in): on a FaceTime
+   Video call, check whether a camera track the agent publishes mid-call
+   replaces the line's default picture. Chert's examples publish video from
+   the start; a late track is untested.
+
+Before the call: agree the slot with Ethan, run `chert doctor` and stop if
+it names another holder (`line_in_use`) or a call in progress
+(`line_in_call`). Use `--minutes` so the line is released automatically.
 
 | Humans + host | Join | Greeting | Correct replies / attempts by alias | Audible delay | Peak peers / tracks | Overlap, drop, attribution |
 |---|---|---|---|---|---|---|

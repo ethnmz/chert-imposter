@@ -30,6 +30,27 @@ peer 0, relative to estimated sample end. Both completed runs exited 0.
 A separate check found no remaining probe rooms or worker processes.
 These single runs do not estimate typical latency or measure FaceTime.
 
+Reruns later on December 16 (synthetic SAPI sample, current branch head)
+both exited 0, printed `probe complete`, deleted their room and left no
+worker process. Baseline: 828 ms to greeting audio, no reply to peer 2,
+reply to peer 0 at 2543 ms. Switch: 656 ms to greeting audio, replies at
+917 ms (peer 2) and 730 ms (peer 0). Still single runs.
+
+## What Chert documents about the call's audio
+
+The Chert CLI developer guide (0.1.0-beta.22, section 7.3 and limits)
+states that the caller arrives as **one** LiveKit participant named
+`chert-bridge-<call id>`, that the service takes audio only from the one
+participant publishing audio (the agent), that a second audio publisher
+ends the call (`several_audio`), and that rooms hold two participants.
+So a FaceTime call, group or not, should reach the agent as a single mixed
+feed from the bridge. Pinning input to the first participant matches that.
+The multi-peer probe rooms above do not model FaceTime, and the switch
+experiment has no second bridge to switch to. Phone testing must confirm
+that a group call added through Add People still arrives as one bridge
+participant carrying every human's audio; Chert only documents audio-only
+testing with two participants.
+
 ## Routing decision pending phone testing
 
 * **Separate tracks with verified bindings.** Select the expected participant
