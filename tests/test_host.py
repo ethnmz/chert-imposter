@@ -18,7 +18,13 @@ async def test_fallback():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("content,player", [("[1,2]", "Ben"), ("[-1,0]", "Ana"), ("invalid", "Ana")])
+@pytest.mark.parametrize("content,player", [
+    ('{"clue":1,"question":2}', "Ben"),
+    ('{"clue":-1,"question":0}', "Ana"),
+    ('{"clue":true,"question":1}', "Ana"),
+    ('{"clue":1,"question":99}', "Ana"),
+    ('{}', "Ana"), ("invalid", "Ana"),
+])
 async def test_neutral_question(content, player):
     create = AsyncMock(return_value=NS(content=[NS(text=content)]))
     choose = interrogator(NS(messages=NS(create=create)), "test")
@@ -93,4 +99,25 @@ async def test_timeout_question():
     create = AsyncMock(side_effect=TimeoutError)
     choose = interrogator(NS(messages=NS(create=create)), "test")
     name, prompt = await choose([("Ana", "crunchy"), ("Ben", "red")])
-    assert name == "Ben" and "red" in prompt
+    assert name == "Ben" and "red" not in prompt
+
+
+@pytest.mark.skipif(not hasattr(game, "Game"), reason="requires CHE-17")
+@pytest.mark.asyncio
+async def test_drop_while_waiting_for_clue():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    call = AsyncMock()
+
+    def drop(player, kind, source):
+        state.remove_player(player)
+        return "late"
+
+    call.receive.side_effect = drop
+    result = await play(state, call, AsyncMock())
+    assert result.clues == []
+    assert result.outcome in ("impostor_left", "not_enough_players")
+    call.receive.assert_awaited_once()

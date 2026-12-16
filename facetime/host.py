@@ -86,6 +86,8 @@ async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *
         while game.phase == Phase.CLUES:
             player = game.current_speaker
             clue, source = await ask(call, player, "clue", f"{player}, your clue?", True)
+            if game.phase != Phase.CLUES or player != game.current_speaker:
+                continue
             if clue:
                 game.record_clue(player, clue, source=source)
             else:
@@ -96,9 +98,12 @@ async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *
                  if c["round"] == game.round and c["text"] and c["player"] in game.players]
         if clues:
             player, question = await choose_question(clues)
-            answer, _ = await ask(call, player, "explanation", question)
-            if answer:
-                game.record_interrogation(player, question, answer)
+            if game.phase == Phase.INTERROGATION and player in game.players:
+                answer, _ = await ask(call, player, "explanation", question)
+                if answer and game.phase == Phase.INTERROGATION and player in game.players:
+                    game.record_interrogation(player, question, answer)
+        if game.phase != Phase.INTERROGATION:
+            break
         game.end_interrogation()
         for player in list(game.players):
             if game.phase != Phase.DECISION:
@@ -107,7 +112,7 @@ async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *
                                   f"{player}, another round or guess the Impostor?")
             choice = {"another round": Choice.CONTINUE, "guess the impostor": Choice.VOTE}
             key = (answer or "").casefold().strip(".!?")
-            if key in choice:
+            if game.phase == Phase.DECISION and player in game.players and key in choice:
                 game.record_decision(player, choice[key])
         if game.phase == Phase.DECISION:
             game.close_decision()
@@ -125,7 +130,7 @@ async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *
             for _ in range(2):
                 vote, _ = await ask(call, player, "vote",
                                     f"{player}, say one player's name for your vote.", True)
-                if not vote:
+                if not vote or game.phase != Phase.VOTING or player not in game.players:
                     break
                 try:
                     game.record_vote(player, vote.rstrip(".!?"))
@@ -136,12 +141,9 @@ async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *
             game.close_voting()
     if game.phase != Phase.REVEAL:
         raise ValueError("Expected confirmed words or a resumed game")
-    if room is None:
-        await call.say(reveal(game.result))
-    else:
+    await call.say(reveal(game.result))
+    if room is not None:
         from facetime.camera import show_winner
 
-        # Reveal by voice before showing a result, even on audio-only calls.
-        await call.say(reveal(game.result))
         await show_winner(room, game.result)
     return game.result
