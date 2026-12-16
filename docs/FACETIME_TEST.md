@@ -1,0 +1,68 @@
+# FaceTime feasibility check (Part of CHE-7)
+
+## Evidence as of December 16
+
+Ethan reported two direct video calls on December 15. Both answered in
+0.1 s, then ended after about 16 s without a greeting. Doctor's 2.3 s
+test join was a different measurement. PR #5 starts audio before waiting
+for readiness. No successful post-fix call, group size or audio delay
+has been measured here yet.
+
+[Apple's iPhone guide](https://support.apple.com/guide/iphone/iph405ab67de/ios)
+lists 32 total participants. This is neither a Chert guarantee nor a
+measured host capacity. The product targets 4–8 players. A successful
+size is a lower bound. Record the first repeatable failure separately
+and rule out line, network and device problems before asserting a limit.
+
+## Windows PowerShell 5.1
+
+Use the private local runtime, outside OneDrive (see Chert docs/WINDOWS.md).
+From the repository in each terminal, after preparing a local facetime copy:
+
+```powershell
+$env:Path = "$env:LOCALAPPDATA\ChertImposter;$PWD\.venv\Scripts;$env:Path"
+Set-Location "$env:LOCALAPPDATA\ChertImposter"
+```
+
+Fill only LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET in the
+local runtime .env. Keep the template's project ID and agent name.
+In terminal 1 run `python -m facetime.agent dev`. In terminal 2:
+
+```powershell
+chert.cmd login
+$project = ((Get-Content .env | Where-Object { $_ -match '^CHERT_PROJECT_ID=' }) -split '=',2)[1]
+chert.cmd setup --env-file .env --project $project
+if ($LASTEXITCODE -eq 0) { chert.cmd doctor --agent chert-imposter-host }
+if ($LASTEXITCODE -eq 0) { chert.cmd dev --agent chert-imposter-host --minutes 15 }
+```
+
+Coordinate exclusive use with Ethan first. Never take over a busy line.
+Stop dev with Ctrl+C before stopping the worker. Refresh the local copy
+after edits and restart both. Do not upload raw logs.
+
+## iPhone test
+
+1. With consenting testers, make a direct FaceTime Video call to the
+   project line listed in CHE-7. Check that the greeting is audible,
+   say a test alias and ask the host to repeat it. Hang up.
+2. Start a fresh FaceTime Video call with three humans on separate devices.
+   Tap the participant count, Add People, enter the same line and invite it.
+   Record the join outcome and whether everyone hears the greeting.
+3. Each tester in turn says a different alias and asks for it back three
+   times. Have each listener confirm the correct reply. Time end of speech
+   to first audible response on the phone. Report median and range.
+4. Repeat in reverse order, overlap two voices, mute one, then leave and
+   rejoin. Compare remote peers and active speakers. This worker listens
+   to the first caller only. One mixed feed cannot identify human speakers
+   by peer ID. Separate feeds could leave others unheard. A repeated name
+   alone does not prove attribution.
+5. Repeat at 4, 5 and 8 humans and larger groups if available. Log each run.
+
+| Humans + host | Join | Greeting | Correct replies / attempts by alias | Audible delay | Peak peers / tracks | Overlap, drop, attribution |
+|---|---|---|---|---|---|---|
+
+bridge_observed_ms starts after worker connection and can include idle
+time. bridge_to_speaking_ms measures observed ready to first SDK speaking
+state. Pre-existing readiness can understate it. turn_gap_ms measures
+user speech end to the next agent speaking state. Neither measures phone
+playout or guarantees that a response matched the speaker.

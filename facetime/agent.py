@@ -12,6 +12,7 @@ import os
 from dotenv import load_dotenv
 from livekit.agents import Agent, AgentServer, AgentSession, AutoSubscribe, JobContext, cli, room_io
 
+from facetime.diagnostics import observe
 from facetime.greet import greet_on_bridge_ready
 
 load_dotenv()
@@ -41,13 +42,15 @@ async def entrypoint(ctx: JobContext) -> None:
     # Join at once. `chert dev` keeps a waiting room with the agent already in it.
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
 
+    session = AgentSession(stt=STT_MODEL, llm=LLM_MODEL, tts=TTS_MODEL)
+    ctx.add_shutdown_callback(observe(ctx.room, session))
+
     # Don't open the (paid) model session until a caller is in the room. Doctor
     # test jobs may end without one.
     caller = await ctx.wait_for_participant()
 
     # Start the session now, before Chert's ready signal: it publishes the agent's
     # one audio track, and the FaceTime bridge only reports ready once it's there.
-    session = AgentSession(stt=STT_MODEL, llm=LLM_MODEL, tts=TTS_MODEL)
     await session.start(
         agent=Agent(instructions=INSTRUCTIONS),
         room=ctx.room,
