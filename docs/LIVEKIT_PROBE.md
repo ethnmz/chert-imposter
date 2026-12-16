@@ -66,3 +66,20 @@ testing with two participants.
 
 The experiment does not change the default worker's routing. Do not enable
 the test metadata control for production calls.
+
+## Bridge binding (December 16, later)
+
+The worker now binds its voice input to the participant whose identity
+starts with `chert-bridge-` (facetime/bridge.py), as `chert guide agent`
+documents, instead of the first participant to join. An observer or test
+client joining first can no longer capture the session. The probe sets
+`CHERT_BRIDGE_PREFIX=tester` so its synthetic peers still bind.
+
+Two baseline runs on this change. Run 1 bound and subscribed tester0 but
+timed out waiting for greeting audio (12 s), then cleaned up its room;
+exit 1 from the timeout, not teardown. Run 2 exited 0: 640 ms to greeting
+audio, no reply to the unbound peer 2, reply to peer 0 at 511 ms after
+sample end, room deleted, no worker left. Greeting timeouts have now
+occurred in 2 of the recorded probe runs with no worker error logged.
+On a real call Chert ends the call 10 s after bridge_ready without audio
+(remote_audio_timeout), so phone tests must record any silent greeting.

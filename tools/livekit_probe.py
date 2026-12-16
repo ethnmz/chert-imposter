@@ -71,7 +71,7 @@ async def main():
         stderr=subprocess.STDOUT,
         cwd=Path(__file__).resolve().parents[1],
         stdin=subprocess.DEVNULL,
-        env=dict(os.environ, AGENT_NAME=name, PYTHONUNBUFFERED="1"),
+        env=dict(os.environ, AGENT_NAME=name, CHERT_BRIDGE_PREFIX="tester", PYTHONUNBUFFERED="1"),
     )
     registered = asyncio.Event()
 
