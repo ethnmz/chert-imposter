@@ -6,3 +6,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 *.egg-info/
+
+# Local game data: holds players' phone numbers
+players.json
+game.json
