@@ -7,11 +7,14 @@ Run (terminal 1):  python -m facetime.agent dev
 Then (terminal 2): chert doctor && chert dev
 """
 
+import logging
 import os
 
 from dotenv import load_dotenv
 from livekit.agents import Agent, AgentServer, AgentSession, AutoSubscribe, JobContext, cli, room_io
 
+from facetime.bridge import RoomClosed, wait_for_bridge
+from facetime.diagnostics import observe
 from facetime.greet import greet_on_bridge_ready
 
 load_dotenv()
@@ -33,21 +36,34 @@ INSTRUCTIONS = (
     "person, repeat back their name, and keep every reply to one short sentence."
 )
 
+log = logging.getLogger("facetime.agent")
+
 server = AgentServer()
 
 
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: JobContext) -> None:
+    try:
+        await start_session(ctx)
+    except RoomClosed:
+        # Chert recycles the waiting room every few minutes. Nothing to do.
+        log.info("waiting room closed before a caller joined")
+
+
+async def start_session(ctx: JobContext) -> AgentSession:
     # Join at once. `chert dev` keeps a waiting room with the agent already in it.
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
 
-    # Don't open the (paid) model session until a caller is in the room. Doctor
-    # test jobs may end without one.
-    caller = await ctx.wait_for_participant()
+    session = AgentSession(stt=STT_MODEL, llm=LLM_MODEL, tts=TTS_MODEL)
+    ctx.add_shutdown_callback(observe(ctx.room, session))
+
+    # Don't open the (paid) model session until the FaceTime bridge is in the
+    # room. Doctor test jobs may end without one. Bind to the bridge itself, not
+    # the first participant: every person on the call arrives through it.
+    caller = await wait_for_bridge(ctx.room)
 
     # Start the session now, before Chert's ready signal: it publishes the agent's
     # one audio track, and the FaceTime bridge only reports ready once it's there.
-    session = AgentSession(stt=STT_MODEL, llm=LLM_MODEL, tts=TTS_MODEL)
     await session.start(
         agent=Agent(instructions=INSTRUCTIONS),
         room=ctx.room,
@@ -69,6 +85,7 @@ async def entrypoint(ctx: JobContext) -> None:
         stop_greeting()
 
     ctx.add_shutdown_callback(on_shutdown)
+    return session
 
 
 if __name__ == "__main__":

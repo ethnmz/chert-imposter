@@ -33,6 +33,8 @@ def greet_on_bridge_ready(room: Any, greet: Callable[[], Any]) -> Callable[[], N
 
     def stop() -> None:
         nonlocal done
+        if done:
+            return
         done = True
         room.off(METADATA_CHANGED, check)
 
