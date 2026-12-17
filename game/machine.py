@@ -28,6 +28,12 @@ MAX_PLAYERS = 8
 DISCUSSION_SECONDS = 30  # the host runs the timer, then calls end_discussion()
 
 
+def name_key(name: str) -> str:
+    """Compare names ignoring case and all whitespace: speech-to-text may hear
+    "Mary Jane" as "maryjane" or "Mary  Jane"."""
+    return "".join(name.split()).casefold()
+
+
 class GameError(Exception):
     """An action that is not allowed in the current state. The state is unchanged."""
 
@@ -154,14 +160,15 @@ class Game:
     def start_game(self, pair: WordPair) -> None:
         """Deal a new game. Also used for "play again" after a reveal."""
         self._require(Phase.LOBBY, Phase.REVEAL)
+        # Check everything before changing anything, so a GameError leaves the state as it was.
+        if len(self.players) + len(self.waiting) < MIN_PLAYERS:
+            raise GameError(f"Need at least {MIN_PLAYERS} players.")
+        if name_key(pair.common) == name_key(pair.odd):
+            raise GameError("The two words must be different.")
         for name in self.waiting:
             self.players.append(name)
             self.scores.setdefault(name, 0)
         self.waiting = []
-        if len(self.players) < MIN_PLAYERS:
-            raise GameError(f"Need at least {MIN_PLAYERS} players.")
-        if pair.common.strip().lower() == pair.odd.strip().lower():
-            raise GameError("The two words must be different.")
 
         self.game_number += 1
         self.pair = pair
@@ -329,8 +336,8 @@ class Game:
 
     @staticmethod
     def _find(name: str, names: list[str]) -> str | None:
-        key = name.strip().lower()
-        return next((n for n in names if n.lower() == key), None)
+        key = name_key(name)
+        return next((n for n in names if name_key(n) == key), None)
 
     def _player(self, name: str) -> str:
         """Match a spoken or typed name to a player, ignoring case and spaces."""

@@ -575,3 +575,51 @@ def test_restored_game_plays_on_to_the_same_result():
         vote_all_for(g, g.impostor, crew(g)[0])
     assert restored.result == game.result
     assert Game.from_dict(restored.to_dict()).result == game.result
+
+
+# ---- review fixes (Aditri) -------------------------------------------------
+
+
+def test_failed_start_game_leaves_waiting_players_waiting():
+    game = at_voting()
+    game.add_player("Eve")
+    vote_all_for(game, crew(game)[0], crew(game)[1])
+    assert game.phase is Phase.REVEAL
+    before = game.to_dict()
+    with pytest.raises(GameError):
+        game.start_game(WordPair(category="Candy", common="Twix", odd=" twix "))
+    assert game.to_dict() == before
+    assert game.waiting == ["Eve"]
+
+
+def test_failed_start_game_for_too_few_players_changes_nothing():
+    game = lobby(["Ana", "Ben"])
+    before = game.to_dict()
+    with pytest.raises(GameError):
+        game.start_game(PAIR)
+    assert game.to_dict() == before
+
+
+def test_waiting_players_count_toward_the_minimum():
+    game = at_voting(["Ana", "Ben", "Cy"])
+    game.add_player("Di")
+    game.close_voting()
+    game.remove_player(next(p for p in game.players if p != game.impostor))
+    game.remove_player(next(p for p in game.players if p != game.impostor))
+    assert len(game.players) == 1 and game.waiting == ["Di"]
+    survivor = game.players[0]
+    with pytest.raises(GameError):
+        game.start_game(PAIR)
+    game.add_player("Eve")  # joins during the reveal, so straight into the roster
+    game.start_game(PAIR)
+    assert game.players == [survivor, "Eve", "Di"] and game.waiting == []
+
+
+def test_names_match_ignoring_inner_whitespace():
+    game = lobby(["Mary Jane", "Ben", "Cy"])
+    game.start_game(PAIR)
+    game.confirm_word("maryjane")
+    game.confirm_word("MARY   JANE")
+    assert game.confirmed == {"Mary Jane"}
+    with pytest.raises(GameError):
+        game.add_player("MaryJane")
