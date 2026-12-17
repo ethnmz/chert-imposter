@@ -32,6 +32,23 @@ the v1 game flow in [PRD.md](PRD.md). Mark each step pass or fail and note what 
 | 8 | A second game starts in the same call | | |
 | 8 | Host leaves without ending the call | | |
 
+## Game rules (CHE-11, CHE-16)
+
+These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](EDGE_CASES.md). Most need someone to play badly on purpose, so pick who does what before the call. Rows marked † need #11 merged.
+
+| Step | How to trigger it | Pass? | Notes |
+|------|-------------------|-------|-------|
+| Round cap † | Choose "another round" after rounds 1 and 2. After round 3 the host says it was the last round and starts the timer without asking. | | |
+| Majority on a split | 2 say "another round", 2 say "guess". The group votes (a tie means vote). | | |
+| Self-vote | One player votes for themselves. The host refuses and asks again. | | |
+| Tied vote | Split the votes 2 and 2. The reveal names the tie, and the Impostor wins. | | |
+| No interrogation leaks | Over the whole game, no question from the host says either secret word. | | |
+| Secret word as a clue | Someone says their own word as a clue. The host accepts it without comment. | | |
+| Late "ok" text | Reply "ok" to the word text after clues have started. It isn't taken as a clue. | | |
+| Player drops mid-round | A non-speaker hangs up during clues. Their turn is skipped, and the game goes on with 3. | | |
+| Text that can't be delivered † | Only if it happens: that player sits out this game and plays the next. The host says so. | | |
+| Play again | Second game: new words, new Impostor pick, and scores carry over. | | |
+
 ## Record
 
 - Date and players:
