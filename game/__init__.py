@@ -11,6 +11,7 @@ from game.machine import (
     Phase,
     Result,
     WordPair,
+    name_key,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "Phase",
     "Result",
     "WordPair",
+    "name_key",
 ]
