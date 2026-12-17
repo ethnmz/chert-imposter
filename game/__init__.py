@@ -1,4 +1,4 @@
-"""Plain-code Impostor game state machine and narrator script."""
+"""Plain-code Impostor game state machine, word pairs (game.words) and host script (game.script)."""
 
 from game.machine import (
     DISCUSSION_SECONDS,
