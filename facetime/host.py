@@ -1,8 +1,15 @@
-"""Transport-independent host for the CHE-17 Game interface (PR #4)."""
+"""Transport-independent host for the CHE-17 Game interface (PR #4).
+
+Every change to the game goes through `act(fn)`, which applies `fn(game)`.
+Pass `GameSession.run` (CHE-19, PR #6) so the host and iMessage replies share
+one serialized, saved owner. Each change re-checks its phase inside `act`,
+so a text that lands mid-prompt can't make the host write to a stale phase.
+Reading `game.phase` and friends directly is fine.
+"""
 import asyncio
 from typing import Protocol, TYPE_CHECKING
 
-from facetime.answers import confirmed, decision, roster_name, spoken_name
+from facetime.answers import confirmed, decision, player_count, roster_name, spoken_name
 
 if TYPE_CHECKING:
     from game import Game
@@ -16,6 +23,13 @@ class Call(Protocol):
     async def receive(self, player: str | None, kind: str, source: str) -> str | None:
         """Return only a verified player's answer, or None on ambiguous audio."""
         ...
+
+
+def direct(game):
+    """Default `act` for a game with no other writer (tests, rehearsals)."""
+    async def act(fn):
+        return fn(game)
+    return act
 
 
 async def ask(call, player, kind, prompt, fallback=False):
@@ -32,15 +46,32 @@ async def ask(call, player, kind, prompt, fallback=False):
     return None, None
 
 
-async def welcome(game: "Game", call: Call, count: int):
+async def ask_count(call, low, high, tries=3):
+    """The host can't count people on one mixed feed, so it asks."""
+    for _ in range(tries):
+        heard, _ = await ask(call, None, "count", f"How many people are playing? {low} to {high}.")
+        count = player_count(heard)
+        if count is not None and low <= count <= high:
+            return count
+        await call.say(f"Sorry, I need a number from {low} to {high}.")
+    return None
+
+
+async def welcome(game: "Game", call: Call, count: int | None = None, act=None):
+    """Greet, get the player count if not given, then confirm each name."""
     from game import MIN_PLAYERS, MAX_PLAYERS, GameError
 
-    if not MIN_PLAYERS <= count <= MAX_PLAYERS:
+    act = act or direct(game)
+    if count is not None and not MIN_PLAYERS <= count <= MAX_PLAYERS:
         raise ValueError("Unsupported group size")
     await call.say("Hi, I'm your Impostor host! I hear everyone on one line, "
-                   "so please talk one at a time. Let's get your names.")
+                   "so please talk one at a time.")
+    if count is None:
+        count = await ask_count(call, MIN_PLAYERS, MAX_PLAYERS)
+        if count is None:
+            return False
     for _ in range(count * 2):
-        heard, _ = await ask(call, None, "name", "Next player, say your first name.")
+        heard, _ = await ask(call, None, "name", "Next player, say: my name is, and then your name.")
         name = spoken_name(heard)
         if not name or len(name) > 32:
             continue
@@ -49,7 +80,7 @@ async def welcome(game: "Game", call: Call, count: int):
             await call.say("No problem, let's try that again.")
             continue
         try:
-            game.add_player(name)
+            await act(lambda g: g.add_player(name))
         except GameError:
             await call.say("Try a different short name.")
             continue
@@ -82,21 +113,35 @@ def reveal(result):
             f"{result_title(result)} Scores, {scores}.")
 
 
-async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *, room=None):
-    """Run after word delivery/confirmation. One writer owns Game, including text replies."""
+async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *, room=None,
+               act=None):
+    """Run after word delivery/confirmation. `act` is the game's one writer."""
     from game import Choice, DISCUSSION_SECONDS, GameError, Phase
+
+    act = act or direct(game)
+
+    def when(*phases, player=None):
+        """Wrap a change so it applies only if the game is still where we left it."""
+        def wrap(fn):
+            def guarded(g):
+                if g.phase in phases and (player is None or player in g.players):
+                    return fn(g)
+            return guarded
+        return wrap
 
     while game.phase == Phase.CLUES:
         await call.say(f"Round {game.round}. In order, " + ", ".join(game.order))
         while game.phase == Phase.CLUES:
             player = game.current_speaker
             clue, source = await ask(call, player, "clue", f"{player}, your clue?", True)
-            if game.phase != Phase.CLUES or player != game.current_speaker:
-                continue
-            if clue:
-                game.record_clue(player, clue, source=source)
-            else:
-                game.skip_clue(player)
+            def take(g, player=player, clue=clue, source=source):
+                if g.phase != Phase.CLUES or g.current_speaker != player:
+                    return
+                if clue:
+                    g.record_clue(player, clue, source=source)
+                else:
+                    g.skip_clue(player)
+            await act(take)
         if game.phase != Phase.INTERROGATION:
             break
         clues = [(c["player"], c["text"]) for c in game.clues
@@ -105,11 +150,12 @@ async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *
             player, question = await choose_question(clues)
             if game.phase == Phase.INTERROGATION and player in game.players:
                 answer, _ = await ask(call, player, "explanation", question)
-                if answer and game.phase == Phase.INTERROGATION and player in game.players:
-                    game.record_interrogation(player, question, answer)
+                if answer:
+                    await act(when(Phase.INTERROGATION, player=player)(
+                        lambda g: g.record_interrogation(player, question, answer)))
         if game.phase != Phase.INTERROGATION:
             break
-        game.end_interrogation()
+        await act(when(Phase.INTERROGATION)(lambda g: g.end_interrogation()))
         for player in list(game.players):
             if game.phase != Phase.DECISION:
                 break
@@ -117,16 +163,15 @@ async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *
                                   f"{player}, another round or guess the Impostor?")
             choice = {"continue": Choice.CONTINUE, "vote": Choice.VOTE}
             key = decision(answer)
-            if game.phase == Phase.DECISION and player in game.players and key in choice:
-                game.record_decision(player, choice[key])
-        if game.phase == Phase.DECISION:
-            game.close_decision()
+            if key in choice:
+                await act(when(Phase.DECISION, player=player)(
+                    lambda g, p=player, c=choice[key]: g.record_decision(p, c)))
+        await act(when(Phase.DECISION)(lambda g: g.close_decision()))
 
     if game.phase == Phase.DISCUSSION:
         await call.say(f"You have {DISCUSSION_SECONDS} seconds to discuss. Go!")
         await sleep(DISCUSSION_SECONDS)
-        if game.phase == Phase.DISCUSSION:
-            game.end_discussion()
+        await act(when(Phase.DISCUSSION)(lambda g: g.end_discussion()))
 
     if game.phase == Phase.VOTING:
         for player in list(game.players):
@@ -142,12 +187,12 @@ async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *
                     await call.say("Please say just one other player's name.")
                     continue
                 try:
-                    game.record_vote(player, target)
+                    await act(when(Phase.VOTING, player=player)(
+                        lambda g, p=player, t=target: g.record_vote(p, t)))
                     break
                 except GameError:
                     await call.say("Please choose another player on the roster.")
-        if game.phase == Phase.VOTING:
-            game.close_voting()
+        await act(when(Phase.VOTING)(lambda g: g.close_voting()))
     if game.phase != Phase.REVEAL:
         raise ValueError("Expected confirmed words or a resumed game")
     await call.say(reveal(game.result))
@@ -156,3 +201,30 @@ async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *
 
         await show_winner(room, game.result)
     return game.result
+
+
+async def host_session(game: "Game", call: Call, *, choose_question, pick_pair, deliver_words,
+                       act=None, room=None, sleep=asyncio.sleep, max_games=10):
+    """A whole call: greet and confirm names, then games until players stop.
+
+    `pick_pair()` returns a WordPair (CHE-11 owns word selection).
+    `deliver_words(game, call, act)` sends each word privately and returns once
+    confirmations are in or closed (CHE-18 owns the texts).
+    Returns the last Result, or None if the group never got going.
+    """
+    act = act or direct(game)
+    if not await welcome(game, call, act=act):
+        await call.say("I couldn't get everyone's names, so let's try again later. Bye!")
+        return None
+    result = None
+    for _ in range(max_games):
+        pair = await pick_pair()
+        await act(lambda g: g.start_game(pair))
+        await deliver_words(game, call, act)
+        result = await play(game, call, choose_question, sleep, room=room, act=act)
+        again, _ = await ask(call, None, "again", "Play again? Say yes or no.")
+        if not confirmed(again):
+            break
+    await act(lambda g: g.end_session())
+    await call.say("Thanks for playing! I'm leaving now, but your call keeps going.")
+    return result

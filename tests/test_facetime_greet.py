@@ -39,7 +39,8 @@ def test_bridge_ready_only_on_true_flag():
 def test_greets_immediately_when_signal_already_set():
     room, calls = FakeRoom(READY), []
 
-    greet_on_bridge_ready(room, lambda: calls.append(1))
+    stop = greet_on_bridge_ready(room, lambda: calls.append(1))
+    stop()  # Shutdown after the immediate greeting must not detach twice.
 
     assert calls == [1]
     assert room.listeners == []

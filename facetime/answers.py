@@ -30,11 +30,16 @@ def decision(text: str | None) -> str | None:
     return "continue" if more else "vote"
 
 
+def _sound(word: str) -> str:
+    """Spelling-tolerant key: speech-to-text writes Ana or Anna, Jon or Jonn."""
+    return re.sub(r"(.)\1+", r"\1", word)
+
+
 def roster_name(text: str | None, roster: list[str]) -> str | None:
     """The one roster name spoken in the answer, or None if zero or several."""
-    w = words(text)
-    spoken = " " + " ".join(w) + " "
-    hits = {name for name in roster if " " + " ".join(words(name)) + " " in spoken}
+    spoken = " " + " ".join(_sound(w) for w in words(text)) + " "
+    hits = {name for name in roster
+            if " " + " ".join(_sound(w) for w in words(name)) + " " in spoken}
     return hits.pop() if len(hits) == 1 else None
 
 
@@ -51,3 +56,14 @@ def spoken_name(text: str | None) -> str | None:
     if not parts or len(parts) > 2 or not all(p.replace("'", "").isalpha() for p in parts):
         return None
     return " ".join(p.capitalize() if p.islower() else p for p in parts)
+
+
+_NUMBERS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+            "eight": 8, "nine": 9, "ten": 10}
+
+
+def player_count(text: str | None) -> int | None:
+    """'There are four of us' -> 4. None if no number or more than one."""
+    found = {int(w) if w.isdigit() else _NUMBERS[w]
+             for w in words(text) if w.isdigit() or w in _NUMBERS}
+    return found.pop() if len(found) == 1 else None
