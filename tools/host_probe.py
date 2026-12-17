@@ -73,7 +73,7 @@ def answer_for(line, names):
         return "vote_ana" if "ben" in t.split(",")[0] else "vote_ben"
     if "play again" in t:
         return "no"
-    if t.rstrip().endswith("?") and re.match(r"^(ana|ben|cy),", t):
+    if t.rstrip().endswith("?") and re.match(r"^(ana|anna|ben|cy|sai),", t):
         return "explain"  # the interrogation question
     return None
 
