@@ -1,0 +1,341 @@
+"""What the AI host says, in order (CHE-11).
+
+Every line the host speaks has a plain-code version here, so a game runs end
+to end with no AI at all. Claude is used for exactly two things, both optional
+and both with a fallback:
+
+- `interrogation_questions`: a neutral follow-up question about a vague clue.
+  Claude is shown the category and the clues only, never the secret words or
+  who the Impostor is, so it cannot give anything away. Questions are still
+  checked in code and dropped if they contain either word.
+- `reveal_story`: a short story built from the real clues, which stops just
+  before the reveal. The facts (who it was, the words, the scores) always come
+  from `reveal_facts`, never from Claude, so the reveal can't be wrong.
+
+The host (CHE-20) decides when to say each line by reading `game.phase`.
+Lines are short sentences written to be spoken aloud.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel
+
+from game.machine import DISCUSSION_SECONDS, Game, Outcome, Result, WordPair, name_key
+
+if TYPE_CHECKING:
+    import anthropic
+
+log = logging.getLogger(__name__)
+
+MODEL = "claude-opus-5-5"
+MAX_QUESTIONS_PER_ROUND = 2  # keeps the mini-round under a minute
+
+# ---- start and join ---------------------------------------------------------
+
+RULES = (
+    "Here's how Impostor works. I'll text each of you a secret word. "
+    "Everyone has the same word, except one person: the Impostor. "
+    "The Impostor gets a different word, and they don't know they're the Impostor. "
+    "We'll go around and each give one clue about your word. "
+    "Not too obvious, or the Impostor catches on. Not too vague, or you look suspicious. "
+    "After each round, I'll ask a couple of questions. Then you decide: another round, "
+    "or guess the Impostor. If you vote, you get thirty seconds to talk, then everyone votes. "
+    "Catch the Impostor and the group wins. Otherwise, the Impostor wins."
+)
+
+
+def welcome(players: list[str]) -> str:
+    if not players:
+        return "Hey everyone! I'm your Impostor host. Say your name so I know who's playing."
+    return f"Hey everyone! I'm your Impostor host. I've got {_join(players)}. Did I get everyone?"
+
+
+def player_joined_mid_game(name: str) -> str:
+    return f"Welcome, {name}! A game's already going, so you'll be dealt in next game."
+
+
+def words_sent() -> str:
+    return "I just texted everyone your secret word. Reply to my text once you've got it."
+
+
+def waiting_for_confirmations(names: list[str]) -> str:
+    return f"Still waiting on {_join(names)} to reply to my text."
+
+
+# ---- clue rounds ------------------------------------------------------------
+
+
+def round_start(round_number: int, order: list[str]) -> str:
+    if round_number == 1:
+        lead = "Everyone's got their word. Let's start."
+    else:
+        lead = f"Round {round_number}. Same words, new order."
+    return f"{lead} The order is {_join(order)}. {order[0]}, you're first."
+
+
+def your_turn(name: str) -> str:
+    return f"{name}, your clue?"
+
+
+def clue_skipped(name: str) -> str:
+    return f"I didn't catch a clue from {name}. Moving on."
+
+
+def text_fallback_hint(name: str) -> str:
+    return f"{name}, I'm having trouble hearing you. You can text me your clue instead."
+
+
+# ---- mini-round interrogation ---------------------------------------------
+
+
+class _Questions(BaseModel):
+    questions: list[str]
+
+
+def interrogation_targets(game: Game, limit: int = MAX_QUESTIONS_PER_ROUND) -> list[dict]:
+    """Which of this round's clues the host asks about, in plain code.
+
+    Vaguest first: a skipped clue, then a clue someone else also gave this
+    round, then the shortest. Ties go in speaking order, so it's repeatable.
+    Everyone is a candidate, the Impostor included, so being questioned
+    means nothing on its own.
+    """
+    clues = [c for c in game.clues if c["round"] == game.round and c["player"] in game.players]
+    said = [name_key(c["text"]) for c in clues if c["text"]]
+
+    def vagueness(item: tuple[int, dict]) -> tuple[int, int, int]:
+        index, clue = item
+        if clue["text"] is None:
+            return (0, 0, index)
+        repeated = said.count(name_key(clue["text"])) > 1
+        return (1 if repeated else 2, len(clue["text"]), index)
+
+    ranked = sorted(enumerate(clues), key=vagueness)
+    return [clue for _, clue in ranked[:limit]]
+
+
+def fallback_question(clue: dict) -> str:
+    """A neutral question that works for any clue."""
+    if clue["text"] is None:
+        return f"{clue['player']}, we didn't get a clue from you. Want to give us one word now?"
+    return f"{clue['player']}, you said \"{clue['text']}\". What made you think of that?"
+
+
+def interrogation_questions(
+    game: Game, client: anthropic.Anthropic | None = None, limit: int = MAX_QUESTIONS_PER_ROUND
+) -> list[dict]:
+    """[{"player", "question"}] for the mini-round after the clues.
+
+    With a client, Claude phrases the questions. Anything that fails, or names
+    a secret word, falls back to `fallback_question` for that clue.
+    """
+    targets = interrogation_targets(game, limit)
+    questions = [fallback_question(c) for c in targets]
+    if client is not None and targets and game.pair is not None:
+        drafted = _draft_questions(client, game, targets)
+        for i, draft in enumerate(drafted[: len(targets)]):
+            if draft and _safe(draft, game.pair) and name_key(targets[i]["player"]) in name_key(draft):
+                questions[i] = draft
+    return [{"player": c["player"], "question": q} for c, q in zip(targets, questions, strict=True)]
+
+
+def _draft_questions(client: anthropic.Anthropic, game: Game, targets: list[dict]) -> list[str]:
+    import anthropic  # only needed when a client is used
+
+    assert game.pair is not None
+    round_clues = "\n".join(
+        f"- {c['player']}: {c['text'] or '(no clue)'}" for c in game.clues if c["round"] == game.round
+    )
+    asks = "\n".join(f"{i + 1}. {c['player']}" for i, c in enumerate(targets))
+    prompt = (
+        "You're the host of Impostor, a party game on a group FaceTime call. Everyone has the same "
+        "secret word except one Impostor, who has a related word. You don't know the words or who "
+        "the Impostor is.\n\n"
+        f"The category is {game.pair.category}. This round's clues:\n{round_clues}\n\n"
+        "Write one short, playful, neutral question for each of these players about their clue, "
+        "to get the group talking. Address the player by name at the start. Don't accuse or hint "
+        "that anyone is or isn't the Impostor, and don't guess the secret word. One sentence each, "
+        f"easy to say out loud. In this order:\n{asks}"
+    )
+    try:
+        response = client.messages.parse(
+            model=MODEL,
+            max_tokens=2048,
+            output_config={"effort": "low"},  # spoken live, between rounds
+            messages=[{"role": "user", "content": prompt}],
+            output_format=_Questions,
+        )
+    except anthropic.APIError as error:
+        log.warning("Interrogation questions failed: %s", error)
+        return []
+    if response.stop_reason != "end_turn" or response.parsed_output is None:
+        return []
+    return [q.strip() for q in response.parsed_output.questions]
+
+
+def _safe(text: str, pair: WordPair) -> bool:
+    """False if the text gives away either secret word."""
+    said = name_key(text)
+    return name_key(pair.common) not in said and name_key(pair.odd) not in said
+
+
+# ---- another round or vote -------------------------------------------------
+
+
+def decision_prompt() -> str:
+    return "Okay, what do you want to do: another round, or guess the Impostor?"
+
+
+def decision_result(another_round: bool) -> str:
+    return "Another round it is." if another_round else "Time to find the Impostor."
+
+
+# ---- discussion and voting -------------------------------------------------
+
+
+def discussion_start(seconds: int = DISCUSSION_SECONDS) -> str:
+    return f"You've got {seconds} seconds to talk it out. Go!"
+
+
+def discussion_warning(seconds_left: int = 10) -> str:
+    return f"{seconds_left} seconds left."
+
+
+def discussion_end() -> str:
+    return "Time's up. I'll ask each of you for your vote. No reactions until everyone's in."
+
+
+def ask_vote(name: str) -> str:
+    return f"{name}, who's the Impostor?"
+
+
+def vote_unclear(name: str, options: list[str]) -> str:
+    return f"Sorry {name}, I didn't catch that. Who do you vote for: {_join(options, 'or')}?"
+
+
+def no_self_vote(name: str) -> str:
+    return f"Nice try, {name}. You can't vote for yourself. Pick someone else."
+
+
+def votes_in() -> str:
+    return "All the votes are in."
+
+
+# ---- reveal ----------------------------------------------------------------
+
+
+def reveal_facts(result: Result) -> str:
+    """The reveal itself. Always plain code, so it is always right."""
+    words = f"Everyone else had {result.common_word}. The Impostor had {result.odd_word}."
+    if result.outcome is Outcome.IMPOSTOR_LEFT:
+        return f"{result.impostor} left the call, and they were the Impostor! {words} No points this game."
+    if result.outcome is Outcome.NOT_ENOUGH_PLAYERS:
+        return f"Too many people left to keep going. The Impostor was {result.impostor}. {words} No points this game."
+
+    lines = [_vote_summary(result), f"The Impostor was... {result.impostor}!", words]
+    if result.outcome is Outcome.CREW_WINS:
+        lines.append("You caught them. The group wins!")
+    elif not result.votes:
+        lines.append("Nobody voted, so the Impostor wins!")
+    elif len(result.accused) > 1:
+        lines.append("It was a tie, and a tie means the Impostor gets away. The Impostor wins!")
+    else:
+        lines.append(f"You voted out the wrong person. {result.impostor} wins!")
+    return " ".join(lines)
+
+
+def _vote_summary(result: Result) -> str:
+    if not result.votes:
+        return "Nobody voted."
+    if len(result.accused) > 1:
+        return f"It's a tie between {_join(result.accused)}."
+    return f"Most of you voted for {result.accused[0]}."
+
+
+def scoreboard(scores: dict[str, int]) -> str:
+    ranked = sorted(scores.items(), key=lambda item: (-item[1], name_key(item[0])))
+    parts = [f"{name} {points}" for name, points in ranked]
+    return f"Scores: {_join(parts)}."
+
+
+def winner_caption(result: Result) -> str:
+    """Short text for the winner frame on the host's camera."""
+    if result.outcome is Outcome.CREW_WINS:
+        return "THE GROUP WINS"
+    if result.outcome is Outcome.IMPOSTOR_WINS:
+        return f"{result.impostor.upper()} WINS"
+    return "NO WINNER"
+
+
+def fallback_story(result: Result) -> str:
+    rounds = "one round" if result.rounds == 1 else f"{result.rounds} rounds"
+    return f"{rounds.capitalize()} of clues, a lot of side-eye, and one secret. Let's see who was hiding something."
+
+
+def reveal_story(result: Result, client: anthropic.Anthropic | None = None) -> str:
+    """A short story from the real clues, ending just before the reveal.
+
+    Say this, then `reveal_facts`. Returns "" for games that ended early.
+    """
+    if result.outcome in (Outcome.IMPOSTOR_LEFT, Outcome.NOT_ENOUGH_PLAYERS):
+        return ""
+    if client is None:
+        return fallback_story(result)
+    import anthropic  # only needed when a client is used
+
+    clues = "\n".join(
+        f"- Round {c['round']}, {c['player']}: {c['text'] or '(no clue)'}" for c in result.clues
+    )
+    answers = "\n".join(f"- {i['player']} was asked \"{i['question']}\" and said \"{i['answer']}\"" for i in result.interrogations)
+    prompt = (
+        "You're the host of Impostor, a party game on a group FaceTime call with friends. "
+        "The game just ended. Tell a short, funny story (3 to 4 spoken sentences, under 80 words) "
+        "that recaps the game using the real clues below, building suspense.\n\n"
+        f"Category: {result.category}. Everyone's word: {result.common_word}. "
+        f"The Impostor's word: {result.odd_word}. The Impostor was {result.impostor}.\n\n"
+        f"Clues:\n{clues}\n"
+        + (f"\nQuestions during the game:\n{answers}\n" if answers else "")
+        + "\nEnd on a cliffhanger, right before the reveal. Don't say who the Impostor is, don't "
+        "name either word, and don't say who won. I'll reveal that right after you. Plain spoken "
+        "text only, no lists or stage directions."
+    )
+    try:
+        response = client.messages.create(
+            model=MODEL,
+            max_tokens=4096,
+            output_config={"effort": "low"},
+            messages=[{"role": "user", "content": prompt}],
+        )
+    except anthropic.APIError as error:
+        log.warning("Reveal story failed: %s", error)
+        return fallback_story(result)
+    text = " ".join(b.text for b in response.content if b.type == "text").strip()
+    pair = WordPair(result.category, result.common_word, result.odd_word)
+    if response.stop_reason != "end_turn" or not text or not _safe(text, pair):
+        return fallback_story(result)
+    return text
+
+
+# ---- play again or leave ---------------------------------------------------
+
+
+def play_again_prompt() -> str:
+    return "Want to play again? Say \"play again\" or \"we're done\"."
+
+
+def goodbye() -> str:
+    return "That's a wrap! I'll text the group a recap. Thanks for playing, I'm heading out."
+
+
+# ---- helpers ---------------------------------------------------------------
+
+
+def _join(items: list[str], last: str = "and") -> str:
+    """'Ana', 'Ana and Ben', 'Ana, Ben and Cy'."""
+    items = list(items)
+    if len(items) <= 1:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} {last} {items[-1]}"

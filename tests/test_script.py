@@ -1,0 +1,186 @@
+"""Tests for the host script (CHE-11)."""
+
+import random
+
+from game import Choice, Game, Outcome, WordPair
+from game import script
+from game.script import _Questions
+from tests.fake_claude import FakeClaude, api_down
+
+PAIR = WordPair(category="Candy", common="Sour Patch Kids", odd="Swedish Fish")
+NAMES = ["Ana", "Ben", "Cy", "Di"]
+
+
+def after_clues(clues: dict[str, str | None]) -> Game:
+    game = Game(random.Random(1))
+    for name in NAMES:
+        game.add_player(name)
+    game.start_game(PAIR)
+    game.close_confirmations()
+    while game.current_speaker:
+        text = clues[game.current_speaker]
+        if text is None:
+            game.skip_clue(game.current_speaker)
+        else:
+            game.record_clue(game.current_speaker, text)
+    return game
+
+
+def finished(votes_for: str | None) -> Game:
+    game = after_clues({"Ana": "chewy", "Ben": "sweet", "Cy": "red", "Di": "gummy"})
+    game.end_interrogation()
+    for name in NAMES:
+        game.record_decision(name, Choice.VOTE)
+    game.end_discussion()
+    if votes_for is None:
+        game.close_voting()
+    else:
+        for name in NAMES:
+            other = next(n for n in NAMES if n != name)
+            game.record_vote(name, votes_for if name != votes_for else other)
+    return game
+
+
+# ---- joins and lists -------------------------------------------------------
+
+
+def test_names_are_joined_for_speech():
+    assert script._join([]) == ""
+    assert script._join(["Ana"]) == "Ana"
+    assert script._join(["Ana", "Ben"]) == "Ana and Ben"
+    assert script._join(["Ana", "Ben", "Cy"], "or") == "Ana, Ben or Cy"
+
+
+def test_round_start_names_the_order_and_first_speaker():
+    assert script.round_start(1, ["Cy", "Ana"]).endswith("The order is Cy and Ana. Cy, you're first.")
+    assert script.round_start(2, ["Ana", "Cy"]).startswith("Round 2.")
+
+
+def test_no_line_without_a_game_gives_away_a_word():
+    lines = [script.RULES, script.welcome(NAMES), script.words_sent(), script.decision_prompt(),
+             script.discussion_start(), script.discussion_end(), script.play_again_prompt(), script.goodbye()]
+    assert all(script._safe(line, PAIR) for line in lines)
+
+
+# ---- interrogation ----------------------------------------------------------
+
+
+def test_targets_skipped_then_repeated_then_shortest():
+    game = after_clues({"Ana": "chewy", "Ben": None, "Cy": "sugary snack", "Di": "Chewy"})
+    picked = [c["player"] for c in script.interrogation_targets(game, limit=3)]
+    assert picked[0] == "Ben"
+    assert set(picked[1:]) == {"Ana", "Di"}
+
+
+def test_targets_are_limited_and_only_from_this_round():
+    game = after_clues({"Ana": "a", "Ben": "bb", "Cy": "ccc", "Di": "dddd"})
+    assert [c["player"] for c in script.interrogation_targets(game)] == ["Ana", "Ben"]
+
+
+def test_questions_without_claude_use_the_fallback():
+    game = after_clues({"Ana": "chewy", "Ben": None, "Cy": "red", "Di": "sweet tooth"})
+    questions = script.interrogation_questions(game)
+    assert questions == [
+        {"player": "Ben", "question": "Ben, we didn't get a clue from you. Want to give us one word now?"},
+        {"player": "Cy", "question": 'Cy, you said "red". What made you think of that?'},
+    ]
+
+
+def test_claude_never_sees_the_words_or_the_impostor():
+    game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
+    claude = FakeClaude(_Questions(questions=["Ben, sour how?", "Cy, why red?"]))
+    script.interrogation_questions(game, claude)
+    prompt = claude.prompt.lower()
+    assert "sour patch" not in prompt and "swedish" not in prompt
+    assert "candy" in prompt
+
+
+def test_claude_questions_are_used_when_safe():
+    game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
+    targets = [c["player"] for c in script.interrogation_targets(game)]
+    drafts = [f"{name}, tell us more!" for name in targets]
+    questions = script.interrogation_questions(game, FakeClaude(_Questions(questions=drafts)))
+    assert [q["question"] for q in questions] == drafts
+
+
+def test_unsafe_or_misaddressed_claude_questions_fall_back():
+    game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
+    targets = script.interrogation_targets(game)
+    drafts = [f"{targets[0]['player']}, is it Swedish  fish?", "Somebody else, why?"]
+    questions = script.interrogation_questions(game, FakeClaude(_Questions(questions=drafts)))
+    assert [q["question"] for q in questions] == [script.fallback_question(c) for c in targets]
+
+
+def test_api_failure_and_short_answers_fall_back():
+    game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
+    fallback = [script.fallback_question(c) for c in script.interrogation_targets(game)]
+    assert [q["question"] for q in script.interrogation_questions(game, FakeClaude(api_down()))] == fallback
+    short = FakeClaude(_Questions(questions=[]))
+    assert [q["question"] for q in script.interrogation_questions(game, short)] == fallback
+
+
+# ---- reveal ----------------------------------------------------------------
+
+
+def test_reveal_when_the_crew_wins():
+    game = finished(votes_for=None)
+    impostor = game.impostor
+    game = finished(votes_for=impostor)
+    text = script.reveal_facts(game.result)
+    assert game.result.outcome is Outcome.CREW_WINS
+    assert f"The Impostor was... {impostor}!" in text
+    assert "Sour Patch Kids" in text and "Swedish Fish" in text
+    assert "group wins" in text
+    assert script.winner_caption(game.result) == "THE GROUP WINS"
+
+
+def test_reveal_when_the_wrong_person_is_voted_out():
+    impostor = finished(None).impostor
+    wrong = next(n for n in NAMES if n != impostor)
+    result = finished(votes_for=wrong).result
+    text = script.reveal_facts(result)
+    assert f"Most of you voted for {wrong}." in text
+    assert f"{impostor} wins!" in text
+    assert script.winner_caption(result) == f"{impostor.upper()} WINS"
+
+
+def test_reveal_with_no_votes_and_with_a_tie():
+    assert "Nobody voted" in script.reveal_facts(finished(None).result)
+    game = after_clues({"Ana": "chewy", "Ben": "sweet", "Cy": "red", "Di": "gummy"})
+    game.end_interrogation()
+    for name in NAMES:
+        game.record_decision(name, Choice.VOTE)
+    game.end_discussion()
+    game.record_vote("Ana", "Ben")
+    game.record_vote("Ben", "Ana")
+    game.close_voting()
+    text = script.reveal_facts(game.result)
+    assert "It's a tie between" in text and "tie means the Impostor gets away" in text
+
+
+def test_reveal_when_the_impostor_leaves():
+    game = after_clues({"Ana": "chewy", "Ben": "sweet", "Cy": "red", "Di": "gummy"})
+    impostor = game.impostor
+    game.remove_player(impostor)
+    assert script.reveal_facts(game.result).startswith(f"{impostor} left the call")
+    assert script.reveal_story(game.result, FakeClaude()) == ""
+    assert script.winner_caption(game.result) == "NO WINNER"
+
+
+def test_story_comes_from_claude_when_it_keeps_the_secret():
+    result = finished(None).result
+    claude = FakeClaude("Ana said chewy. Ben said sweet. Somebody was bluffing...")
+    assert script.reveal_story(result, claude) == "Ana said chewy. Ben said sweet. Somebody was bluffing..."
+    assert "chewy" in claude.prompt
+
+
+def test_story_falls_back_when_it_leaks_a_word_or_fails():
+    result = finished(None).result
+    assert script.reveal_story(result, FakeClaude("It was Swedish Fish all along!")) == script.fallback_story(result)
+    assert script.reveal_story(result, FakeClaude(api_down())) == script.fallback_story(result)
+    assert script.reveal_story(result, FakeClaude("cut off", stop_reason="max_tokens")) == script.fallback_story(result)
+    assert script.reveal_story(result) == script.fallback_story(result)
+
+
+def test_scoreboard_is_ranked_by_points_then_name():
+    assert script.scoreboard({"cy": 1, "Ana": 2, "Ben": 1}) == "Scores: Ana 2, Ben 1 and cy 1."
