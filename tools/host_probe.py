@@ -7,7 +7,7 @@ and answers with prerecorded speech. Real STT, TTS and Claude run (paid).
     python tools/host_probe.py <answers dir> <private .env>
 
 The answers dir holds 16 kHz mono PCM16 WAVs: count, ana, ben, cy, yes, no,
-clue, explain, decide, vote_ana, vote_ben.
+name_ana, name_ben, name_cy, clue, explain, decide, vote_ana, vote_ben.
 """
 import asyncio
 import os
@@ -38,14 +38,28 @@ def load(folder):
     return clips
 
 
+class Names:
+    """Each player says their name until the host confirms it."""
+    def __init__(self, keys):
+        self.keys = list(keys)
+
+    def pending(self):
+        return self.keys[0] if self.keys else None
+
+    def confirmed(self):
+        if self.keys:
+            self.keys.pop(0)
+
+
 def answer_for(line, names):
     """Pick the caller's reply to one host line, or None to stay quiet."""
     t = line.lower()
     if "how many people" in t:
         return "count"
-    if "say your first name" in t:
-        return next(names, None)
+    if "your name" in t:
+        return names.pending()
     if "is that right" in t:
+        names.confirmed()
         return "yes"
     if "by imessage" in t:
         return None
@@ -76,9 +90,13 @@ async def main():
     registered = asyncio.Event()
     errors = []
 
+    worker_log = open(os.environ.get("HOST_PROBE_WORKER_LOG", os.devnull), "w")
+
     async def logs():
         async for raw in proc.stdout:
             s = raw.decode(errors="ignore")
+            worker_log.write(s)
+            worker_log.flush()
             if "registered worker" in s:
                 registered.set()
             if re.search(r"Traceback|\bERROR\b|[A-Za-z]+Error\b", s):
@@ -115,9 +133,24 @@ async def main():
                     await lines.put((time.monotonic(), text.strip()))
             tasks.append(asyncio.create_task(read()))
 
+        heard = []
+
+        async def hear(track):
+            stream = rtc.AudioStream(track, sample_rate=16000)
+            try:
+                async for event in stream:
+                    frame = memoryview(event.frame.data).cast("h")
+                    if frame and max(abs(x) for x in frame) > 500 and not heard:
+                        heard.append(time.monotonic())
+                        print("host audio heard", flush=True)
+            finally:
+                await stream.aclose()
+
         def on_track(track, pub, who):
             if track.kind == rtc.TrackKind.KIND_VIDEO:
                 video.set()
+            elif track.kind == rtc.TrackKind.KIND_AUDIO:
+                tasks.append(asyncio.create_task(hear(track)))
 
         room.register_text_stream_handler(TOPIC, on_text)
         room.on("track_subscribed", on_track)
@@ -146,7 +179,7 @@ async def main():
         print("stage: dispatched, bridge_ready set", flush=True)
 
         finished = False
-        names = iter(["ana", "ben", "cy"])
+        names = Names(["name_ana", "name_ben", "name_cy"])
         spoke_at, gaps, first = None, [], None
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline:

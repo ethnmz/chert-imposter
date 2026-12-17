@@ -70,7 +70,7 @@ async def welcome(game: "Game", call: Call, count: int | None = None, act=None):
         if count is None:
             return False
     for _ in range(count * 2):
-        heard, _ = await ask(call, None, "name", "Next player, say your first name.")
+        heard, _ = await ask(call, None, "name", "Next player, say: my name is, and then your name.")
         name = spoken_name(heard)
         if not name or len(name) > 32:
             continue

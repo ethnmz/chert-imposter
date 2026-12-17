@@ -24,6 +24,7 @@ def test_decision(text, choice):
 @pytest.mark.parametrize("text,name", [
     ("Ana", "Ana"), ("I vote for ana.", "Ana"), ("Definitely Mary Jo", "Mary Jo"),
     ("Ana or Ben", None), ("nobody", None), ("Anabelle", None), (None, None),
+    ("I vote for Anna", "Ana"), ("Benn", "Ben"),
 ])
 def test_roster_name(text, name):
     assert roster_name(text, ["Ana", "Ben", "Mary Jo"]) == name

@@ -30,11 +30,16 @@ def decision(text: str | None) -> str | None:
     return "continue" if more else "vote"
 
 
+def _sound(word: str) -> str:
+    """Spelling-tolerant key: speech-to-text writes Ana or Anna, Jon or Jonn."""
+    return re.sub(r"(.)\1+", r"\1", word)
+
+
 def roster_name(text: str | None, roster: list[str]) -> str | None:
     """The one roster name spoken in the answer, or None if zero or several."""
-    w = words(text)
-    spoken = " " + " ".join(w) + " "
-    hits = {name for name in roster if " " + " ".join(words(name)) + " " in spoken}
+    spoken = " " + " ".join(_sound(w) for w in words(text)) + " "
+    hits = {name for name in roster
+            if " " + " ".join(_sound(w) for w in words(name)) + " " in spoken}
     return hits.pop() if len(hits) == 1 else None
 
 
