@@ -140,3 +140,14 @@ async def test_drop_while_waiting_for_clue():
     assert result.clues == []
     assert result.outcome in ("impostor_left", "not_enough_players")
     call.receive.assert_awaited_once()
+
+
+def test_reveal_quotes_without_doubled_punctuation():
+    from facetime.host import reveal
+    result = NS(clues=[{"player": "Sai", "text": "Sweet and chewy."}],
+                interrogations=[{"player": "Ana", "answer": "It's sugary!"}], accused=["Ben"],
+                impostor="Ben", odd_word="Mint", common_word="Candy", outcome="crew_wins",
+                scores={"Ana": 1})
+    text = reveal(result)
+    assert "Sai said “Sweet and chewy”" in text and "explained, “It's sugary”." in text
+    assert ".”." not in text

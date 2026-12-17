@@ -113,7 +113,7 @@ async def main():
     async with AsyncExitStack() as cleanup:
         cleanup.push_async_callback(stop_worker, proc, logtask)
         lk = await cleanup.enter_async_context(api.LiveKitAPI())
-        await asyncio.wait_for(registered.wait(), 25)
+        await asyncio.wait_for(registered.wait(), 60)  # cold start can take ~20 s
         print("stage: worker registered", flush=True)
         await lk.room.create_room(api.CreateRoomRequest(name=name, empty_timeout=60))
         cleanup.push_async_callback(remove_probe, lk, name)
