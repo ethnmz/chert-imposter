@@ -11,6 +11,7 @@ from game import Choice, Game, GameError, Outcome, Phase, WordPair
 from imessage.client import ChertError, Inbound
 from imessage.play import (
     deal_words,
+    deal_words_or_remove,
     handle_text,
     load_roster,
     parse_choice,
@@ -443,3 +444,52 @@ def test_word_text_is_the_same_shape_for_both_words():
 @pytest.mark.parametrize("text", ["Mary Jane", "i vote maryjane", "MARY  JANE!"])
 def test_a_vote_for_a_two_word_name_matches_however_it_is_spaced(text):
     assert parse_vote(text, ["Ana", "Mary Jane", "Ben"], voter="Ana") == "Mary Jane"
+
+
+# ---- a word text that can't be delivered ---------------------------------------
+
+
+def test_a_player_who_cannot_be_texted_is_removed_from_the_game():
+    session, messenger = new_session(), FakeMessenger()
+    out = next(name for name in PHONES if name != session.game.impostor)
+    messenger.refuse_private[PHONES[out]] = ChertError(403, "recipient_not_verified", "Not joined.")
+
+    removed = run(deal_words_or_remove(session, messenger))
+
+    assert removed == [out]
+    assert out not in session.game.players
+    assert out not in session.phones
+    assert session.game.phase is Phase.WORDS
+    assert len(messenger.private) == 3
+
+
+def test_nobody_is_removed_when_every_text_goes_out():
+    session, messenger = new_session(), FakeMessenger()
+
+    assert run(deal_words_or_remove(session, messenger)) == []
+    assert len(session.game.players) == 4
+
+
+def test_removing_the_impostor_ends_the_game_with_no_points():
+    session, messenger = new_session(), FakeMessenger()
+    impostor = session.game.impostor
+    messenger.refuse_private[PHONES[impostor]] = ChertError(403, "recipient_not_verified", "Not joined.")
+
+    removed = run(deal_words_or_remove(session, messenger))
+
+    assert removed == [impostor]
+    assert session.game.phase is Phase.REVEAL
+    assert session.game.result.outcome is Outcome.IMPOSTOR_LEFT
+    assert set(session.game.result.scores.values()) == {0}
+
+
+def test_removing_too_many_players_ends_the_game():
+    session, messenger = new_session(), FakeMessenger()
+    crew = [name for name in PHONES if name != session.game.impostor]
+    for name in crew[:2]:
+        messenger.refuse_private[PHONES[name]] = ChertError(403, "recipient_not_verified", "Not joined.")
+
+    removed = run(deal_words_or_remove(session, messenger))
+
+    assert removed == crew[:2]
+    assert session.game.result.outcome is Outcome.NOT_ENOUGH_PLAYERS

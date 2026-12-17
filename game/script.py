@@ -197,6 +197,11 @@ def decision_prompt() -> str:
     return "Okay, what do you want to do: another round, or guess the Impostor?"
 
 
+def last_round_done() -> str:
+    """Said instead of decision_prompt after round MAX_ROUNDS, when the game skips the question."""
+    return "That was the last round. Time to find the Impostor."
+
+
 def decision_result(another_round: bool) -> str:
     return "Another round it is." if another_round else "Time to find the Impostor."
 

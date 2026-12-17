@@ -2,7 +2,7 @@
 
 Plain code only. Wording lives in the `*_text` functions so it is easy to edit.
 
-    await deal_words(session, messenger)        # game.phase is WORDS
+    await deal_words_or_remove(session, messenger)   # game.phase is WORDS
     await poll_once(session, messenger)         # every few seconds during a game
     await send_recap(session, messenger)        # game.phase is REVEAL
 
@@ -137,6 +137,22 @@ async def deal_words(session: GameSession, messenger: Messenger) -> list[str]:
             logger.warning("Could not text %s their word: %s", name, error)
             failed.append(name)
     return failed
+
+
+async def deal_words_or_remove(session: GameSession, messenger: Messenger) -> list[str]:
+    """Deal the words, and remove anyone who could not be texted from this game.
+
+    Returns the removed players so the host can say so out loud. A word can't
+    be read on the call instead, because everyone would hear it.
+
+    Check `game.phase` afterwards. If the Impostor was the one removed, or too
+    few players are left, the game has already ended (phase REVEAL) and the
+    host starts a new one.
+    """
+    removed = await deal_words(session, messenger)
+    for name in removed:
+        await session.leave(name)
+    return removed
 
 
 # ---- incoming texts ------------------------------------------------------------

@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from game import MAX_PLAYERS, Choice, Game, GameError, Outcome, Phase, WordPair
+from game import MAX_PLAYERS, MAX_ROUNDS, Choice, Game, GameError, Outcome, Phase, WordPair
 
 PAIR = WordPair(category="Candy", common="Sour Patch Kids", odd="Swedish Fish")
 NAMES = ["Ana", "Ben", "Cy", "Di"]
@@ -623,3 +623,57 @@ def test_names_match_ignoring_inner_whitespace():
     assert game.confirmed == {"Mary Jane"}
     with pytest.raises(GameError):
         game.add_player("MaryJane")
+
+
+# ---- round cap -------------------------------------------------------------
+
+
+def everyone_picks_another_round(game: Game) -> None:
+    for name in list(game.players):
+        game.record_decision(name, Choice.CONTINUE)
+
+
+def test_before_the_last_round_the_group_is_still_asked():
+    game = at_clues()
+    for _ in range(MAX_ROUNDS - 1):
+        play_round(game)
+        game.end_interrogation()
+        assert game.phase is Phase.DECISION
+        everyone_picks_another_round(game)
+
+    assert (game.phase, game.round) == (Phase.CLUES, MAX_ROUNDS)
+
+
+def test_after_the_last_round_the_game_goes_straight_to_discussion():
+    game = at_clues()
+    for _ in range(MAX_ROUNDS - 1):
+        play_round(game)
+        game.end_interrogation()
+        everyone_picks_another_round(game)
+    play_round(game)
+
+    game.end_interrogation()
+
+    assert game.phase is Phase.DISCUSSION
+    assert game.round == MAX_ROUNDS
+    with pytest.raises(GameError):
+        game.record_decision("Ana", Choice.CONTINUE)
+
+
+def test_the_round_cap_resets_for_the_next_game():
+    game = at_clues()
+    for _ in range(MAX_ROUNDS - 1):
+        play_round(game)
+        game.end_interrogation()
+        everyone_picks_another_round(game)
+    play_round(game)
+    game.end_interrogation()
+    game.end_discussion()
+    game.close_voting()
+
+    game.start_game(PAIR)
+    game.close_confirmations()
+    play_round(game)
+    game.end_interrogation()
+
+    assert (game.phase, game.round) == (Phase.DECISION, 1)
