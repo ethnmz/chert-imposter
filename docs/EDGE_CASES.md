@@ -1,0 +1,110 @@
+# Impostor: Gameplay Edge Cases (CHE-16)
+
+Every way the game loop can go off the happy path: what should happen, who
+owns it, and whether it's handled. The rules themselves are in `docs/RULES.md`
+(CHE-11).
+
+The game (`/game`) never waits or keeps time. The host (FaceTime, CHE-20) owns
+every timer, and the texting side (CHE-18) owns message delivery. When a timer
+runs out, the host calls the matching `close_*`, `skip_*` or `end_*` method
+and the game goes on with what it has. Any action not allowed in the current
+phase raises `GameError` and changes nothing, so the host can try something
+else.
+
+**Status key.** Done: handled and tested. Host: the game supports it, and the host has to call the right method. Open: needs a decision or code.
+
+## Joining and leaving
+
+| Case | What happens | Owner | Status |
+|---|---|---|---|
+| Player joins mid-game | They wait (`game.waiting`) and are dealt in at the next game. Host says `player_joined_mid_game`. | game, host | Done |
+| A 9th player joins | `add_player` raises. Host says `game_full`. | game, host | Done |
+| Two players with the same name | `add_player` raises. Host says `name_taken` and asks for a nickname. Names compare ignoring case and spaces. | game, host | Done |
+| Player drops during word confirmations | They're removed. If everyone left has confirmed, clues start. | game | Done |
+| Current speaker drops | Their turn passes to the next speaker. | game | Done |
+| Player drops after speaking | Their clue stays in the record. The turn doesn't move. | game | Done |
+| Last speaker of a round drops | The round ends and the interrogation starts. | game | Done |
+| Player drops while being questioned | `record_interrogation` raises for them. The host skips to the next question. | host | Host |
+| Player drops during "another round or vote" | Their answer is removed. If everyone left has answered, it's decided. | game | Done |
+| Player drops during voting | Their vote is removed, and anyone who voted for them votes again. | game | Done |
+| The Impostor drops | The game ends at once with no points (`impostor_left`). | game | Done |
+| Fewer than 3 players left | The game ends with no points (`not_enough_players`). | game | Done |
+| Player drops and rejoins mid-game | They come back as a waiting player for the next game. Their old clues stay under their name. | game | Done |
+| Everyone leaves the call | Host calls `end_session` and leaves. | host | Host |
+| Play again with too few players | `start_game` raises and nothing changes. Host asks for more players. | game, host | Done |
+
+## Secret words
+
+| Case | What happens | Owner | Status |
+|---|---|---|---|
+| A player's text can't be delivered | `deal_words` returns the players it couldn't reach and texts the rest. | iMessage | Done (#8) |
+| ...and what the host does next | The word can't be said on the call, since everyone would hear it. **Proposal: remove that player for this game and say so out loud.** | host | Open |
+| Someone never confirms | Host times out and calls `close_confirmations`. Clues start anyway. | host | Host |
+| A late confirmation arrives during clues | It is ignored, not taken as a clue. | iMessage | Done (#8) |
+| Claude is down or suggests a bad pair | `choose_pair` uses the curated list. | game | Done (#9) |
+| The same pair twice in one session | `choose_pair` avoids pairs already played until the list runs out. The host keeps the `used` set. | game, host | Done (#9) |
+| Only one phone number known per name | Chert shows only the last 4 digits of a sender, so full numbers come from `players.json` before the game. Two players sharing the last 4 digits can't be told apart by text. | iMessage | Done (#6, #8) |
+
+## Clues
+
+| Case | What happens | Owner | Status |
+|---|---|---|---|
+| Speech-to-text fails | The player texts their clue (`source="text"`). Host offers this with `text_fallback_hint`. | host, iMessage | Done |
+| Speaker says nothing | Host times out and calls `skip_clue`. The clue is recorded as skipped. | host | Host |
+| Someone speaks out of turn | `record_clue` raises for anyone but the current speaker. The host ignores it. Texts get "it's X's turn" back. | game, iMessage | Done |
+| Empty clue | Rejected. The speaker still has the turn. | game | Done |
+| A player says the secret word as their clue | Nothing in code stops it. **Proposal: allow it. It's a bad move, not a rule break, and the group can call it out.** | rules | Open |
+| Everyone skips | The round ends. The interrogation asks the skipped players first. | game | Done |
+
+## Interrogation
+
+| Case | What happens | Owner | Status |
+|---|---|---|---|
+| Claude is down | Plain questions are used. | game | Done (#9) |
+| Claude's question names a secret word | It is replaced by a plain question. Claude is never told the words. | game | Done (#9) |
+| Player doesn't answer | Host moves on and calls `end_interrogation` when done. Answers are optional. | host | Host |
+
+## Another round or vote
+
+| Case | What happens | Owner | Status |
+|---|---|---|---|
+| Split decision | Majority wins. A tie means vote. | game | Done |
+| Nobody answers | The host times out and calls `close_decision`, which means vote. | game, host | Done |
+| A player changes their answer | The latest answer counts. | game | Done |
+| The group keeps picking "another round" | No limit today. **Proposal: after round 3, go straight to discussion.** | rules | Open |
+
+## Voting
+
+| Case | What happens | Owner | Status |
+|---|---|---|---|
+| Self-vote | Rejected. Host says `no_self_vote`. | game, host | Done |
+| A name the game doesn't recognize | `record_vote` raises. Host says `vote_unclear` with the names to pick from. | game, host | Done |
+| A text names several players or nobody | The player gets the list of names back. | iMessage | Done (#8) |
+| Votes by voice and by text from the same player | The latest one counts. | game | Done |
+| Some players never vote | The host times out and calls `close_voting`. Missing votes count as abstentions. | game, host | Done |
+| Nobody votes | The Impostor wins. | game | Done |
+| A tie for the most votes | The Impostor wins. The reveal names who was tied. | game | Done |
+| Results leaking before every vote is in | Nothing is said until the last vote. The host only says `votes_in`. | game, host | Done |
+
+## Reveal and after
+
+| Case | What happens | Owner | Status |
+|---|---|---|---|
+| Claude's story names a word or fails | The plain story is used. Who won always comes from code. | game | Done (#9) |
+| The group text fails | Each player gets the recap privately. After an unclear error, nothing more is sent, to avoid repeats. | iMessage | Done (#8) |
+| Someone joins during the reveal | They play the next game. | game | Done |
+| Play again | Scores carry over. A new Impostor and pair are picked. | game | Done |
+
+## Host crash
+
+| Case | What happens | Owner | Status |
+|---|---|---|---|
+| The host process restarts mid-game | `GameSession` saves after every action and reloads on start. | session | Done (#6) |
+| A timer was running at the crash | Timers aren't saved. **On restart, the host restarts the timer for the current phase.** | host | Host |
+| Restore and replay | `Game.from_dict(game.to_dict())` gives the same game, and it plays on to the same result. | game | Done |
+
+## Open decisions
+
+1. A player whose secret-word text can't be delivered: remove them and say so? (Proposed: yes.)
+2. Saying the secret word as a clue: allowed? (Proposed: yes, no code rule.)
+3. A round cap (proposed: 3 rounds).
