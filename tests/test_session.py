@@ -158,3 +158,13 @@ def test_loading_with_nothing_saved_starts_a_new_session(tmp_path):
 
     assert session.game.phase is Phase.LOBBY
     assert session.phones == {}
+
+
+def test_names_match_the_way_the_game_matches_them():
+    session = GameSession()
+    asyncio.run(session.join("Mary Jane", PHONES["Ana"]))
+
+    assert session.phone_of("maryjane") == PHONES["Ana"]
+    asyncio.run(session.leave("MARY  JANE"))
+    assert session.phones == {}
+    assert session.game.players == []
