@@ -25,7 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
-from game import Game
+from game import Game, name_key
 
 
 class Messenger(Protocol):
@@ -75,14 +75,15 @@ class GameSession:
     async def leave(self, name: str) -> None:
         def remove(game: Game) -> None:
             game.remove_player(name)
-            key = name.strip().lower()
-            self.phones = {p: n for p, n in self.phones.items() if p.lower() != key}
+            key = name_key(name)
+            self.phones = {p: n for p, n in self.phones.items() if name_key(p) != key}
 
         await self.run(remove)
 
     def phone_of(self, name: str) -> str | None:
-        key = name.strip().lower()
-        return next((n for p, n in self.phones.items() if p.lower() == key), None)
+        """Names match the way the game matches them: ignoring case and spaces."""
+        key = name_key(name)
+        return next((n for p, n in self.phones.items() if name_key(p) == key), None)
 
     def player_for_phone(self, phone: str) -> str | None:
         """Match a sender to a player by the trailing digits of their number.
