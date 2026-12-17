@@ -174,7 +174,16 @@ async def main():
 
         await lk.agent_dispatch.create_dispatch(
             api.CreateAgentDispatchRequest(room=name, agent_name=name))
-        await asyncio.sleep(3)
+        # Like Chert: the agent is already waiting in the room when the call
+        # becomes ready. Setting bridge_ready before it joined made the probe
+        # flaky (runs 3, 4 and 8 never saw the signal); real calls don't do that.
+        for _ in range(60):
+            if room.remote_participants:
+                break
+            await asyncio.sleep(0.5)
+        else:
+            raise RuntimeError("agent never joined the room")
+        await asyncio.sleep(1)
         ready = time.monotonic()
         await lk.room.update_room_metadata(api.UpdateRoomMetadataRequest(
             room=name, metadata='{"chert_bridge_ready":true}'))
