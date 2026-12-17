@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 
 from app.session import GameSession, Messenger
-from game import Choice, Game, GameError, Outcome, Phase, Result
+from game import Choice, Game, GameError, Outcome, Phase, Result, name_key
 from imessage.client import ChertError, ChertMessenger, Inbound
 
 logger = logging.getLogger(__name__)
@@ -157,9 +157,15 @@ def parse_vote(text: str, players: list[str], voter: str) -> str | None:
     named = [
         player
         for player in players
-        if player != voter and re.search(rf"(?<!\w){re.escape(player)}(?!\w)", text, re.IGNORECASE)
+        if name_key(player) != name_key(voter)
+        and re.search(rf"(?<!\w){_spaced(player)}(?!\w)", text, re.IGNORECASE)
     ]
     return named[0] if len(named) == 1 else None
+
+
+def _spaced(name: str) -> str:
+    """A pattern for a name that allows any or no spaces between its parts."""
+    return r"\s*".join(re.escape(part) for part in name.split())
 
 
 async def handle_text(session: GameSession, sender_last4: str, text: str) -> str | None:

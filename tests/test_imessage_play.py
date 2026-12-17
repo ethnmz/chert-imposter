@@ -438,3 +438,8 @@ def test_word_text_is_the_same_shape_for_both_words():
     common, odd = word_text(2, "Candy", PAIR.common), word_text(2, "Candy", PAIR.odd)
 
     assert common.replace(PAIR.common, "X") == odd.replace(PAIR.odd, "X")
+
+
+@pytest.mark.parametrize("text", ["Mary Jane", "i vote maryjane", "MARY  JANE!"])
+def test_a_vote_for_a_two_word_name_matches_however_it_is_spaced(text):
+    assert parse_vote(text, ["Ana", "Mary Jane", "Ben"], voter="Ana") == "Mary Jane"
