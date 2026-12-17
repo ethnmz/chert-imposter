@@ -15,6 +15,9 @@ else.
 
 ## Joining and leaving
 
+> [!WARNING]
+> **The host can't detect a player leaving yet.** Chert delivers the whole FaceTime call as one bridge participant, so nothing calls `remove_player` today. The game handles every drop below (tested), but in a real call a dropped player only times out: each of their turns takes about 30 s to skip, and their vote is an abstention. If the Impostor drops, the game goes on instead of ending. Something needs to tell the game who left, for example a spoken "Ana left" or a text command. Rows below marked "Done" are done in the game only.
+
 | Case | What happens | Owner | Status |
 |---|---|---|---|
 | Player joins mid-game | They wait (`game.waiting`) and are dealt in at the next game. Host says `player_joined_mid_game`. | game, host | Done |

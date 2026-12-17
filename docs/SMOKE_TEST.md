@@ -45,7 +45,7 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 | No interrogation leaks | Over the whole game, no question from the host says either secret word. | | |
 | Secret word as a clue | Someone says their own word as a clue. The host accepts it without comment. | | |
 | Late "ok" text | Reply "ok" to the word text after clues have started. It isn't taken as a clue. | | |
-| Player drops mid-round | A non-speaker hangs up during clues. Their turn is skipped, and the game goes on with 3. | | |
+| Player drops mid-round | A player who has already given a clue hangs up. Known gap: the host can't see who left on Chert's single feed, so each of their later turns times out (about 30 s) and they abstain from the vote. Note how long the wait feels. | | |
 | Text that can't be delivered † | Only if it happens: that player sits out this game and plays the next. The host says so. | | |
 | Play again | Second game: new words, new Impostor pick, and scores carry over. | | |
 
