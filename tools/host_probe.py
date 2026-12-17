@@ -90,6 +90,7 @@ async def main():
              "AGENT_NAME": name, "CHERT_BRIDGE_PREFIX": "caller", "PYTHONUNBUFFERED": "1"},
     )
     registered = asyncio.Event()
+    stopped = asyncio.Event()  # the host noticed the caller hung up
     errors = []
 
     worker_log = open(os.environ.get("HOST_PROBE_WORKER_LOG", os.devnull), "w")
@@ -104,6 +105,8 @@ async def main():
             if re.search(r"Traceback|\bERROR\b|[A-Za-z]+Error\b", s):
                 errors.append(s.strip()[:200])
                 print("worker error:", s.strip()[:200], flush=True)
+            if "stopping the host" in s:
+                stopped.set()
             m = re.search(r"session over: \S+|turn_gap_ms=\d+|remote_peers=\d+ peak_peers=\d+ "
                           r"subscribed_audio=\d+", s)
             if m:
@@ -190,6 +193,9 @@ async def main():
         print("stage: dispatched, bridge_ready set", flush=True)
 
         finished = False
+        # HOST_PROBE_HANGUP_AFTER=N: the caller hangs up after N host lines, to check
+        # the host stops cleanly instead of failing on its next line.
+        hangup, hosted = int(os.environ.get("HOST_PROBE_HANGUP_AFTER") or 0), 0
         names = Names(["name_ana", "name_ben", "name_cy"])
         spoke_at, gaps, first = None, [], None
         deadline = time.monotonic() + 300
@@ -206,6 +212,21 @@ async def main():
                 gaps.append(at - spoke_at)
                 spoke_at = None
             print("HOST:", line, flush=True)
+            hosted += 1
+            if hangup and hosted >= hangup:
+                print(f"stage: caller hangs up after {hosted} host lines", flush=True)
+                errors.clear()
+                await room.disconnect()
+                try:
+                    await asyncio.wait_for(stopped.wait(), 20)
+                except TimeoutError:
+                    raise RuntimeError("host did not notice the hang-up") from None
+                await asyncio.sleep(5)  # let the shutdown finish
+                crash = [e for e in errors if re.search(r"Traceback|unhandled|isn't running", e)]
+                print("host stopped on hang-up; crash lines:", crash or "none")
+                if crash:
+                    raise RuntimeError("host crashed after the hang-up")
+                return
             if "heading out" in line.lower():
                 finished = True
                 break
