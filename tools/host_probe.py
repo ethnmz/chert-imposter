@@ -68,7 +68,7 @@ def answer_for(line, names):
     if "another round or guess" in t:
         return "decide"
     if "for your vote" in t:
-        return "vote_ben" if t.startswith("ana") else "vote_ana"
+        return "vote_ana" if t.startswith("ben") else "vote_ben"
     if "play again" in t:
         return "no"
     if t.rstrip().endswith("?") and re.match(r"^(ana|ben|cy),", t):
