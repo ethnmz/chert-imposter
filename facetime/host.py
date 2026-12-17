@@ -2,6 +2,8 @@
 import asyncio
 from typing import Protocol, TYPE_CHECKING
 
+from facetime.answers import confirmed, decision, roster_name, spoken_name
+
 if TYPE_CHECKING:
     from game import Game
 
@@ -37,11 +39,12 @@ async def welcome(game: "Game", call: Call, count: int):
         raise ValueError("Unsupported group size")
     await call.say("Welcome to Impostor! Let's check names one at a time.")
     for _ in range(count * 2):
-        name, _ = await ask(call, None, "name", "Next player, say your first name.")
+        heard, _ = await ask(call, None, "name", "Next player, say your first name.")
+        name = spoken_name(heard)
         if not name or len(name) > 32:
             continue
         yes, _ = await ask(call, name, "confirmation", f"I heard {name}. Is that right?")
-        if not yes or yes.casefold().strip(".!") != "yes":
+        if not confirmed(yes):
             continue
         try:
             game.add_player(name)
@@ -110,8 +113,8 @@ async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *
                 break
             answer, _ = await ask(call, player, "decision",
                                   f"{player}, another round or guess the Impostor?")
-            choice = {"another round": Choice.CONTINUE, "guess the impostor": Choice.VOTE}
-            key = (answer or "").casefold().strip(".!?")
+            choice = {"continue": Choice.CONTINUE, "vote": Choice.VOTE}
+            key = decision(answer)
             if game.phase == Phase.DECISION and player in game.players and key in choice:
                 game.record_decision(player, choice[key])
         if game.phase == Phase.DECISION:
@@ -132,8 +135,12 @@ async def play(game: "Game", call: Call, choose_question, sleep=asyncio.sleep, *
                                     f"{player}, say one player's name for your vote.", True)
                 if not vote or game.phase != Phase.VOTING or player not in game.players:
                     break
+                target = roster_name(vote, [p for p in game.players if p != player])
+                if target is None:
+                    await call.say("Please say just one other player's name.")
+                    continue
                 try:
-                    game.record_vote(player, vote.rstrip(".!?"))
+                    game.record_vote(player, target)
                     break
                 except GameError:
                     await call.say("Please choose another player on the roster.")
