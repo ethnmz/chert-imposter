@@ -8,6 +8,10 @@ import asyncio
 from dataclasses import dataclass
 
 
+# Prompts anyone may answer: who speaks doesn't matter for these.
+OPEN_KINDS = frozenset({"name", "count", "again"})
+
+
 @dataclass(frozen=True)
 class Turn:
     number: int
@@ -48,7 +52,7 @@ class TurnCall:
         if turn is not expected or reply.done() or not text.strip():
             return False
         if expected.player is None:
-            if expected.kind != "name":
+            if expected.kind not in OPEN_KINDS:
                 return False
         elif player != expected.player:
             return False

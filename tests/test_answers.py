@@ -36,3 +36,12 @@ def test_roster_name(text, name):
 ])
 def test_spoken_name(text, name):
     assert spoken_name(text) == name
+
+
+@pytest.mark.parametrize("text,count", [
+    ("four", 4), ("There are 5 of us.", 5), ("three people", 3),
+    ("three or four", None), ("lots", None), (None, None),
+])
+def test_player_count(text, count):
+    from facetime.answers import player_count
+    assert player_count(text) == count

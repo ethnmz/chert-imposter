@@ -1,0 +1,194 @@
+"""Opt-in end-to-end run of the game host on LiveKit Cloud. Never invokes Chert.
+
+One synthetic caller joins a unique room as a single participant, like Chert's
+bridge: every "player" speaks through it. It reads the host's live transcript
+and answers with prerecorded speech. Real STT, TTS and Claude run (paid).
+
+    python tools/host_probe.py <answers dir> <private .env>
+
+The answers dir holds 16 kHz mono PCM16 WAVs: count, ana, ben, cy, yes, no,
+clue, explain, decide, vote_ana, vote_ben.
+"""
+import asyncio
+import os
+import re
+import secrets
+import subprocess
+import sys
+import time
+import wave
+from contextlib import AsyncExitStack
+from pathlib import Path
+
+from dotenv import load_dotenv
+from livekit import api, rtc
+
+from tools.livekit_probe import remove_probe, stop_readers, stop_worker
+
+TOPIC = "lk.transcription"
+
+
+def load(folder):
+    clips = {}
+    for path in Path(folder).glob("*.wav"):
+        with wave.open(str(path)) as w:
+            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2):
+                raise ValueError(f"{path.name}: use mono 16 kHz PCM16")
+            clips[path.stem] = w.readframes(w.getnframes())
+    return clips
+
+
+def answer_for(line, names):
+    """Pick the caller's reply to one host line, or None to stay quiet."""
+    t = line.lower()
+    if "how many people" in t:
+        return "count"
+    if "say your first name" in t:
+        return next(names, None)
+    if "is that right" in t:
+        return "yes"
+    if "by imessage" in t:
+        return None
+    if "your clue" in t:
+        return "clue"
+    if "another round or guess" in t:
+        return "decide"
+    if "for your vote" in t:
+        return "vote_ben" if t.startswith("ana") else "vote_ana"
+    if "play again" in t:
+        return "no"
+    if t.rstrip().endswith("?") and re.match(r"^(ana|ben|cy),", t):
+        return "explain"  # the interrogation question
+    return None
+
+
+async def main():
+    clips = load(sys.argv[1])
+    load_dotenv(sys.argv[2], override=True)
+    name = "hostprobe-" + secrets.token_hex(6)
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "facetime.host_agent", "dev", "--no-reload",
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        cwd=Path(__file__).resolve().parents[1], stdin=subprocess.DEVNULL,
+        env=dict(os.environ, AGENT_NAME=name, CHERT_BRIDGE_PREFIX="caller",
+                 PYTHONUNBUFFERED="1"),
+    )
+    registered = asyncio.Event()
+    errors = []
+
+    async def logs():
+        async for raw in proc.stdout:
+            s = raw.decode(errors="ignore")
+            if "registered worker" in s:
+                registered.set()
+            if re.search(r"Traceback|\bERROR\b|[A-Za-z]+Error\b", s):
+                errors.append(s.strip()[:200])
+                print("worker error:", s.strip()[:200], flush=True)
+            m = re.search(r"session over: \S+|turn_gap_ms=\d+|remote_peers=\d+ peak_peers=\d+ "
+                          r"subscribed_audio=\d+", s)
+            if m:
+                print("worker", m.group(0), flush=True)
+
+    logtask = asyncio.create_task(logs())
+    tasks, lines = [], asyncio.Queue()
+    video = asyncio.Event()
+    async with AsyncExitStack() as cleanup:
+        cleanup.push_async_callback(stop_worker, proc, logtask)
+        lk = await cleanup.enter_async_context(api.LiveKitAPI())
+        await asyncio.wait_for(registered.wait(), 25)
+        print("stage: worker registered", flush=True)
+        await lk.room.create_room(api.CreateRoomRequest(name=name, empty_timeout=60))
+        cleanup.push_async_callback(remove_probe, lk, name)
+        cleanup.push_async_callback(stop_readers, tasks)
+
+        room = rtc.Room()
+        cleanup.push_async_callback(room.disconnect)
+        source = rtc.AudioSource(16000, 1)
+        cleanup.push_async_callback(source.aclose)
+        mine = {}
+
+        def on_text(reader, identity):
+            async def read():
+                text = await reader.read_all()
+                own = reader.info.attributes.get("lk.transcribed_track_id") == mine.get("sid")
+                if text.strip() and not own:
+                    await lines.put((time.monotonic(), text.strip()))
+            tasks.append(asyncio.create_task(read()))
+
+        def on_track(track, pub, who):
+            if track.kind == rtc.TrackKind.KIND_VIDEO:
+                video.set()
+
+        room.register_text_stream_handler(TOPIC, on_text)
+        room.on("track_subscribed", on_track)
+        token = (api.AccessToken().with_identity("caller-" + name)
+                 .with_grants(api.VideoGrants(room_join=True, room=name)).to_jwt())
+        await room.connect(os.environ["LIVEKIT_URL"], token)
+        track = rtc.LocalAudioTrack.create_audio_track("speech", source)
+        pub = await room.local_participant.publish_track(
+            track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
+        mine["sid"] = pub.sid
+        print("stage: caller joined and publishing", flush=True)
+
+        async def speak(key):
+            data = clips[key]
+            for pos in range(0, len(data) + 32000, 640):  # sample plus 1 s of silence
+                await source.capture_frame(rtc.AudioFrame(
+                    data[pos:pos + 640].ljust(640, b"\0"), 16000, 1, 320))
+            return time.monotonic() - 1.0  # when the speech itself ended
+
+        await lk.agent_dispatch.create_dispatch(
+            api.CreateAgentDispatchRequest(room=name, agent_name=name))
+        await asyncio.sleep(3)
+        ready = time.monotonic()
+        await lk.room.update_room_metadata(api.UpdateRoomMetadataRequest(
+            room=name, metadata='{"chert_bridge_ready":true}'))
+        print("stage: dispatched, bridge_ready set", flush=True)
+
+        finished = False
+        names = iter(["ana", "ben", "cy"])
+        spoke_at, gaps, first = None, [], None
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline:
+            try:
+                at, line = await asyncio.wait_for(lines.get(), 45)
+            except TimeoutError:
+                print("no host line for 45 s")
+                break
+            if first is None:
+                first = at - ready
+                print("first host line (transcript complete) after ready ms", round(first * 1000))
+            if spoke_at is not None:
+                gaps.append(at - spoke_at)
+                spoke_at = None
+            print("HOST:", line, flush=True)
+            if "leaving now" in line.lower():
+                finished = True
+                break
+            key = answer_for(line, names)
+            if key:
+                # Let the host finish this line before answering.
+                await asyncio.sleep(0.4)
+                spoke_at = await speak(key)
+                print("  caller:", key, flush=True)
+        await asyncio.sleep(3)
+        print("winner video track seen:", video.is_set())
+        if gaps:
+            gaps.sort()
+            print("answer end -> next host line complete, s: median",
+                  round(gaps[len(gaps) // 2], 2), "range", round(gaps[0], 2), "-",
+                  round(gaps[-1], 2), "n", len(gaps))
+        print("worker errors:", errors[:5] or "none")
+        if errors or not finished:
+            raise RuntimeError("host did not finish the session cleanly")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: host_probe.py answers_dir private.env")
+    try:
+        asyncio.run(asyncio.wait_for(main(), 420))
+    except Exception as exc:
+        print("failed", type(exc).__name__, exc)
+        sys.exit(1)
+    print("host probe complete")
