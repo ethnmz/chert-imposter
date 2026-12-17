@@ -46,9 +46,31 @@ TTS_MODEL = "cartesia/sonic-3"
 server = AgentServer()
 
 
+# Players wait in silence during a Claude call, so fail fast: the script's
+# helpers catch the timeout and use their plain-code fallback.
+CLAUDE_TIMEOUT = 8.0
+CLAUDE_RETRIES = 1
+
+
 def claude() -> anthropic.Anthropic | None:
     """The script's Claude helpers fall back to plain code without a client."""
-    return anthropic.Anthropic() if os.environ.get("ANTHROPIC_API_KEY") else None
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        return None
+    return anthropic.Anthropic(timeout=CLAUDE_TIMEOUT, max_retries=CLAUDE_RETRIES)
+
+
+def open_session(store: Path | None):
+    """The saved game, or a new one. A game whose call already ended is not
+    resumed: the next call starts fresh (a crash mid-game still resumes)."""
+    from app.session import GameSession
+    from game import Phase
+
+    if store is None:
+        return GameSession()
+    session = GameSession.load(store)
+    if session.game.phase == Phase.ENDED:
+        return GameSession(store=store)
+    return session
 
 
 def claude_helpers(client, rng):
@@ -114,8 +136,6 @@ async def entrypoint(ctx: JobContext) -> None:
 
 
 async def run_call(ctx: JobContext) -> None:
-    from app.session import GameSession
-
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
     voice_session = AgentSession(stt=STT_MODEL, tts=TTS_MODEL)  # no LLM: scripted host
     ctx.add_shutdown_callback(observe(ctx.room, voice_session))
@@ -137,7 +157,7 @@ async def run_call(ctx: JobContext) -> None:
     stop_waiting = greet_on_bridge_ready(ctx.room, ready.set)
 
     store = os.environ.get("GAME_STORE")
-    session = GameSession.load(Path(store)) if store else GameSession()
+    session = open_session(Path(store) if store else None)
     roster_file = os.environ.get("PLAYERS_FILE")
     messenger = poller = None
     if roster_file:

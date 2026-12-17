@@ -182,7 +182,8 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
         return wrap
 
     while game.phase == Phase.CLUES:
-        await call.say(script.round_start(game.round, list(game.order)))
+        if game.turn == 0:  # resumed mid-round: skip the intro, ask whoever is next
+            await call.say(script.round_start(game.round, list(game.order)))
         while game.phase == Phase.CLUES:
             player = game.current_speaker
             clue, source = await ask(call, player, "clue", script.your_turn(player), True)

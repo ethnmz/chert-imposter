@@ -54,3 +54,29 @@ async def test_claude_helpers_work_without_a_client():
         await session.run(lambda g, n=name: g.record_clue(n, "sweet"))
     asked = await questions(session.game)
     assert asked and all(set(q) >= {"player", "question"} for q in asked)
+
+
+async def test_a_finished_saved_game_starts_fresh_on_the_next_call(tmp_path):
+    store = tmp_path / "game.json"
+    old = GameSession(store=store)
+    for name, phone in PHONES.items():
+        await old.join(name, phone)
+    await old.run(lambda g: g.end_session())  # the last call ended
+    session = host_agent.open_session(store)
+    assert session.game.phase == game.Phase.LOBBY and session.game.players == []
+
+
+async def test_a_saved_game_in_progress_is_resumed(tmp_path):
+    store = tmp_path / "game.json"
+    old = GameSession(store=store)
+    for name, phone in PHONES.items():
+        await old.join(name, phone)
+    await old.run(lambda g: g.start_game(game.WordPair("Candy", "Mint", "Gum")))
+    session = host_agent.open_session(store)
+    assert session.game.phase == game.Phase.WORDS and session.phone_of("Ana")
+
+
+def test_claude_calls_are_bounded_for_a_live_call(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    client = host_agent.claude()
+    assert client.timeout <= 10 and client.max_retries <= 1
