@@ -184,3 +184,8 @@ def test_story_falls_back_when_it_leaks_a_word_or_fails():
 
 def test_scoreboard_is_ranked_by_points_then_name():
     assert script.scoreboard({"cy": 1, "Ana": 2, "Ben": 1}) == "Scores: Ana 2, Ben 1 and cy 1."
+
+
+def test_join_problems_have_lines():
+    assert "full at 8 players" in script.game_full("Eve")
+    assert script.name_taken("Ana").startswith("We already have a Ana.")

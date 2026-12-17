@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from game.machine import DISCUSSION_SECONDS, Game, Outcome, Result, WordPair, name_key
+from game.machine import DISCUSSION_SECONDS, MAX_PLAYERS, Game, Outcome, Result, WordPair, name_key
 
 if TYPE_CHECKING:
     import anthropic
@@ -55,6 +55,14 @@ def welcome(players: list[str]) -> str:
 
 def player_joined_mid_game(name: str) -> str:
     return f"Welcome, {name}! A game's already going, so you'll be dealt in next game."
+
+
+def game_full(name: str) -> str:
+    return f"Sorry {name}, the game is full at {MAX_PLAYERS} players. You can watch this one."
+
+
+def name_taken(name: str) -> str:
+    return f"We already have a {name}. Can you give me a nickname instead?"
 
 
 def words_sent() -> str:
