@@ -4,7 +4,7 @@ import asyncio
 from livekit import rtc
 from PIL import Image, ImageDraw, ImageFont
 
-from facetime.host import result_title
+from game.script import winner_caption
 
 
 def card(result):
@@ -13,7 +13,7 @@ def card(result):
     draw.rounded_rectangle((54, 50, 906, 490), 36, fill="#1d2945")
     for y, text, size, color in (
         (146, f"IMPOSTOR   /   GAME {result.game_number}", 30, "#91caff"),
-        (261, result_title(result), 80, "#fff7dc"),
+        (261, winner_caption(result), 80, "#fff7dc"),
         (380, "VOTE TIED" if len(result.accused) > 1 else "ROUND COMPLETE", 30, "#65e3be"),
     ):
         draw.text((480, y), text, font=ImageFont.load_default(size), anchor="mm", fill=color)

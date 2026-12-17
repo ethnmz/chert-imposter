@@ -50,21 +50,21 @@ async def test_host_session_runs_one_game_through_act_and_ends():
     async def words(g, c, a):
         await a(lambda x: x.close_confirmations())
     pair = AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum"))
-    choose = AsyncMock(return_value=("Ana", "Ana, what made you think of that clue?"))
+    questions = AsyncMock(return_value=[{"player": "Ana", "question": "Ana, why that clue?"}])
 
-    result = await host_session(state, call, choose_question=choose, pick_pair=pair,
+    result = await host_session(state, call, questions=questions, pick_pair=pair,
                                 deliver_words=words, act=act, sleep=AsyncMock())
     assert state.players == ["Ana", "Ben", "Cy"]
     assert result.votes and result.outcome in ("crew_wins", "impostor_wins")
     assert state.phase == game.Phase.ENDED
     assert len(calls) > 10
-    assert "leaving" in call.say.await_args.args[0]
+    assert "heading out" in call.say.await_args.args[0]
 
 
 @needs_game
 async def test_host_session_play_again_starts_second_game():
     state = game.Game()
-    answers = iter(["yes", "no"])
+    answers = iter(["play again", "we're done"])
     call = AsyncMock()
     base = script(state)
     call.receive.side_effect = lambda p, k, s: next(answers) if k == "again" else base(p, k, s)
@@ -72,9 +72,13 @@ async def test_host_session_play_again_starts_second_game():
     async def words(g, c, a):
         await a(lambda x: x.close_confirmations())
     pair = AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum"))
-    result = await host_session(state, call, choose_question=AsyncMock(return_value=("Ana", "Q?")),
-                                pick_pair=pair, deliver_words=words, sleep=AsyncMock())
+    recap = AsyncMock()
+    result = await host_session(state, call, questions=AsyncMock(return_value=[]),
+                                pick_pair=pair, deliver_words=words, recap=recap,
+                                sleep=AsyncMock())
     assert result.game_number == 2 and pair.await_count == 2
+    assert recap.await_count == 2
+    assert "recap" in call.say.await_args.args[0]
 
 
 @needs_game
@@ -106,7 +110,57 @@ async def test_text_clue_landing_first_makes_late_voice_clue_a_no_op():
 
     call = AsyncMock()
     call.receive.side_effect = script(state)
-    await play(state, call, AsyncMock(return_value=(first, "Q?")), AsyncMock(), act=act)
+    await play(state, call, AsyncMock(return_value=[]), AsyncMock(), act=act)
     round1 = [c for c in state.result.clues if c["round"] == 1]
     assert [c["player"] for c in round1].count(first) == 1
     assert next(c for c in round1 if c["player"] == first)["source"] == "text"
+
+
+@needs_game
+async def test_roster_players_are_read_back_and_confirmed():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    call = AsyncMock()
+    call.receive.return_value = "yes"
+    assert await welcome(state, call)
+    prompt = call.receive.await_args_list[0]
+    assert prompt.args[:2] == (None, "again")
+    assert "Did I get everyone?" in call.say.await_args_list[0].args[0]
+
+
+@needs_game
+async def test_wrong_roster_ends_the_session_without_a_game():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    call = AsyncMock()
+    call.receive.return_value = "no"
+    pair = AsyncMock()
+    assert await host_session(state, call, pick_pair=pair, deliver_words=AsyncMock()) is None
+    pair.assert_not_awaited()
+    assert state.phase == game.Phase.ENDED
+
+
+@needs_game
+async def test_resume_in_words_phase_closes_confirmations_and_plays():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+    pair, words = AsyncMock(), AsyncMock()
+    result = await host_session(state, call, pick_pair=pair, deliver_words=words,
+                                questions=AsyncMock(return_value=[]), sleep=AsyncMock())
+    pair.assert_not_awaited() and words.assert_not_awaited()
+    assert result.game_number == 1 and state.phase == game.Phase.ENDED
+
+
+@needs_game
+async def test_ended_game_is_not_replayed():
+    state = game.Game()
+    state.end_session()
+    call = AsyncMock()
+    await host_session(state, call, pick_pair=AsyncMock(), deliver_words=AsyncMock())
+    call.say.assert_not_awaited()

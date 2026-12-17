@@ -6,7 +6,6 @@ import pytest
 import game
 from facetime import camera
 from facetime.host import ask, play, welcome
-from facetime.question import interrogator
 
 
 @pytest.mark.asyncio
@@ -15,41 +14,6 @@ async def test_fallback():
     call.receive.side_effect = [TimeoutError, "  chewy "]
     assert await ask(call, "A", "clue", "Ready?", True) == ("chewy", "text")
     call.receive.assert_awaited_with("A", "clue", "text")
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("content,player", [
-    ('{"clue":1,"question":2}', "Ben"),
-    ('{"clue":-1,"question":0}', "Ana"),
-    ('{"clue":true,"question":1}', "Ana"),
-    ('{"clue":1,"question":99}', "Ana"),
-    ('{}', "Ana"), ("invalid", "Ana"),
-])
-async def test_neutral_question(content, player):
-    reply = NS(stop_reason="end_turn", content=[NS(type="text", text=content)])
-    create = AsyncMock(return_value=reply)
-    choose = interrogator(NS(messages=NS(create=create)), "test")
-    name, prompt = await choose([("Ana", "red"), ("Ben", "crunchy")])
-    assert name == player and prompt.endswith("?")
-    assert "Ana" not in str(create.call_args)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("reply,player", [
-    # Thinking precedes the answer on current models.
-    (NS(stop_reason="end_turn", content=[NS(type="thinking", thinking=""),
-                                         NS(type="text", text='{"clue":1,"question":0}')]), "Ben"),
-    # Thinking used the whole budget: no text block, fall back.
-    (NS(stop_reason="max_tokens", content=[NS(type="thinking", thinking="")]), "Ana"),
-    (NS(stop_reason="refusal", content=[]), "Ana"),
-])
-async def test_question_skips_thinking(reply, player):
-    create = AsyncMock(return_value=reply)
-    choose = interrogator(NS(messages=NS(create=create)), "test")
-    name, prompt = await choose([("Ana", "red"), ("Ben", "crunchy")])
-    assert name == player and prompt.startswith(f"{player}, ") and prompt[len(player) + 2].islower()
-    kwargs = create.call_args.kwargs
-    assert kwargs["max_tokens"] >= 1024 and kwargs["output_config"]["effort"] == "low"
 
 
 @pytest.mark.asyncio
@@ -86,14 +50,15 @@ async def test_two_rounds():
 
     call.receive.side_effect = reply
     timer = AsyncMock()
-    choose = AsyncMock(return_value=("Ana", "Why cool?"))
-    result = await play(state, call, choose, sleep=timer)
-    timer.assert_awaited_once_with(30)
+    choose = AsyncMock(return_value=[{"player": "Ana", "question": "Ana, why cool?"}])
+    result = await play(state, call, choose, sleep=timer, story=AsyncMock(return_value=""))
+    assert [c.args[0] for c in timer.await_args_list] == [20, 10]
     assert state.order == first[1:] + first[:1]
     assert len(result.votes) == 3 and len(result.interrogations) == 2
     assert len(result.clues) == 6
-    assert "summer" in call.say.await_args.args[0]
-    assert "Mint" in call.say.await_args.args[0]
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert any("Mint" in line and "Gum" in line for line in said)  # reveal_facts
+    assert said[-1].startswith("Scores:")
 
 
 @pytest.mark.skipif(not hasattr(game, "Game"), reason="requires CHE-17")
@@ -106,19 +71,10 @@ async def test_all_voice_and_text_missing():
     state.close_confirmations()
     call = AsyncMock()
     call.receive.return_value = None
-    choose = AsyncMock()
+    choose = AsyncMock(return_value=[])
     result = await play(state, call, choose, sleep=AsyncMock())
-    choose.assert_not_awaited()
     assert result.votes == {}
     assert all(c["source"] == "skipped" for c in result.clues)
-
-
-@pytest.mark.asyncio
-async def test_timeout_question():
-    create = AsyncMock(side_effect=TimeoutError)
-    choose = interrogator(NS(messages=NS(create=create)), "test")
-    name, prompt = await choose([("Ana", "crunchy"), ("Ben", "red")])
-    assert name == "Ben" and "red" not in prompt
 
 
 @pytest.mark.skipif(not hasattr(game, "Game"), reason="requires CHE-17")
@@ -136,18 +92,43 @@ async def test_drop_while_waiting_for_clue():
         return "late"
 
     call.receive.side_effect = drop
-    result = await play(state, call, AsyncMock())
+    result = await play(state, call, AsyncMock(return_value=[]))
     assert result.clues == []
     assert result.outcome in ("impostor_left", "not_enough_players")
     call.receive.assert_awaited_once()
 
 
-def test_reveal_quotes_without_doubled_punctuation():
-    from facetime.host import reveal
-    result = NS(clues=[{"player": "Sai", "text": "Sweet and chewy."}],
-                interrogations=[{"player": "Ana", "answer": "It's sugary!"}], accused=["Ben"],
-                impostor="Ben", odd_word="Mint", common_word="Candy", outcome="crew_wins",
-                scores={"Ana": 1})
-    text = reveal(result)
-    assert "Sai said “Sweet and chewy”" in text and "explained, “It's sugary”." in text
-    assert ".”." not in text
+@pytest.mark.asyncio
+async def test_camera_card_uses_the_script_caption():
+    from game.script import winner_caption
+    result = NS(outcome=game.Outcome.CREW_WINS, game_number=1, accused=["Ben"], impostor="Ben",
+                odd_word="Mint", common_word="Candy", scores={})
+    assert winner_caption(result)
+    frame = camera.card(result)
+    assert (frame.width, frame.height) == (960, 540)
+
+
+@pytest.mark.asyncio
+async def test_interrogation_skips_a_player_who_left():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy", "Dee"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    gone, asked_next = [p for p in state.players if p != state.impostor][:2]
+    call = AsyncMock()
+
+    def reply(player, kind, source):
+        if kind == "decision":
+            return "guess"
+        if kind == "vote":
+            return next(p for p in state.players if p != player)
+        return "cool"
+    call.receive.side_effect = reply
+
+    async def questions(g):
+        g.remove_player(gone)  # hangs up while Claude is drafting
+        return [{"player": gone, "question": "Why?"}, {"player": asked_next, "question": "Why?"}]
+    await play(state, call, questions, sleep=AsyncMock())
+    asked = [c.args[0] for c in call.receive.await_args_list if c.args[1] == "explanation"]
+    assert asked == [asked_next]

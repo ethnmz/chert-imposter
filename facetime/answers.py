@@ -36,10 +36,15 @@ def _sound(word: str) -> str:
 
 
 def roster_name(text: str | None, roster: list[str]) -> str | None:
-    """The one roster name spoken in the answer, or None if zero or several."""
-    spoken = " " + " ".join(_sound(w) for w in words(text)) + " "
-    hits = {name for name in roster
-            if " " + " ".join(_sound(w) for w in words(name)) + " " in spoken}
+    """The one roster name spoken in the answer, or None if zero or several.
+
+    Like the game (docs/RULES.md), names match ignoring case and spaces
+    ("maryjane" is "Mary Jane"), and also doubled letters (Ana or Anna).
+    """
+    tokens = words(text)
+    spoken = {_sound("".join(tokens[i:j]))
+              for i in range(len(tokens)) for j in range(i + 1, min(i + 4, len(tokens) + 1))}
+    hits = {name for name in roster if _sound("".join(words(name))) in spoken}
     return hits.pop() if len(hits) == 1 else None
 
 
@@ -67,3 +72,10 @@ def player_count(text: str | None) -> int | None:
     found = {int(w) if w.isdigit() else _NUMBERS[w]
              for w in words(text) if w.isdigit() or w in _NUMBERS}
     return found.pop() if len(found) == 1 else None
+
+
+def play_again(text: str | None) -> bool:
+    """True for 'play again' / 'yes'; False for "we're done", 'no' or anything unclear."""
+    w = set(words(text))
+    stop = {"done", "no", "nope", "stop", "finished", "enough", "bye"}
+    return bool(w & ({"again", "another"} | YES)) and not w & stop
