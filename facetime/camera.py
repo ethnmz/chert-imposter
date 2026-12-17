@@ -4,7 +4,7 @@ import asyncio
 from livekit import rtc
 from PIL import Image, ImageDraw, ImageFont
 
-from facetime.host import result_title
+from game.script import winner_caption
 
 
 def fit(draw, text, size, width=800, smallest=22):
@@ -24,11 +24,11 @@ def card(result):
     top = sorted(result.scores.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
     lines = (
         (100, f"IMPOSTOR  ·  GAME {result.game_number}", 26, "#91caff"),
-        (185, result_title(result), 76, "#fff7dc"),
+        (185, winner_caption(result), 76, "#fff7dc"),
         (270, f"{result.impostor} was the Impostor", 36, "#ffd28a"),
         (330, f"Crew: {result.common_word}   ·   Impostor: {result.odd_word}", 30, "#e6ecff"),
         (400, "   ".join(f"{name} {score}" for name, score in top), 30, "#65e3be"),
-        (458, "Vote tied" if len(result.accused) > 1 else "Full recap in your group chat",
+        (458, "Vote tied" if len(result.accused) > 1 else "Thanks for playing",
          22, "#91caff"),
     )
     for y, text, size, color in lines:

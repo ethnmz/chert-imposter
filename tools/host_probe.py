@@ -61,14 +61,16 @@ def answer_for(line, names):
     if "is that right" in t:
         names.confirmed()
         return "yes"
-    if "by imessage" in t:
-        return None
-    if "your clue" in t:
+    if "text me" in t:
+        return None  # the text fallback offer: keep waiting for the voice prompt
+    if t.endswith("your clue?"):
         return "clue"
-    if "another round or guess" in t:
+    if "round or guess?" in t:
         return "decide"
-    if "for your vote" in t:
+    if "who's the impostor?" in t:
         return "vote_ana" if t.startswith("ben") else "vote_ben"
+    if "who do you vote for" in t or "pick someone else" in t:
+        return "vote_ana" if "ben" in t.split(",")[0] else "vote_ben"
     if "play again" in t:
         return "no"
     if t.rstrip().endswith("?") and re.match(r"^(ana|ben|cy),", t):
@@ -84,8 +86,8 @@ async def main():
         sys.executable, "-m", "facetime.host_agent", "dev", "--no-reload",
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         cwd=Path(__file__).resolve().parents[1], stdin=subprocess.DEVNULL,
-        env=dict(os.environ, AGENT_NAME=name, CHERT_BRIDGE_PREFIX="caller",
-                 PYTHONUNBUFFERED="1"),
+        env={**{k: v for k, v in os.environ.items() if k not in ("PLAYERS_FILE", "GAME_STORE")},
+             "AGENT_NAME": name, "CHERT_BRIDGE_PREFIX": "caller", "PYTHONUNBUFFERED": "1"},
     )
     registered = asyncio.Event()
     errors = []
@@ -195,7 +197,7 @@ async def main():
                 gaps.append(at - spoke_at)
                 spoke_at = None
             print("HOST:", line, flush=True)
-            if "leaving now" in line.lower():
+            if "heading out" in line.lower():
                 finished = True
                 break
             key = answer_for(line, names)

@@ -24,7 +24,7 @@ def test_decision(text, choice):
 @pytest.mark.parametrize("text,name", [
     ("Ana", "Ana"), ("I vote for ana.", "Ana"), ("Definitely Mary Jo", "Mary Jo"),
     ("Ana or Ben", None), ("nobody", None), ("Anabelle", None), (None, None),
-    ("I vote for Anna", "Ana"), ("Benn", "Ben"),
+    ("I vote for Anna", "Ana"), ("Benn", "Ben"), ("maryjo", "Mary Jo"), ("Mary  jo!", "Mary Jo"),
 ])
 def test_roster_name(text, name):
     assert roster_name(text, ["Ana", "Ben", "Mary Jo"]) == name
@@ -46,3 +46,12 @@ def test_spoken_name(text, name):
 def test_player_count(text, count):
     from facetime.answers import player_count
     assert player_count(text) == count
+
+
+@pytest.mark.parametrize("text,again", [
+    ("play again", True), ("Yes!", True), ("another one", True),
+    ("we're done", False), ("no", False), ("again? no, we're done", False), (None, False),
+])
+def test_play_again(text, again):
+    from facetime.answers import play_again
+    assert play_again(text) is again

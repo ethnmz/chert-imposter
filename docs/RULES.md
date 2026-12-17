@@ -1,0 +1,86 @@
+# Impostor: Rules and Host Script (CHE-11)
+
+The rules the AI host enforces, and where each one lives in code. Game state is
+plain code in `game/machine.py`. What the host says is in `game/script.py`.
+Word pairs are in `game/words.py`.
+
+## Players
+
+- 3 to 8 players. The PRD targets 4 to 8; 3 is allowed so a 4-person game survives one drop.
+- Names come from speech, so they match ignoring case and spaces ("maryjane" is "Mary Jane").
+- Someone who joins mid-game is dealt in at the next game.
+
+## Words
+
+- Each game has a **category** and two words. Everyone gets the **common** word except one random player, the **Impostor**, who gets the **odd** word.
+- The Impostor is **not told** they're the Impostor. Every private text has the same format, so the message gives nothing away.
+- A pair is valid if both words are non-empty, at most 30 characters, different, and neither contains the other ("Fish" vs. "Swedish Fish" is rejected).
+- `choose_pair` asks Claude for a fresh pair, checks it in code, and falls back to the 36 curated pairs in `WORD_BANK` if anything goes wrong. Pairs already played in the session are avoided. Which word is the odd one is random.
+
+## Clue rounds
+
+- Round 1's speaking order is random. Each later round starts one player further along.
+- Each player gives one clue, by voice or by text if audio fails. A player who doesn't answer before the host's timeout is skipped.
+
+## Mini-round interrogation
+
+- After each clue round, the host asks up to **2** neutral questions.
+- Who gets asked is decided in code, vaguest clue first: a skipped clue, then a clue someone else also gave, then the shortest. Anyone can be asked, the Impostor included, so being questioned means nothing by itself.
+- Claude may phrase the questions, but it is never told the words or who the Impostor is. A question that names either word, or doesn't address the right player, is replaced by a plain question.
+
+## Another round or vote
+
+- Everyone answers "another round" or "guess the Impostor". The majority decides.
+- A tie, or nobody answering, means **vote**, so the game can't loop forever on a split group.
+
+## Discussion and voting
+
+- 30 seconds of discussion (`DISCUSSION_SECONDS`). The host runs the timer.
+- The host then asks each player in speaking order for their vote. You can't vote for yourself. You can change your vote until the last one is in. Missing votes when time runs out count as abstentions.
+- Nobody hears whether they were right until every vote is in.
+
+## Reveal
+
+- **The group wins** only if the Impostor alone has the most votes.
+- **The Impostor wins** if someone else has the most votes, the top is a tie, or nobody voted.
+- If the Impostor leaves the call, or too few players are left, the game ends with no points.
+- The host tells a short story from the real clues (Claude, optional), then the facts: who the Impostor was, both words, and the result. The facts always come from code (`reveal_facts`), never from Claude.
+
+## Scoring
+
+- Each player on the winning side gets 1 point. Scores carry across games in the same call.
+
+## Play again
+
+- After the reveal, players can start a new game in the same call or end the session. The host leaves without ending the FaceTime call.
+
+## Host script order
+
+| Phase | Lines (`game/script.py`) |
+|---|---|
+| Lobby | `welcome`, `RULES`, `player_joined_mid_game`, `game_full`, `name_taken` |
+| Words | `words_sent`, `waiting_for_confirmations` |
+| Clues | `round_start`, `your_turn`, `text_fallback_hint`, `clue_skipped` |
+| Interrogation | `interrogation_questions` |
+| Decision | `decision_prompt`, `decision_result` |
+| Discussion | `discussion_start`, `discussion_warning`, `discussion_end` |
+| Voting | `ask_vote`, `vote_unclear`, `no_self_vote`, `votes_in` |
+| Reveal | `reveal_story`, then `reveal_facts`, `scoreboard`, `winner_caption` (camera) |
+| After | `play_again_prompt`, `goodbye` |
+
+The group iMessage recap is built by `imessage/play.py` (CHE-18).
+
+## Decisions for Aditri to confirm
+
+Ethan's draft of the state machine (PR #4) made these calls. They are written above as the current rules:
+
+1. 3 to 8 players.
+2. A tie on "another round or vote" means vote.
+3. The group wins only if the Impostor alone has the most votes. A tie lets the Impostor win.
+4. 1 point per player on the winning side.
+5. Later rounds rotate the order by one.
+6. No self-votes; votes can change until the last one is in.
+
+One more is proposed but **not implemented**:
+
+7. **A round cap.** Right now a group can pick "another round" forever. Proposal: after round 3, skip the question and go straight to discussion.
