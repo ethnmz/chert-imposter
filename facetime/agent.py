@@ -7,11 +7,10 @@ Run (terminal 1):  python -m facetime.agent dev
 Then (terminal 2): chert doctor && chert dev
 """
 
-import asyncio
 import os
 
 from dotenv import load_dotenv
-from livekit.agents import Agent, AgentServer, AgentSession, JobContext, cli
+from livekit.agents import Agent, AgentServer, AgentSession, AutoSubscribe, JobContext, cli, room_io
 
 from facetime.greet import greet_on_bridge_ready
 
@@ -40,17 +39,36 @@ server = AgentServer()
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: JobContext) -> None:
     # Join at once. `chert dev` keeps a waiting room with the agent already in it.
-    await ctx.connect()
+    await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
 
-    # Wait for Chert's signal before opening the (paid) model session.
-    ready = asyncio.Event()
-    greet_on_bridge_ready(ctx.room, ready.set)
-    await ready.wait()
+    # Don't open the (paid) model session until a caller is in the room. Doctor
+    # test jobs may end without one.
+    caller = await ctx.wait_for_participant()
 
-    # The session publishes the one audio track Chert allows per call.
+    # Start the session now, before Chert's ready signal: it publishes the agent's
+    # one audio track, and the FaceTime bridge only reports ready once it's there.
     session = AgentSession(stt=STT_MODEL, llm=LLM_MODEL, tts=TTS_MODEL)
-    await session.start(agent=Agent(instructions=INSTRUCTIONS), room=ctx.room)
-    session.say(GREETING, allow_interruptions=False)
+    await session.start(
+        agent=Agent(instructions=INSTRUCTIONS),
+        room=ctx.room,
+        room_options=room_io.RoomOptions(
+            participant_identity=caller.identity,
+            video_input=False,
+            text_input=False,
+            close_on_disconnect=True,
+            delete_room_on_close=False,
+        ),
+    )
+
+    # Greet once, on Chert's bridge_ready signal; never just because someone joined.
+    stop_greeting = greet_on_bridge_ready(
+        ctx.room, lambda: session.say(GREETING, allow_interruptions=False)
+    )
+
+    async def on_shutdown() -> None:
+        stop_greeting()
+
+    ctx.add_shutdown_callback(on_shutdown)
 
 
 if __name__ == "__main__":
