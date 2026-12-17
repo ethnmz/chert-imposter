@@ -1,4 +1,4 @@
-"""Plain-code Impostor game state machine, word pairs (game.words) and host script (game.script)."""
+"""Plain-code Impostor game state machine, word pairs (game.words), host script (game.script) and daily loop (game.daily)."""
 
 from game.machine import (
     DISCUSSION_SECONDS,
