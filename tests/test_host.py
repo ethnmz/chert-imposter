@@ -141,3 +141,10 @@ async def test_drop_while_waiting_for_clue():
     assert result.clues == []
     assert result.outcome in ("impostor_left", "not_enough_players")
     call.receive.assert_awaited_once()
+
+
+def test_reveal_reads_scores_highest_first():
+    from facetime.host import reveal
+    result = NS(clues=[], interrogations=[], accused=["Ben"], impostor="Ben", odd_word="Mint",
+                common_word="Candy", outcome="crew_wins", scores={"Cy": 1, "Ana": 2, "Ben": 0})
+    assert reveal(result).endswith("Scores, Ana 2, Cy 1, Ben 0.")

@@ -115,7 +115,8 @@ def reveal(result):
         story.append(f'{last["player"]} explained, “{last["answer"]}”')
     lead = " Then ".join(story[-3:])
     tie = "The vote tied. " if len(result.accused) > 1 else ""
-    scores = ", ".join(f"{p} {s}" for p, s in result.scores.items())
+    board = sorted(result.scores.items(), key=lambda kv: (-kv[1], kv[0]))
+    scores = ", ".join(f"{p} {s}" for p, s in board)
     return (f"{lead + '. ' if lead else ''}{tie}{result.impostor} was the Impostor "
             f"with {result.odd_word}. Everyone else had {result.common_word}. "
             f"{result_title(result)} Scores, {scores}.")
