@@ -164,3 +164,43 @@ async def test_ended_game_is_not_replayed():
     call = AsyncMock()
     await host_session(state, call, pick_pair=AsyncMock(), deliver_words=AsyncMock())
     call.say.assert_not_awaited()
+
+
+@needs_game
+async def test_resume_mid_round_asks_the_current_speaker_not_the_first():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    first = state.current_speaker
+    state.record_clue(first, "sweet")  # the host crashed after the first clue
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+    await play(state, call, AsyncMock(return_value=[]), AsyncMock())
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert not any("you're first" in line for line in said[:1])
+    asked = [c.args[0] for c in call.receive.await_args_list if c.args[1] == "clue"]
+    assert first not in asked[:2]
+
+
+@needs_game
+async def test_resume_in_discussion_restarts_the_timer():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    for name in list(state.order):
+        state.record_clue(name, "sweet")
+    state.end_interrogation()
+    for name in state.players:
+        state.record_decision(name, game.Choice.VOTE)
+    assert state.phase == game.Phase.DISCUSSION
+    restored = game.Game.from_dict(state.to_dict())  # the host restarted here
+    call = AsyncMock()
+    call.receive.side_effect = script(restored)
+    timer = AsyncMock()
+    result = await play(restored, call, AsyncMock(return_value=[]), timer)
+    assert [c.args[0] for c in timer.await_args_list] == [20, 10]
+    assert result.votes

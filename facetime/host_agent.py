@@ -46,9 +46,31 @@ TTS_MODEL = "cartesia/sonic-3"
 server = AgentServer()
 
 
+# Players wait in silence during a Claude call, so fail fast: the script's
+# helpers catch the timeout and use their plain-code fallback.
+CLAUDE_TIMEOUT = 8.0
+CLAUDE_RETRIES = 1
+
+
 def claude() -> anthropic.Anthropic | None:
     """The script's Claude helpers fall back to plain code without a client."""
-    return anthropic.Anthropic() if os.environ.get("ANTHROPIC_API_KEY") else None
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        return None
+    return anthropic.Anthropic(timeout=CLAUDE_TIMEOUT, max_retries=CLAUDE_RETRIES)
+
+
+def open_session(store: Path | None):
+    """The saved game, or a new one. A game whose call already ended is not
+    resumed: the next call starts fresh (a crash mid-game still resumes)."""
+    from app.session import GameSession
+    from game import Phase
+
+    if store is None:
+        return GameSession()
+    session = GameSession.load(store)
+    if session.game.phase == Phase.ENDED:
+        return GameSession(store=store)
+    return session
 
 
 def claude_helpers(client, rng):
@@ -105,6 +127,31 @@ def texted_words(session, messenger, wait=CONFIRM_SECONDS, poll=0.5):
     return deliver
 
 
+async def until_closed(voice_session, work):
+    """Run the game until it ends or the call does.
+
+    When the caller hangs up, LiveKit closes the voice session but leaves the
+    job running, so the host would carry on and fail on its next line. Stop it
+    instead. Returns `work`'s result, or None if the call ended first.
+    """
+    task = asyncio.ensure_future(work)
+
+    def closed(_event) -> None:
+        if not task.done():
+            log.info("call ended mid-game; stopping the host")
+            task.cancel()
+
+    voice_session.on("close", closed)
+    try:
+        return await task
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():
+            raise  # we were cancelled ourselves (job shutdown): pass it on
+        return None
+    finally:
+        voice_session.off("close", closed)
+
+
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: JobContext) -> None:
     try:
@@ -114,8 +161,6 @@ async def entrypoint(ctx: JobContext) -> None:
 
 
 async def run_call(ctx: JobContext) -> None:
-    from app.session import GameSession
-
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
     voice_session = AgentSession(stt=STT_MODEL, tts=TTS_MODEL)  # no LLM: scripted host
     ctx.add_shutdown_callback(observe(ctx.room, voice_session))
@@ -137,7 +182,7 @@ async def run_call(ctx: JobContext) -> None:
     stop_waiting = greet_on_bridge_ready(ctx.room, ready.set)
 
     store = os.environ.get("GAME_STORE")
-    session = GameSession.load(Path(store)) if store else GameSession()
+    session = open_session(Path(store) if store else None)
     roster_file = os.environ.get("PLAYERS_FILE")
     messenger = poller = None
     if roster_file:
@@ -174,13 +219,13 @@ async def run_call(ctx: JobContext) -> None:
             log.info("recap sent: %s", await send_recap(session, messenger))
 
     try:
-        result = await host_session(
+        result = await until_closed(voice_session, host_session(
             game, voice.call,
             pick_pair=pick_pair,
             deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
             questions=questions, story=story, recap=recap,
             act=session.run, room=ctx.room,
-        )
+        ))
         log.info("session over: %s", result.outcome if result else "no game")
     finally:
         voice.close()
