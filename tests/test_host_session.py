@@ -110,3 +110,22 @@ async def test_text_clue_landing_first_makes_late_voice_clue_a_no_op():
     round1 = [c for c in state.result.clues if c["round"] == 1]
     assert [c["player"] for c in round1].count(first) == 1
     assert next(c for c in round1 if c["player"] == first)["source"] == "text"
+
+
+@needs_game
+async def test_onboarding_reads_back_roster_and_gives_rules_after_words():
+    state = game.Game()
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+    order = []
+
+    async def words(g, c, a):
+        order.append("words")
+        await a(lambda x: x.close_confirmations())
+    call.say.side_effect = lambda text: order.append(text)
+    await host_session(state, call, choose_question=AsyncMock(return_value=("Ana", "Q?")),
+                       pick_pair=AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum")),
+                       deliver_words=words, sleep=AsyncMock())
+    assert "Great, that's everyone: Ana, Ben and Cy." in order
+    rules = next(i for i, t in enumerate(order) if t.startswith("One of you has a different word"))
+    assert order.index("words") < rules

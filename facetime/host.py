@@ -85,10 +85,18 @@ async def welcome(game: "Game", call: Call, count: int | None = None, act=None):
             await call.say("Try a different short name.")
             continue
         if len(game.players) == count:
-            await call.say("Check your private word. One person has a different word. "
-                           "Give a clue without saying your word, then decide who to vote for.")
+            await call.say(f"Great, that's everyone: {spoken_list(game.players)}.")
             return True
     return False
+
+
+def spoken_list(names):
+    names = list(names)
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+RULES = ("One of you has a different word and doesn't know it. Give a short clue "
+         "without saying your word, then we'll find the Impostor.")
 
 
 def result_title(result):
@@ -221,6 +229,7 @@ async def host_session(game: "Game", call: Call, *, choose_question, pick_pair, 
         pair = await pick_pair()
         await act(lambda g: g.start_game(pair))
         await deliver_words(game, call, act)
+        await call.say(RULES if game.game_number == 1 else "New words are out. Same rules.")
         result = await play(game, call, choose_question, sleep, room=room, act=act)
         again, _ = await ask(call, None, "again", "Play again? Say yes or no.")
         if not confirmed(again):
