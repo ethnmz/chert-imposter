@@ -61,7 +61,7 @@ Word pairs are in `game/words.py`.
 | Phase | Lines (`game/script.py`) |
 |---|---|
 | Lobby | `welcome`, `RULES`, `player_joined_mid_game`, `game_full`, `name_taken` |
-| Words | `words_sent`, `waiting_for_confirmations` |
+| Words | `words_sent`, `sat_out`, `redeal`, `waiting_for_confirmations` |
 | Clues | `round_start`, `your_turn`, `text_fallback_hint`, `clue_skipped` |
 | Interrogation | `interrogation_questions` |
 | Decision | `decision_prompt`, `decision_result` |
