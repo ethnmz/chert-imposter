@@ -37,7 +37,8 @@ async def welcome(game: "Game", call: Call, count: int):
 
     if not MIN_PLAYERS <= count <= MAX_PLAYERS:
         raise ValueError("Unsupported group size")
-    await call.say("Welcome to Impostor! Let's check names one at a time.")
+    await call.say("Hi, I'm your Impostor host! I hear everyone on one line, "
+                   "so please talk one at a time. Let's get your names.")
     for _ in range(count * 2):
         heard, _ = await ask(call, None, "name", "Next player, say your first name.")
         name = spoken_name(heard)
@@ -45,6 +46,7 @@ async def welcome(game: "Game", call: Call, count: int):
             continue
         yes, _ = await ask(call, name, "confirmation", f"I heard {name}. Is that right?")
         if not confirmed(yes):
+            await call.say("No problem, let's try that again.")
             continue
         try:
             game.add_player(name)

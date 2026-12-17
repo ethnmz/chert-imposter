@@ -54,7 +54,8 @@ async def test_question_skips_thinking(reply, player):
 
 @pytest.mark.asyncio
 async def test_camera_cleanup(monkeypatch):
-    result = NS(outcome="crew_wins", game_number=2, accused=["Ben"])
+    result = NS(outcome="crew_wins", game_number=2, accused=["Ben"], impostor="Ben",
+                common_word="Candy", odd_word="Mint", scores={"Ana": 1, "Ben": 0, "Cy": 1})
     frame = camera.card(result)
     assert (frame.width, frame.height) == (960, 540)
     participant = AsyncMock()
