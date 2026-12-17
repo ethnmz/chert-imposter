@@ -140,19 +140,29 @@ async def deal_words(session: GameSession, messenger: Messenger) -> list[str]:
 
 
 async def deal_words_or_remove(session: GameSession, messenger: Messenger) -> list[str]:
-    """Deal the words, and remove anyone who could not be texted from this game.
+    """Deal the words, and take anyone who could not be texted out of this game.
 
-    Returns the removed players so the host can say so out loud. A word can't
-    be read on the call instead, because everyone would hear it.
+    Returns those players so the host can say so out loud. A word can't be read
+    on the call instead, because everyone would hear it.
 
-    Check `game.phase` afterwards. If the Impostor was the one removed, or too
+    They sit out this game only: they stay in the session with their phone
+    number and score, and are dealt in at the next game, since a failed text
+    may just be a brief Chert problem.
+
+    Check `game.phase` afterwards. If the Impostor was the one taken out, or too
     few players are left, the game has already ended (phase REVEAL) and the
     host starts a new one.
     """
-    removed = await deal_words(session, messenger)
-    for name in removed:
-        await session.leave(name)
-    return removed
+    failed = await deal_words(session, messenger)
+
+    def sit_out(game: Game) -> None:
+        for name in failed:
+            game.remove_player(name)
+            game.add_player(name)  # waits for the next game (or joins it, if this one ended)
+
+    if failed:
+        await session.run(sit_out)
+    return failed
 
 
 # ---- incoming texts ------------------------------------------------------------

@@ -38,7 +38,7 @@ else.
 | Case | What happens | Owner | Status |
 |---|---|---|---|
 | A player's text can't be delivered | `deal_words` returns the players it couldn't reach and texts the rest. | iMessage | Done (#8) |
-| ...and what the host does next | The word can't be said on the call, since everyone would hear it. `deal_words_or_remove` removes that player for this game, and the host says so out loud. If they were the Impostor, the game ends with nobody scoring and the host starts a new one. | iMessage, host | Host |
+| ...and what the host does next | The word can't be said on the call, since everyone would hear it. `deal_words_or_remove` takes that player out of this game (they keep their phone and score, and are dealt in next game), and the host says so out loud. If they were the Impostor, the game ends with nobody scoring and the host starts a new one. | iMessage, host | Host |
 | Someone never confirms | Host times out and calls `close_confirmations`. Clues start anyway. | host | Host |
 | A late confirmation arrives during clues | It is ignored, not taken as a clue. | iMessage | Done (#8) |
 | Claude is down or suggests a bad pair | `choose_pair` uses the curated list. | game | Done (#9) |

@@ -86,5 +86,5 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 ## Decided Dec 17 (Ethan)
 
 7. **A round cap of 3.** After the third clue round the host skips "another round or vote" and the game goes straight to discussion. `MAX_ROUNDS` in `game/machine.py`; the host says `script.last_round_done()`.
-8. **A player whose secret-word text can't be delivered is removed for that game**, and the host says so out loud. `deal_words_or_remove` in `imessage/play.py`. If that player was the Impostor, the game ends with nobody scoring and the host starts a new one.
+8. **A player whose secret-word text can't be delivered sits out that game**, and the host says so out loud. They keep their score and are dealt in at the next game. `deal_words_or_remove` in `imessage/play.py`. If that player was the Impostor, the game ends with nobody scoring and the host starts a new one.
 9. **Saying the secret word as a clue is allowed.** It's a bad move, not a rule break. No code rule.

@@ -458,9 +458,32 @@ def test_a_player_who_cannot_be_texted_is_removed_from_the_game():
 
     assert removed == [out]
     assert out not in session.game.players
-    assert out not in session.phones
+    assert session.game.waiting == [out]
+    assert session.phone_of(out) == PHONES[out]
     assert session.game.phase is Phase.WORDS
     assert len(messenger.private) == 3
+
+
+def test_a_player_who_sat_out_is_dealt_in_at_the_next_game():
+    session, messenger = new_session(), FakeMessenger()
+    out = next(name for name in PHONES if name != session.game.impostor)
+    messenger.refuse_private[PHONES[out]] = ChertError(502, "upstream_error", "Try again.")
+    run(deal_words_or_remove(session, messenger))
+    assert run(handle_text(session, PHONES[out][-4:], "ok")) == "You're in from the next game."
+
+    game = session.game
+    game.close_confirmations()
+    while game.current_speaker:
+        game.skip_clue(game.current_speaker)
+    game.end_interrogation()
+    game.close_decision()
+    game.end_discussion()
+    game.close_voting()
+    game.start_game(PAIR)
+    messenger.refuse_private.clear()
+
+    assert run(deal_words_or_remove(session, messenger)) == []
+    assert out in game.players
 
 
 def test_nobody_is_removed_when_every_text_goes_out():
@@ -481,6 +504,7 @@ def test_removing_the_impostor_ends_the_game_with_no_points():
     assert session.game.phase is Phase.REVEAL
     assert session.game.result.outcome is Outcome.IMPOSTOR_LEFT
     assert set(session.game.result.scores.values()) == {0}
+    assert impostor in session.game.players  # back in for the next game
 
 
 def test_removing_too_many_players_ends_the_game():
