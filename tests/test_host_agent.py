@@ -1,3 +1,4 @@
+import asyncio
 import random
 from unittest.mock import AsyncMock
 
@@ -80,3 +81,47 @@ def test_claude_calls_are_bounded_for_a_live_call(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
     client = host_agent.claude()
     assert client.timeout <= 10 and client.max_retries <= 1
+
+
+class FakeVoiceSession:
+    def __init__(self):
+        self.handlers = {}
+
+    def on(self, name, fn):
+        self.handlers[name] = fn
+
+    def off(self, name, fn):
+        self.handlers.pop(name, None)
+
+    def close(self):
+        self.handlers["close"](object())
+
+
+async def test_a_hang_up_mid_game_stops_the_host_quietly():
+    voice = FakeVoiceSession()
+    reached = []
+
+    async def game_forever():
+        await asyncio.sleep(3600)
+        reached.append(True)
+
+    run = asyncio.ensure_future(host_agent.until_closed(voice, game_forever()))
+    await asyncio.sleep(0)
+    voice.close()
+    assert await run is None and not reached
+    assert voice.handlers == {}
+
+
+async def test_a_finished_game_returns_its_result():
+    async def done():
+        return "result"
+    assert await host_agent.until_closed(FakeVoiceSession(), done()) == "result"
+
+
+async def test_job_shutdown_still_cancels_the_host():
+    voice = FakeVoiceSession()
+    run = asyncio.ensure_future(host_agent.until_closed(voice, asyncio.sleep(3600)))
+    await asyncio.sleep(0)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run

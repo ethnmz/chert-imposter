@@ -127,6 +127,31 @@ def texted_words(session, messenger, wait=CONFIRM_SECONDS, poll=0.5):
     return deliver
 
 
+async def until_closed(voice_session, work):
+    """Run the game until it ends or the call does.
+
+    When the caller hangs up, LiveKit closes the voice session but leaves the
+    job running, so the host would carry on and fail on its next line. Stop it
+    instead. Returns `work`'s result, or None if the call ended first.
+    """
+    task = asyncio.ensure_future(work)
+
+    def closed(_event) -> None:
+        if not task.done():
+            log.info("call ended mid-game; stopping the host")
+            task.cancel()
+
+    voice_session.on("close", closed)
+    try:
+        return await task
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():
+            raise  # we were cancelled ourselves (job shutdown): pass it on
+        return None
+    finally:
+        voice_session.off("close", closed)
+
+
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: JobContext) -> None:
     try:
@@ -194,13 +219,13 @@ async def run_call(ctx: JobContext) -> None:
             log.info("recap sent: %s", await send_recap(session, messenger))
 
     try:
-        result = await host_session(
+        result = await until_closed(voice_session, host_session(
             game, voice.call,
             pick_pair=pick_pair,
             deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
             questions=questions, story=story, recap=recap,
             act=session.run, room=ctx.room,
-        )
+        ))
         log.info("session over: %s", result.outcome if result else "no game")
     finally:
         voice.close()
