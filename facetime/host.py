@@ -109,10 +109,13 @@ def result_title(result):
 
 
 def reveal(result):
-    story = [f'{c["player"]} said “{c["text"]}”' for c in result.clues if c["text"]]
+    def quote(text):
+        return "“" + text.strip().rstrip(".!?,;:") + "”"
+
+    story = [f'{c["player"]} said {quote(c["text"])}' for c in result.clues if c["text"]]
     if result.interrogations:
         last = result.interrogations[-1]
-        story.append(f'{last["player"]} explained, “{last["answer"]}”')
+        story.append(f'{last["player"]} explained, {quote(last["answer"])}')
     lead = " Then ".join(story[-3:])
     tie = "The vote tied. " if len(result.accused) > 1 else ""
     board = sorted(result.scores.items(), key=lambda kv: (-kv[1], kv[0]))

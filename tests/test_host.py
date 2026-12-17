@@ -148,3 +148,13 @@ def test_reveal_reads_scores_highest_first():
     result = NS(clues=[], interrogations=[], accused=["Ben"], impostor="Ben", odd_word="Mint",
                 common_word="Candy", outcome="crew_wins", scores={"Cy": 1, "Ana": 2, "Ben": 0})
     assert reveal(result).endswith("Scores, Ana 2, Cy 1, Ben 0.")
+
+def test_reveal_quotes_without_doubled_punctuation():
+    from facetime.host import reveal
+    result = NS(clues=[{"player": "Sai", "text": "Sweet and chewy."}],
+                interrogations=[{"player": "Ana", "answer": "It's sugary!"}], accused=["Ben"],
+                impostor="Ben", odd_word="Mint", common_word="Candy", outcome="crew_wins",
+                scores={"Ana": 1})
+    text = reveal(result)
+    assert "Sai said “Sweet and chewy”" in text and "explained, “It's sugary”." in text
+    assert ".”." not in text
