@@ -15,6 +15,11 @@ from typing import Any
 BRIDGE_PREFIX = os.environ.get("CHERT_BRIDGE_PREFIX") or "chert-bridge-"
 
 
+class RoomClosed(Exception):
+    """The room closed before a caller arrived. Chert recycles its waiting
+    room every few minutes, so this is routine, not an error."""
+
+
 def is_bridge(identity: str, prefix: str = BRIDGE_PREFIX) -> bool:
     return identity.startswith(prefix)
 
@@ -35,11 +40,19 @@ async def wait_for_bridge(room: Any, prefix: str = BRIDGE_PREFIX) -> Any:
         if not found.done() and is_bridge(p.identity, prefix):
             found.set_result(p)
 
+    def on_close(*_: Any) -> None:
+        if not found.done():
+            found.set_exception(RoomClosed())
+
     room.on("participant_connected", on_join)
+    room.on("disconnected", on_close)
     try:
         # Re-check in case the bridge joined between the scan and the subscription.
         for p in room.remote_participants.values():
             on_join(p)
+        if hasattr(room, "isconnected") and not room.isconnected():
+            on_close()
         return await found
     finally:
         room.off("participant_connected", on_join)
+        room.off("disconnected", on_close)

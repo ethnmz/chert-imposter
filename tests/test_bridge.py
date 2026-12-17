@@ -62,3 +62,33 @@ async def test_cancel_unsubscribes():
 async def test_custom_prefix():
     room = FakeRoom("tester2")
     assert (await wait_for_bridge(room, prefix="tester")).identity == "tester2"
+
+
+async def test_room_closing_while_waiting_raises_room_closed():
+    from facetime.bridge import RoomClosed
+    room = FakeRoom()
+    task = asyncio.create_task(wait_for_bridge(room))
+    await asyncio.sleep(0)
+    for fn in list(room.handlers["disconnected"]):
+        fn("ROOM_DELETED")
+    with pytest.raises(RoomClosed):
+        await task
+    assert room.handlers["disconnected"] == [] and room.handlers["participant_connected"] == []
+
+
+async def test_already_disconnected_room_raises_room_closed():
+    from facetime.bridge import RoomClosed
+    room = FakeRoom()
+    room.isconnected = lambda: False
+    with pytest.raises(RoomClosed):
+        await wait_for_bridge(room)
+
+
+async def test_entrypoint_treats_room_closed_as_routine(monkeypatch):
+    from facetime import agent
+    from facetime.bridge import RoomClosed
+
+    async def closed(ctx):
+        raise RoomClosed()
+    monkeypatch.setattr(agent, "start_session", closed)
+    await agent.entrypoint(object())

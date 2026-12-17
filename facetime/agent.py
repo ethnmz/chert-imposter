@@ -7,12 +7,13 @@ Run (terminal 1):  python -m facetime.agent dev
 Then (terminal 2): chert doctor && chert dev
 """
 
+import logging
 import os
 
 from dotenv import load_dotenv
 from livekit.agents import Agent, AgentServer, AgentSession, AutoSubscribe, JobContext, cli, room_io
 
-from facetime.bridge import wait_for_bridge
+from facetime.bridge import RoomClosed, wait_for_bridge
 from facetime.diagnostics import observe
 from facetime.greet import greet_on_bridge_ready
 
@@ -35,12 +36,18 @@ INSTRUCTIONS = (
     "person, repeat back their name, and keep every reply to one short sentence."
 )
 
+log = logging.getLogger("facetime.agent")
+
 server = AgentServer()
 
 
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: JobContext) -> None:
-    await start_session(ctx)
+    try:
+        await start_session(ctx)
+    except RoomClosed:
+        # Chert recycles the waiting room every few minutes. Nothing to do.
+        log.info("waiting room closed before a caller joined")
 
 
 async def start_session(ctx: JobContext) -> AgentSession:
