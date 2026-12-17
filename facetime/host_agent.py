@@ -169,6 +169,9 @@ async def run_call(ctx: JobContext) -> None:
     await voice_session.start(
         agent=Agent(instructions="Scripted game host. Never reply on your own."),
         room=ctx.room,
+        # Player privacy: upload no call audio, transcript, traces or logs to
+        # LiveKit Cloud (the SDK default uploads all four).
+        record=False,
         room_options=room_io.RoomOptions(
             participant_identity=caller.identity,
             video_input=False,
