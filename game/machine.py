@@ -25,6 +25,7 @@ from enum import StrEnum
 
 MIN_PLAYERS = 3
 MAX_PLAYERS = 8
+MAX_ROUNDS = 3  # after this many clue rounds the group has to vote
 DISCUSSION_SECONDS = 30  # the host runs the timer, then calls end_discussion()
 
 
@@ -230,9 +231,10 @@ class Game:
         )
 
     def end_interrogation(self) -> None:
+        """After round MAX_ROUNDS there is no "another round" question: straight to discussion."""
         self._require(Phase.INTERROGATION)
         self.decisions = {}
-        self.phase = Phase.DECISION
+        self.phase = Phase.DISCUSSION if self.round >= MAX_ROUNDS else Phase.DECISION
 
     # ---- another round or vote --------------------------------------------
 

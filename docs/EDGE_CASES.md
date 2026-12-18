@@ -41,7 +41,7 @@ else.
 | Case | What happens | Owner | Status |
 |---|---|---|---|
 | A player's text can't be delivered | `deal_words` returns the players it couldn't reach and texts the rest. | iMessage | Done (#8) |
-| ...and what the host does next | The word can't be said on the call, since everyone would hear it. **Proposal: remove that player for this game and say so out loud.** | host | Open |
+| ...and what the host does next | The word can't be said on the call, since everyone would hear it. `deal_words_or_remove` takes that player out of this game (they keep their phone and score, and are dealt in next game), and the host says so out loud. If they were the Impostor, the game ends with nobody scoring and the host starts a new one. | iMessage, host | Host |
 | Someone never confirms | Host times out and calls `close_confirmations`. Clues start anyway. | host | Host |
 | A late confirmation arrives during clues | It is ignored, not taken as a clue. | iMessage | Done (#8) |
 | Claude is down or suggests a bad pair | `choose_pair` uses the curated list. | game | Done (#9) |
@@ -56,7 +56,7 @@ else.
 | Speaker says nothing | Host times out and calls `skip_clue`. The clue is recorded as skipped. | host | Host |
 | Someone speaks out of turn | `record_clue` raises for anyone but the current speaker. The host ignores it. Texts get "it's X's turn" back. | game, iMessage | Done |
 | Empty clue | Rejected. The speaker still has the turn. | game | Done |
-| A player says the secret word as their clue | Nothing in code stops it. **Proposal: allow it. It's a bad move, not a rule break, and the group can call it out.** | rules | Open |
+| A player says the secret word as their clue | Allowed. It's a bad move, not a rule break, and the group can call it out. No code rule. | rules | Done |
 | Everyone skips | The round ends. The interrogation asks the skipped players first. | game | Done |
 
 ## Interrogation
@@ -74,7 +74,7 @@ else.
 | Split decision | Majority wins. A tie means vote. | game | Done |
 | Nobody answers | The host times out and calls `close_decision`, which means vote. | game, host | Done |
 | A player changes their answer | The latest answer counts. | game | Done |
-| The group keeps picking "another round" | No limit today. **Proposal: after round 3, go straight to discussion.** | rules | Open |
+| The group keeps picking "another round" | After round 3 (`MAX_ROUNDS`) the question is skipped and the game goes straight to discussion. | game | Done |
 
 ## Voting
 
@@ -106,8 +106,8 @@ else.
 | A timer was running at the crash | Timers aren't saved. **On restart, the host restarts the timer for the current phase.** | host | Host |
 | Restore and replay | `Game.from_dict(game.to_dict())` gives the same game, and it plays on to the same result. | game | Done |
 
-## Open decisions
+## Decisions made Dec 17 (Ethan)
 
-1. A player whose secret-word text can't be delivered: remove them and say so? (Proposed: yes.)
-2. Saying the secret word as a clue: allowed? (Proposed: yes, no code rule.)
-3. A round cap (proposed: 3 rounds).
+1. A player whose secret-word text can't be delivered is removed for that game, and the host says so.
+2. Saying the secret word as a clue is allowed. No code rule.
+3. The game is capped at 3 clue rounds.

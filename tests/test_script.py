@@ -189,3 +189,9 @@ def test_scoreboard_is_ranked_by_points_then_name():
 def test_join_problems_have_lines():
     assert "full at 8 players" in script.game_full("Eve")
     assert script.name_taken("Ana").startswith("We already have a Ana.")
+
+
+def test_sat_out_and_redeal_lines():
+    assert script.sat_out(["Ana"]) == "I couldn't text Ana, so you'll sit this game out and play the next one."
+    assert script.sat_out(["Ana", "Ben"]).startswith("I couldn't text Ana and Ben, so they'll")
+    assert script._safe(script.redeal(), PAIR)
