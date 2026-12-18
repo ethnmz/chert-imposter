@@ -125,3 +125,62 @@ async def test_job_shutdown_still_cancels_the_host():
     run.cancel()
     with pytest.raises(asyncio.CancelledError):
         await run
+
+
+def refusing(*phones):
+    """A messenger whose private texts to these numbers fail."""
+    from imessage.client import ChertError
+
+    async def send_private(phone, text):
+        if phone in phones:
+            raise ChertError(422, "recipient_not_joined", "not joined")
+    messenger = AsyncMock()
+    messenger.send_private.side_effect = send_private
+    return messenger
+
+
+async def test_a_player_who_cannot_be_texted_sits_out_and_the_host_says_so():
+    session = GameSession()
+    for name, phone in {**PHONES, "Dee": "+15550000004"}.items():
+        await session.join(name, phone)
+    await session.run(lambda g: g.start_game(game.WordPair("Candy", "Mint", "Gum")))
+    crew = next(p for p in session.game.players if p != session.game.impostor)
+    call = AsyncMock()
+    deliver = host_agent.texted_words(session, refusing(session.phone_of(crew)),
+                                      wait=0.02, poll=0.01)
+    await deliver(session.game, call, session.run)
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert said[0] == game.script.sat_out([crew])
+    assert said[1] == game.script.words_sent()
+    assert crew not in session.game.players and len(session.game.players) == 3
+    assert session.game.phase == game.Phase.CLUES
+    assert session.phone_of(crew)  # still in the session for the next game
+
+
+async def test_when_the_impostor_cannot_be_texted_the_host_does_not_wait_for_replies():
+    session = await started()
+    impostor = session.game.impostor
+    call = AsyncMock()
+    deliver = host_agent.texted_words(session, refusing(session.phone_of(impostor)),
+                                      wait=5, poll=0.01)
+    await deliver(session.game, call, session.run)
+    assert [c.args[0] for c in call.say.await_args_list] == [game.script.sat_out([impostor])]
+    assert session.game.phase == game.Phase.REVEAL
+
+
+async def test_turn_time_claude_calls_do_not_retry(monkeypatch):
+    """Questions and the story are waited on in silence: one timeout, no retry."""
+    from game import script, words
+    seen = {}
+    monkeypatch.setattr(words, "choose_pair",
+                        lambda rng, client, used=None: seen.setdefault("pair", client) and game.WordPair("Candy", "Mint", "Gum"))
+    monkeypatch.setattr(script, "interrogation_questions",
+                        lambda g, client: seen.setdefault("questions", client) and [])
+    monkeypatch.setattr(script, "reveal_story", lambda r, client: seen.setdefault("story", client) and "")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    pick_pair, questions, story = host_agent.claude_helpers(host_agent.claude(), random.Random(1))
+    session = await started()
+    await pick_pair(); await questions(session.game); await story(None)
+    assert seen["pair"].max_retries == host_agent.CLAUDE_RETRIES
+    assert seen["questions"].max_retries == 0 and seen["story"].max_retries == 0
+    assert seen["questions"].timeout == host_agent.CLAUDE_TIMEOUT

@@ -25,6 +25,7 @@ from enum import StrEnum
 
 MIN_PLAYERS = 3
 MAX_PLAYERS = 8
+MAX_ROUNDS = 3  # after this many clue rounds the group has to vote
 DISCUSSION_SECONDS = 30  # the host runs the timer, then calls end_discussion()
 
 
@@ -170,7 +171,10 @@ class Game:
             self.scores.setdefault(name, 0)
         self.waiting = []
 
-        self.game_number += 1
+        # A game that ended during the deal (round 0: nobody gave a clue) was
+        # never played, so the redeal keeps its number.
+        if not (self.phase is Phase.REVEAL and self.round == 0):
+            self.game_number += 1
         self.pair = pair
         self.impostor = self._rng.choice(self.players)
         self.confirmed = set()
@@ -230,9 +234,10 @@ class Game:
         )
 
     def end_interrogation(self) -> None:
+        """After round MAX_ROUNDS there is no "another round" question: straight to discussion."""
         self._require(Phase.INTERROGATION)
         self.decisions = {}
-        self.phase = Phase.DECISION
+        self.phase = Phase.DISCUSSION if self.round >= MAX_ROUNDS else Phase.DECISION
 
     # ---- another round or vote --------------------------------------------
 

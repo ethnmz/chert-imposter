@@ -79,6 +79,10 @@ def claude_helpers(client, rng):
     from game import Game, script, words
 
     used = set()
+    # Players wait in silence for questions and the story: no retry, so the
+    # worst case is one timeout, then the plain-code line. pick_pair runs
+    # before anyone is waiting on a turn, so it keeps the retry.
+    live = client.with_options(max_retries=0) if client is not None else None
 
     async def pick_pair():
         pair = await asyncio.to_thread(words.choose_pair, rng, client, used=used)
@@ -87,10 +91,10 @@ def claude_helpers(client, rng):
 
     async def questions(game):
         snapshot = Game.from_dict(game.to_dict())  # the texts may change the live game
-        return await asyncio.to_thread(script.interrogation_questions, snapshot, client)
+        return await asyncio.to_thread(script.interrogation_questions, snapshot, live)
 
     async def story(result):
-        return await asyncio.to_thread(script.reveal_story, result, client)
+        return await asyncio.to_thread(script.reveal_story, result, live)
 
     return pick_pair, questions, story
 
@@ -104,15 +108,22 @@ async def rehearsal_words(game, call, act):
 
 
 def texted_words(session, messenger, wait=CONFIRM_SECONDS, poll=0.5):
-    """Text each word, then wait for replies (applied by the text poller)."""
+    """Text each word, then wait for replies (applied by the text poller).
+
+    A player who can't be texted sits this game out, and the host says so. If
+    that ends the game (they were the Impostor, or too few are left), return at
+    once: `host_session` sees the phase and deals again.
+    """
     from game import Phase, script
-    from imessage.play import deal_words
+    from imessage.play import deal_words_or_remove
 
     async def deliver(game, call, act):
-        failed = await deal_words(session, messenger)
-        if failed:
-            # They stay in the game; the host still reads clues and votes by voice.
-            log.warning("could not text a word to %d player(s)", len(failed))
+        sitting_out = await deal_words_or_remove(session, messenger)
+        if sitting_out:
+            log.warning("could not text a word to %d player(s)", len(sitting_out))
+            await call.say(script.sat_out(sitting_out))
+        if game.phase == Phase.REVEAL:
+            return
         await call.say(script.words_sent())
         steps = int(wait / poll)
         for step in range(steps):

@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from game import MAX_PLAYERS, Choice, Game, GameError, Outcome, Phase, WordPair
+from game import MAX_PLAYERS, MAX_ROUNDS, Choice, Game, GameError, Outcome, Phase, WordPair
 
 PAIR = WordPair(category="Candy", common="Sour Patch Kids", odd="Swedish Fish")
 NAMES = ["Ana", "Ben", "Cy", "Di"]
@@ -623,3 +623,91 @@ def test_names_match_ignoring_inner_whitespace():
     assert game.confirmed == {"Mary Jane"}
     with pytest.raises(GameError):
         game.add_player("MaryJane")
+
+
+# ---- round cap -------------------------------------------------------------
+
+
+def everyone_picks_another_round(game: Game) -> None:
+    for name in list(game.players):
+        game.record_decision(name, Choice.CONTINUE)
+
+
+def test_before_the_last_round_the_group_is_still_asked():
+    game = at_clues()
+    for _ in range(MAX_ROUNDS - 1):
+        play_round(game)
+        game.end_interrogation()
+        assert game.phase is Phase.DECISION
+        everyone_picks_another_round(game)
+
+    assert (game.phase, game.round) == (Phase.CLUES, MAX_ROUNDS)
+
+
+def test_after_the_last_round_the_game_goes_straight_to_discussion():
+    game = at_clues()
+    for _ in range(MAX_ROUNDS - 1):
+        play_round(game)
+        game.end_interrogation()
+        everyone_picks_another_round(game)
+    play_round(game)
+
+    game.end_interrogation()
+
+    assert game.phase is Phase.DISCUSSION
+    assert game.round == MAX_ROUNDS
+    with pytest.raises(GameError):
+        game.record_decision("Ana", Choice.CONTINUE)
+
+
+def test_the_round_cap_resets_for_the_next_game():
+    game = at_clues()
+    for _ in range(MAX_ROUNDS - 1):
+        play_round(game)
+        game.end_interrogation()
+        everyone_picks_another_round(game)
+    play_round(game)
+    game.end_interrogation()
+    game.end_discussion()
+    game.close_voting()
+
+    game.start_game(PAIR)
+    game.close_confirmations()
+    play_round(game)
+    game.end_interrogation()
+
+    assert (game.phase, game.round) == (Phase.DECISION, 1)
+
+
+def test_a_game_that_ended_during_the_deal_keeps_its_number_when_dealt_again():
+    game = lobby()
+    game.start_game(PAIR)
+    gone = game.impostor
+    game.remove_player(gone)  # their word text failed: they sit out
+    game.add_player(gone)
+    assert game.phase is Phase.REVEAL and game.result.outcome is Outcome.IMPOSTOR_LEFT
+
+    game.start_game(PAIR)
+
+    assert game.game_number == 1
+    assert all(score == 0 for score in game.scores.values())
+
+
+def test_a_game_that_ended_during_clues_counts():
+    game = at_clues()
+    game.remove_player(game.impostor)  # left after the clues started
+
+    game.start_game(PAIR)
+
+    assert game.game_number == 2
+
+
+def test_the_kept_number_survives_save_and_restore():
+    game = lobby()
+    game.start_game(PAIR)
+    game.remove_player(game.impostor)
+    restored = Game.from_dict(json.loads(json.dumps(game.to_dict())))
+
+    restored.start_game(PAIR)
+
+    assert restored.game_number == 1
