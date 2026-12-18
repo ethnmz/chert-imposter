@@ -27,7 +27,8 @@ from pathlib import Path
 
 import anthropic
 from dotenv import load_dotenv
-from livekit.agents import Agent, AgentServer, AgentSession, AutoSubscribe, JobContext, cli, room_io
+from livekit.agents import (Agent, AgentServer, AgentSession, AutoSubscribe, JobContext, cli,
+                            inference, room_io)
 
 from facetime.bridge import RoomClosed, wait_for_bridge
 from facetime.diagnostics import observe
@@ -138,21 +139,65 @@ def texted_words(session, messenger, wait=CONFIRM_SECONDS, poll=0.5):
     return deliver
 
 
-async def until_closed(voice_session, work):
+def hint_names(stt, game, act):
+    """Wrap `act` so speech-to-text is told the players' names.
+
+    Whenever the roster changes (names said by voice, players.json, a player
+    sitting out), the names go to Deepgram as keyterms, so "Max" is less often
+    heard as "Matt". Recognition only: votes still go through `roster_name`, so
+    the matching rules in docs/RULES.md are unchanged. A failed update is
+    logged and the game goes on.
+    """
+    sent: list[str] = []
+
+    def update() -> None:
+        names = list(game.players)
+        if not names or names == sent:
+            return
+        try:
+            stt.update_options(extra={"keyterm": names})
+        except Exception:
+            log.warning("could not give the player names to speech-to-text", exc_info=True)
+            return
+        sent[:] = names
+        log.info("speech-to-text has %d player names as keyterms", len(names))
+
+    async def hinted(fn):
+        try:
+            return await act(fn)
+        finally:
+            update()
+
+    update()  # a players.json roster is known before the first action
+    return hinted
+
+
+async def until_closed(voice_session, work, room=None):
     """Run the game until it ends or the call does.
 
     When the caller hangs up, LiveKit closes the voice session but leaves the
     job running, so the host would carry on and fail on its next line. Stop it
     instead. Returns `work`'s result, or None if the call ended first.
+
+    When Chert ends the call, our room connection can drop before the caller's
+    disconnect reaches the voice session (Dec 18 call at the 5-minute cap).
+    LiveKit then shuts the job down and waits up to 15 s for the entrypoint
+    before cancelling it. So the room's "disconnected" event stops the host too.
     """
     task = asyncio.ensure_future(work)
 
-    def closed(_event) -> None:
+    def ended(*_args) -> None:
         if not task.done():
             log.info("call ended mid-game; stopping the host")
             task.cancel()
 
-    voice_session.on("close", closed)
+    watched = [(voice_session, "close")]
+    if room is not None:
+        watched.append((room, "disconnected"))
+    for emitter, event in watched:
+        emitter.on(event, ended)
+    if room is not None and not room.isconnected():
+        ended()  # dropped before we started watching
     try:
         return await task
     except asyncio.CancelledError:
@@ -160,7 +205,8 @@ async def until_closed(voice_session, work):
             raise  # we were cancelled ourselves (job shutdown): pass it on
         return None
     finally:
-        voice_session.off("close", closed)
+        for emitter, event in watched:
+            emitter.off(event, ended)
 
 
 @server.rtc_session(agent_name=AGENT_NAME)
@@ -173,7 +219,8 @@ async def entrypoint(ctx: JobContext) -> None:
 
 async def run_call(ctx: JobContext) -> None:
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
-    voice_session = AgentSession(stt=STT_MODEL, tts=TTS_MODEL)  # no LLM: scripted host
+    stt = inference.STT.from_model_string(STT_MODEL)  # what AgentSession builds from the string
+    voice_session = AgentSession(stt=stt, tts=TTS_MODEL)  # no LLM: scripted host
     ctx.add_shutdown_callback(observe(ctx.room, voice_session))
 
     caller = await wait_for_bridge(ctx.room)
@@ -238,8 +285,8 @@ async def run_call(ctx: JobContext) -> None:
             pick_pair=pick_pair,
             deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
             questions=questions, story=story, recap=recap,
-            act=session.run, room=ctx.room,
-        ))
+            act=hint_names(stt, game, session.run), room=ctx.room,
+        ), room=ctx.room)
         log.info("session over: %s", result.outcome if result else "no game")
     finally:
         voice.close()
