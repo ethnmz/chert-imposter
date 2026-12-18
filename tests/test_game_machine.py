@@ -677,3 +677,37 @@ def test_the_round_cap_resets_for_the_next_game():
     game.end_interrogation()
 
     assert (game.phase, game.round) == (Phase.DECISION, 1)
+
+
+def test_a_game_that_ended_during_the_deal_keeps_its_number_when_dealt_again():
+    game = lobby()
+    game.start_game(PAIR)
+    gone = game.impostor
+    game.remove_player(gone)  # their word text failed: they sit out
+    game.add_player(gone)
+    assert game.phase is Phase.REVEAL and game.result.outcome is Outcome.IMPOSTOR_LEFT
+
+    game.start_game(PAIR)
+
+    assert game.game_number == 1
+    assert all(score == 0 for score in game.scores.values())
+
+
+def test_a_game_that_ended_during_clues_counts():
+    game = at_clues()
+    game.remove_player(game.impostor)  # left after the clues started
+
+    game.start_game(PAIR)
+
+    assert game.game_number == 2
+
+
+def test_the_kept_number_survives_save_and_restore():
+    game = lobby()
+    game.start_game(PAIR)
+    game.remove_player(game.impostor)
+    restored = Game.from_dict(json.loads(json.dumps(game.to_dict())))
+
+    restored.start_game(PAIR)
+
+    assert restored.game_number == 1
