@@ -2,7 +2,7 @@
 
 Plain code only. Wording lives in the `*_text` functions so it is easy to edit.
 
-    await deal_words(session, messenger)        # game.phase is WORDS
+    await deal_words_or_remove(session, messenger)   # game.phase is WORDS
     await poll_once(session, messenger)         # every few seconds during a game
     await send_recap(session, messenger)        # game.phase is REVEAL
 
@@ -136,6 +136,32 @@ async def deal_words(session: GameSession, messenger: Messenger) -> list[str]:
             # Never log the text: it holds the secret word.
             logger.warning("Could not text %s their word: %s", name, error)
             failed.append(name)
+    return failed
+
+
+async def deal_words_or_remove(session: GameSession, messenger: Messenger) -> list[str]:
+    """Deal the words, and take anyone who could not be texted out of this game.
+
+    Returns those players so the host can say so out loud. A word can't be read
+    on the call instead, because everyone would hear it.
+
+    They sit out this game only: they stay in the session with their phone
+    number and score, and are dealt in at the next game, since a failed text
+    may just be a brief Chert problem.
+
+    Check `game.phase` afterwards. If the Impostor was the one taken out, or too
+    few players are left, the game has already ended (phase REVEAL) and the
+    host starts a new one.
+    """
+    failed = await deal_words(session, messenger)
+
+    def sit_out(game: Game) -> None:
+        for name in failed:
+            game.remove_player(name)
+            game.add_player(name)  # waits for the next game (or joins it, if this one ended)
+
+    if failed:
+        await session.run(sit_out)
     return failed
 
 

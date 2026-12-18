@@ -69,6 +69,19 @@ def words_sent() -> str:
     return "I just texted everyone your secret word. Reply to my text once you've got it."
 
 
+def sat_out(names: list[str]) -> str:
+    """After `deal_words_or_remove`: players whose word text failed sit out this game."""
+    who = _join(names)
+    verb = "they'll" if len(names) > 1 else "you'll"
+    return f"I couldn't text {who}, so {verb} sit this game out and play the next one."
+
+
+def redeal() -> str:
+    """Said when a text failure ended the game before it started. Never reveal that game:
+    nobody played it, and its result would name the player who couldn't be texted."""
+    return "Let me deal that again."
+
+
 def waiting_for_confirmations(names: list[str]) -> str:
     return f"Still waiting on {_join(names)} to reply to my text."
 
@@ -195,6 +208,11 @@ def _safe(text: str, pair: WordPair) -> bool:
 
 def decision_prompt() -> str:
     return "Okay, what do you want to do: another round, or guess the Impostor?"
+
+
+def last_round_done() -> str:
+    """Said instead of decision_prompt after round MAX_ROUNDS, when the game skips the question."""
+    return "That was the last round. Time to find the Impostor."
 
 
 def decision_result(another_round: bool) -> str:

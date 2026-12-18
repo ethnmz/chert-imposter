@@ -26,6 +26,9 @@ if TYPE_CHECKING:
 ONE_AT_A_TIME = "I hear everyone through one line, so please talk one at a time."
 TEXT_WAIT = 14  # seconds to wait for a texted answer after offering it (inside ask's 15 s)
 CONFIRM_SECONDS = 60  # how long to wait for word-text replies before starting anyway
+MAX_REDEALS = 2  # deals in a row that a failed word text may end before the host gives up
+CANNOT_TEXT = ("I can't text enough of you to play right now. Check that everyone has "
+               "texted me, then call me back.")
 
 
 class Call(Protocol):
@@ -211,6 +214,8 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                 await act(when(Phase.INTERROGATION, player=target)(
                     lambda g, p=target, q=question, a=answer: g.record_interrogation(p, q, a)))
         await act(when(Phase.INTERROGATION)(lambda g: g.end_interrogation()))
+        if game.phase == Phase.DISCUSSION:  # round cap: nobody is asked "round or guess?"
+            await call.say(script.last_round_done())
         if game.phase != Phase.DECISION:
             break
         await call.say(script.decision_prompt())
@@ -303,7 +308,8 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
     if game.phase == Phase.WORDS:  # resumed while waiting for word replies
         await act(lambda g: g.close_confirmations() if g.phase == Phase.WORDS else None)
 
-    result = game.result
+    result = last_played = game.result
+    redeals = 0
     for _ in range(max_games):
         if start:
             pair = await pick_pair()
@@ -314,10 +320,23 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
                                "and call me back!")
                 break
             await deliver_words(game, call, act)
+            if game.phase == Phase.REVEAL:
+                # A word text failed and that ended the game before a clue was
+                # given. Never reveal it: nobody played, and the result would
+                # name the player who couldn't be texted. Deal again instead.
+                redeals += 1
+                if redeals > MAX_REDEALS:
+                    await call.say(CANNOT_TEXT)
+                    result = last_played
+                    break
+                await call.say(script.redeal())
+                continue
+            redeals = 0
             if game.game_number > 1:
                 await call.say(f"Game {game.game_number}. Same rules.")
         start = True
-        result = await play(game, call, questions, sleep, room=room, act=act, story=story)
+        result = last_played = await play(game, call, questions, sleep, room=room, act=act,
+                                          story=story)
         if recap is not None:
             await recap()
         again, _ = await ask(call, None, "again", script.play_again_prompt())

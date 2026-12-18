@@ -104,15 +104,22 @@ async def rehearsal_words(game, call, act):
 
 
 def texted_words(session, messenger, wait=CONFIRM_SECONDS, poll=0.5):
-    """Text each word, then wait for replies (applied by the text poller)."""
+    """Text each word, then wait for replies (applied by the text poller).
+
+    A player who can't be texted sits this game out, and the host says so. If
+    that ends the game (they were the Impostor, or too few are left), return at
+    once: `host_session` sees the phase and deals again.
+    """
     from game import Phase, script
-    from imessage.play import deal_words
+    from imessage.play import deal_words_or_remove
 
     async def deliver(game, call, act):
-        failed = await deal_words(session, messenger)
-        if failed:
-            # They stay in the game; the host still reads clues and votes by voice.
-            log.warning("could not text a word to %d player(s)", len(failed))
+        sitting_out = await deal_words_or_remove(session, messenger)
+        if sitting_out:
+            log.warning("could not text a word to %d player(s)", len(sitting_out))
+            await call.say(script.sat_out(sitting_out))
+        if game.phase == Phase.REVEAL:
+            return
         await call.say(script.words_sent())
         steps = int(wait / poll)
         for step in range(steps):
