@@ -79,6 +79,10 @@ def claude_helpers(client, rng):
     from game import Game, script, words
 
     used = set()
+    # Players wait in silence for questions and the story: no retry, so the
+    # worst case is one timeout, then the plain-code line. pick_pair runs
+    # before anyone is waiting on a turn, so it keeps the retry.
+    live = client.with_options(max_retries=0) if client is not None else None
 
     async def pick_pair():
         pair = await asyncio.to_thread(words.choose_pair, rng, client, used=used)
@@ -87,10 +91,10 @@ def claude_helpers(client, rng):
 
     async def questions(game):
         snapshot = Game.from_dict(game.to_dict())  # the texts may change the live game
-        return await asyncio.to_thread(script.interrogation_questions, snapshot, client)
+        return await asyncio.to_thread(script.interrogation_questions, snapshot, live)
 
     async def story(result):
-        return await asyncio.to_thread(script.reveal_story, result, client)
+        return await asyncio.to_thread(script.reveal_story, result, live)
 
     return pick_pair, questions, story
 

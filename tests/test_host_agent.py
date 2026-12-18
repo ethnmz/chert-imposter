@@ -166,3 +166,21 @@ async def test_when_the_impostor_cannot_be_texted_the_host_does_not_wait_for_rep
     await deliver(session.game, call, session.run)
     assert [c.args[0] for c in call.say.await_args_list] == [game.script.sat_out([impostor])]
     assert session.game.phase == game.Phase.REVEAL
+
+
+async def test_turn_time_claude_calls_do_not_retry(monkeypatch):
+    """Questions and the story are waited on in silence: one timeout, no retry."""
+    from game import script, words
+    seen = {}
+    monkeypatch.setattr(words, "choose_pair",
+                        lambda rng, client, used=None: seen.setdefault("pair", client) and game.WordPair("Candy", "Mint", "Gum"))
+    monkeypatch.setattr(script, "interrogation_questions",
+                        lambda g, client: seen.setdefault("questions", client) and [])
+    monkeypatch.setattr(script, "reveal_story", lambda r, client: seen.setdefault("story", client) and "")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    pick_pair, questions, story = host_agent.claude_helpers(host_agent.claude(), random.Random(1))
+    session = await started()
+    await pick_pair(); await questions(session.game); await story(None)
+    assert seen["pair"].max_retries == host_agent.CLAUDE_RETRIES
+    assert seen["questions"].max_retries == 0 and seen["story"].max_retries == 0
+    assert seen["questions"].timeout == host_agent.CLAUDE_TIMEOUT
