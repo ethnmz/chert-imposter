@@ -171,7 +171,10 @@ class Game:
             self.scores.setdefault(name, 0)
         self.waiting = []
 
-        self.game_number += 1
+        # A game that ended during the deal (round 0: nobody gave a clue) was
+        # never played, so the redeal keeps its number.
+        if not (self.phase is Phase.REVEAL and self.round == 0):
+            self.game_number += 1
         self.pair = pair
         self.impostor = self._rng.choice(self.players)
         self.confirmed = set()
