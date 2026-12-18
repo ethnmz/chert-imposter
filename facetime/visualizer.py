@@ -27,6 +27,9 @@ FPS = 12
 BARS = 31  # odd: the newest level is the middle bar, older ones move outwards
 CHUNK_SECONDS = 0.02
 FLOOR_DB, CEILING_DB = -50.0, -8.0
+PUBLISH_SECONDS = 2.0  # longest the tile may hold up the greeting
+UNPUBLISH_SECONDS = 1.0
+GIVE_UP_FRAMES = FPS * 5  # failed frames in a row before the tile stops trying
 FALL = 0.82  # how much of a bar's height survives each frame once the voice drops
 EDGE, CENTRE = "#05060d", "#141a33"  # background: near-black, lighter in the middle
 BAR_COLOURS = ("#4cc9f0", "#7b8cff", "#c77dff")  # left, middle, right
@@ -223,8 +226,9 @@ class Stage:
                 failures += 1
                 if failures == 1:
                     log.warning("could not draw the host's video tile", exc_info=True)
-                if failures > FPS * 5:
+                if failures > GIVE_UP_FRAMES:
                     log.warning("giving up on the host's video tile")
+                    self._retire()
                     return
             await asyncio.sleep(1 / FPS)
 
@@ -237,7 +241,7 @@ class Stage:
             self._held = None
 
     async def aclose(self) -> None:
-        _stages.pop(id(self._room), None)
+        self._retire()
         if self._task:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
@@ -245,13 +249,25 @@ class Stage:
         source, self._source = self._source, None
         if source is None:
             return
+        publication, self._publication = self._publication, None
         try:
-            if self._publication is not None:
-                await self._room.local_participant.unpublish_track(self._publication.sid)
-        except Exception:  # the room is usually closed by now
-            log.debug("could not unpublish the host's video tile", exc_info=True)
-        finally:
             await source.aclose()
+        finally:
+            # At job shutdown the room is already disconnected, and an unpublish
+            # then never returns: the job would hang until it is killed.
+            connected = getattr(self._room, "isconnected", lambda: False)()
+            if publication is not None and connected:
+                try:
+                    await asyncio.wait_for(
+                        self._room.local_participant.unpublish_track(publication.sid),
+                        UNPUBLISH_SECONDS)
+                except Exception:
+                    log.debug("could not unpublish the host's video tile", exc_info=True)
+
+    def _retire(self) -> None:
+        """Stop being this room's stage, so the winner card publishes its own track."""
+        if _stages.get(id(self._room)) is self:
+            del _stages[id(self._room)]
 
 
 def stage_of(room) -> Stage | None:
@@ -269,7 +285,8 @@ async def start(room, voice_session) -> Stage | None:
     try:
         meter = Meter()
         stage = Stage(room, meter)
-        await stage.open()
+        # Bounded: the greeting comes after this and has 10 s from bridge_ready.
+        await asyncio.wait_for(stage.open(), PUBLISH_SECONDS)
         output = voice_session.output.audio
         if output is None:
             log.warning("no audio output to follow; the host's tile will not move")

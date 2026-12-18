@@ -2,8 +2,9 @@
 
 A silent synthetic caller joins a unique room like Chert's bridge, lets the
 host greet, and watches the host's video and audio for a few seconds. It
-passes when the tile is published, the host is heard, and the bars are taller
-while the host speaks than while it is quiet. Real TTS runs (paid, a few
+passes when the tile is published, the host is heard, the bars are taller
+while the host speaks than while it is quiet, and the job exits by itself
+after the caller hangs up. Real TTS runs (paid, a few
 sentences).
 
     python -m tools.tile_probe <private .env>
@@ -51,7 +52,8 @@ async def main():
             line = raw.decode(errors="ignore")
             if "registered worker" in line:
                 registered.set()
-            if "facetime.visualizer" in line or "Traceback" in line:
+            if ("facetime.visualizer" in line or "Traceback" in line
+                    or "did not exit in time" in line):
                 problems.append(line.strip()[:200])
 
     logtask = asyncio.create_task(logs())
@@ -114,6 +116,8 @@ async def main():
         await lk.room.update_room_metadata(api.UpdateRoomMetadataRequest(
             room=name, metadata='{"chert_bridge_ready":true}'))
         await asyncio.sleep(WATCH_SECONDS)
+        await room.disconnect()  # hang up, then give the job time to exit by itself
+        await asyncio.sleep(13)  # a job that hangs at shutdown is killed after 10 s
 
     def talking(moment):
         return any(abs(at - moment) < 0.15 and peak > SPEAKING for at, peak in sound)

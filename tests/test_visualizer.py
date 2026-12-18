@@ -52,7 +52,7 @@ class Sink(io.AudioOutput):
 def room():
     participant = AsyncMock()
     participant.publish_track.return_value = NS(sid="tile")
-    return NS(local_participant=participant)
+    return NS(local_participant=participant, isconnected=lambda: True)
 
 
 def test_loudness_is_zero_for_silence_and_rises_with_volume():
@@ -222,3 +222,69 @@ async def test_start_never_raises_when_the_tile_cannot_be_published(monkeypatch)
     assert session.output.audio is sink  # the voice path is left alone
     assert visualizer.stage_of(place) is None
     source.aclose.assert_awaited_once()
+
+
+async def never(*args):
+    await asyncio.Event().wait()
+
+
+def patched_video(monkeypatch):
+    source = MagicMock()
+    source.aclose = AsyncMock()
+    monkeypatch.setattr(visualizer.rtc, "VideoSource", MagicMock(return_value=source))
+    monkeypatch.setattr(visualizer.rtc.LocalVideoTrack, "create_video_track", MagicMock())
+    return source
+
+
+@pytest.mark.asyncio
+async def test_closing_after_the_room_disconnected_does_not_wait_on_an_unpublish(monkeypatch):
+    source = patched_video(monkeypatch)
+    place = room()
+    stage = Stage(place, Meter())
+    await stage.open()
+    place.isconnected = lambda: False  # job shutdown: the room is gone first
+    place.local_participant.unpublish_track.side_effect = never
+    await asyncio.wait_for(stage.aclose(), 1)
+    place.local_participant.unpublish_track.assert_not_awaited()
+    source.aclose.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_stuck_unpublish_is_given_up_on(monkeypatch):
+    source = patched_video(monkeypatch)
+    monkeypatch.setattr(visualizer, "UNPUBLISH_SECONDS", 0.05)
+    place = room()
+    stage = Stage(place, Meter())
+    await stage.open()
+    place.local_participant.unpublish_track.side_effect = never
+    await asyncio.wait_for(stage.aclose(), 1)
+    source.aclose.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_publish_that_stalls_cannot_hold_up_the_greeting(monkeypatch):
+    source = patched_video(monkeypatch)
+    monkeypatch.setattr(visualizer, "PUBLISH_SECONDS", 0.05)
+    place = room()
+    place.local_participant.publish_track.side_effect = never
+    sink = Sink()
+    session = NS(output=NS(audio=sink))
+    assert await asyncio.wait_for(visualizer.start(place, session), 1) is None
+    assert session.output.audio is sink and visualizer.stage_of(place) is None
+    source.aclose.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_tile_that_keeps_failing_steps_aside_for_the_winner_card(monkeypatch):
+    source = patched_video(monkeypatch)
+    source.capture_frame.side_effect = RuntimeError("source is gone")
+    monkeypatch.setattr(visualizer, "GIVE_UP_FRAMES", 2)
+    place = room()
+    stage = Stage(place, Meter())
+    await stage.open()
+    for _ in range(400):
+        if visualizer.stage_of(place) is None:
+            break
+        await asyncio.sleep(0.05)
+    assert visualizer.stage_of(place) is None  # show_winner now publishes its own track
+    await stage.aclose()
