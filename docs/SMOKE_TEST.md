@@ -34,7 +34,7 @@ the v1 game flow in [PRD.md](PRD.md). Mark each step pass or fail and note what 
 
 ## Game rules (CHE-11, CHE-16)
 
-These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](EDGE_CASES.md). Most need someone to play badly on purpose, so pick who does what before the call. Rows marked † need #11 merged.
+These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](EDGE_CASES.md). Most need someone to play badly on purpose, so pick who does what before the call. Rows marked † need Akshi's host update on #13 (the `last_round_done` and `sat_out` lines). Without it, the game still follows the rule but the host won't say so.
 
 | Step | How to trigger it | Pass? | Notes |
 |------|-------------------|-------|-------|
