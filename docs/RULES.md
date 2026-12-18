@@ -21,6 +21,7 @@ Word pairs are in `game/words.py`.
 
 - Round 1's speaking order is random. Each later round starts one player further along.
 - Each player gives one clue, by voice or by text if audio fails. A player who doesn't answer before the host's timeout is skipped.
+- Saying your secret word as your clue is allowed. It's a bad move, not a rule break.
 
 ## Mini-round interrogation
 
@@ -32,6 +33,7 @@ Word pairs are in `game/words.py`.
 
 - Everyone answers "another round" or "guess the Impostor". The majority decides.
 - A tie, or nobody answering, means **vote**, so the game can't loop forever on a split group.
+- There are at most **3** clue rounds. After the third, the host skips this question and the game goes straight to discussion.
 
 ## Discussion and voting
 
@@ -59,7 +61,7 @@ Word pairs are in `game/words.py`.
 | Phase | Lines (`game/script.py`) |
 |---|---|
 | Lobby | `welcome`, `RULES`, `player_joined_mid_game`, `game_full`, `name_taken` |
-| Words | `words_sent`, `waiting_for_confirmations` |
+| Words | `words_sent`, `sat_out`, `redeal`, `waiting_for_confirmations` |
 | Clues | `round_start`, `your_turn`, `text_fallback_hint`, `clue_skipped` |
 | Interrogation | `interrogation_questions` |
 | Decision | `decision_prompt`, `decision_result` |
@@ -81,6 +83,8 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 5. Later rounds rotate the order by one.
 6. No self-votes; votes can change until the last one is in.
 
-One more is proposed but **not implemented**:
+## Decided Dec 17 (Ethan)
 
-7. **A round cap.** Right now a group can pick "another round" forever. Proposal: after round 3, skip the question and go straight to discussion.
+7. **A round cap of 3.** After the third clue round the host skips "another round or vote" and the game goes straight to discussion. `MAX_ROUNDS` in `game/machine.py`; the host says `script.last_round_done()`.
+8. **A player whose secret-word text can't be delivered sits out that game**, and the host says so out loud. They keep their score and are dealt in at the next game. `deal_words_or_remove` in `imessage/play.py`. If that player was the Impostor, the game ends with nobody scoring and the host starts a new one.
+9. **Saying the secret word as a clue is allowed.** It's a bad move, not a rule break. No code rule.

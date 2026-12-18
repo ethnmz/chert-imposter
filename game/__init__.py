@@ -3,6 +3,7 @@
 from game.machine import (
     DISCUSSION_SECONDS,
     MAX_PLAYERS,
+    MAX_ROUNDS,
     MIN_PLAYERS,
     Choice,
     Game,
@@ -17,6 +18,7 @@ from game.machine import (
 __all__ = [
     "DISCUSSION_SECONDS",
     "MAX_PLAYERS",
+    "MAX_ROUNDS",
     "MIN_PLAYERS",
     "Choice",
     "Game",
