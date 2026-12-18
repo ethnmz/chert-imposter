@@ -140,3 +140,14 @@ def test_card_fits_long_names_and_words():
     draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     text, font = camera.fit(draw, "Bartholomew-Maximilian " * 4, 76)
     assert draw.textlength(text, font=font) <= 800 and text.endswith("…")
+
+
+def test_card_lists_tied_scores_like_the_spoken_scoreboard(monkeypatch):
+    drawn = []
+    real = camera.ImageDraw.ImageDraw.text
+    monkeypatch.setattr(camera.ImageDraw.ImageDraw, "text",
+                        lambda self, xy, text, **kw: (drawn.append(text), real(self, xy, text, **kw)))
+    result = NS(outcome=game.Outcome.CREW_WINS, game_number=1, accused=["Cy"], impostor="Cy",
+                common_word="Mint", odd_word="Gum", scores={"Cy": 1, "ben": 1, "Ana": 0})
+    camera.card(result)
+    assert "ben 1   Cy 1   Ana 0" in drawn and "Group: Mint   ·   Impostor: Gum" in drawn
