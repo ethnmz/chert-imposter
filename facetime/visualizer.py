@@ -18,7 +18,7 @@ from collections import deque
 import numpy as np
 from livekit import rtc
 from livekit.agents.voice import io
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
 log = logging.getLogger("facetime.visualizer")
 
@@ -28,7 +28,9 @@ BARS = 31  # odd: the newest level is the middle bar, older ones move outwards
 CHUNK_SECONDS = 0.02
 FLOOR_DB, CEILING_DB = -50.0, -8.0
 FALL = 0.82  # how much of a bar's height survives each frame once the voice drops
-BACKGROUND, PANEL, BAR, CAPTION = "#11182c", "#1d2945", "#65e3be", "#91caff"
+EDGE, CENTRE = "#05060d", "#141a33"  # background: near-black, lighter in the middle
+BAR_COLOURS = ("#4cc9f0", "#7b8cff", "#c77dff")  # left, middle, right
+GLOW_SCALE, GLOW_BLUR, GLOW_STRENGTH = 6, 5, 0.55
 
 _stages: dict[int, "Stage"] = {}
 
@@ -122,29 +124,56 @@ def heights(history, moment: float) -> list[float]:
     return bars
 
 
+def _gradient(left: str, middle: str, right: str) -> Image.Image:
+    """A full-size picture fading left to right through three colours."""
+    stops = [np.array(ImageColor.getrgb(c), dtype=np.float64) for c in (left, middle, right)]
+    across = np.linspace(0.0, 2.0, WIDTH)
+    row = np.where(across[:, None] < 1.0,
+                   stops[0] + (stops[1] - stops[0]) * across[:, None],
+                   stops[1] + (stops[2] - stops[1]) * (across[:, None] - 1.0))
+    pixels = np.broadcast_to(row.astype(np.uint8), (HEIGHT, WIDTH, 3))
+    return Image.fromarray(np.ascontiguousarray(pixels), "RGB")
+
+
 def backdrop() -> Image.Image:
-    image = Image.new("RGBA", (WIDTH, HEIGHT), BACKGROUND)
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((54, 50, 906, 490), 36, fill=PANEL)
-    draw.text((WIDTH // 2, 112), "IMPOSTOR", font=ImageFont.load_default(34), anchor="mm",
-              fill=CAPTION)
-    draw.text((WIDTH // 2, 438), "your host", font=ImageFont.load_default(24), anchor="mm",
-              fill=CAPTION)
-    return image
+    """Near-black, a little lighter in the middle. No text: FaceTime crops and
+    shrinks the tile, and the bars read at any size."""
+    ys, xs = np.mgrid[0:HEIGHT, 0:WIDTH]
+    distance = np.hypot((xs - WIDTH / 2) / (WIDTH / 2), (ys - HEIGHT / 2) / (HEIGHT / 2))
+    glow = np.clip(1.0 - distance / 1.25, 0.0, 1.0)[..., None] ** 2
+    edge, centre = np.array(ImageColor.getrgb(EDGE)), np.array(ImageColor.getrgb(CENTRE))
+    return Image.fromarray((edge + (centre - edge) * glow).astype(np.uint8), "RGB")
 
 
-def picture(base: Image.Image, bars: list[float]) -> bytes:
-    """RGBA bytes of the tile: `base` with one rounded bar per height."""
-    image = base.copy()
-    draw = ImageDraw.Draw(image)
-    left, right, centre, tallest = 150, 810, 275, 210
-    slot = (right - left) / len(bars)
-    width = slot * 0.56
-    for index, height in enumerate(bars):
-        x = left + slot * index + (slot - width) / 2
-        half = max(width / 2, tallest * height / 2)
-        draw.rounded_rectangle((x, centre - half, x + width, centre + half), width / 2, fill=BAR)
-    return image.tobytes()
+class Painter:
+    """Draws the tile. The parts that never change are made once."""
+
+    def __init__(self):
+        self._base = backdrop()
+        self._colour = _gradient(*BAR_COLOURS)
+        self._small = (WIDTH // GLOW_SCALE, HEIGHT // GLOW_SCALE)
+
+    def picture(self, bars: list[float]) -> bytes:
+        """RGBA bytes of the tile: one glowing pill per height, tallest in the middle."""
+        shape = Image.new("L", (WIDTH, HEIGHT), 0)
+        draw = ImageDraw.Draw(shape)
+        left, right, centre, tallest = 120, 840, HEIGHT // 2, 300
+        slot = (right - left) / len(bars)
+        width = slot * 0.46
+        for index, height in enumerate(bars):
+            x = left + slot * index + (slot - width) / 2
+            half = max(width / 2, tallest * height / 2)
+            draw.rounded_rectangle((x, centre - half, x + width, centre + half), width / 2,
+                                   fill=255)
+        # The glow is the same shape, blurred small (cheap) and blown back up.
+        glow = (shape.resize(self._small, Image.BILINEAR)
+                .filter(ImageFilter.GaussianBlur(GLOW_BLUR))
+                .resize((WIDTH, HEIGHT), Image.BILINEAR)
+                .point(lambda value: int(value * GLOW_STRENGTH)))
+        image = self._base.copy()
+        image.paste(self._colour, mask=glow)
+        image.paste(self._colour, mask=shape)
+        return image.convert("RGBA").tobytes()
 
 
 class Stage:
@@ -155,7 +184,7 @@ class Stage:
         self._meter = meter
         self._clock = clock
         self._history: deque[float] = deque([0.0] * (BARS // 2 + 1), maxlen=BARS // 2 + 1)
-        self._base = backdrop()
+        self._painter = Painter()
         self._held: rtc.VideoFrame | None = None
         self._source: rtc.VideoSource | None = None
         self._publication = None
@@ -178,14 +207,14 @@ class Stage:
         """Advance the bars by one frame and draw them."""
         level = max(self._meter.level(), self._history[0] * FALL)
         self._history.appendleft(level)
-        data = picture(self._base, heights(self._history, self._clock()))
+        data = self._painter.picture(heights(self._history, self._clock()))
         return rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA, data)
 
     async def _run(self) -> None:
         failures = 0
         while True:
             try:
-                frame = self._held or self.frame()  # well under 1 ms
+                frame = self._held or self.frame()
                 self._source.capture_frame(frame)
                 failures = 0
             except asyncio.CancelledError:

@@ -28,11 +28,10 @@ SPEAKING = 500  # peak sample above this: the host is talking
 
 
 def bar_share(frame) -> float:
-    """Share of the picture covered by the green bars."""
+    """Share of the picture covered by the bright bars (the background is near-black)."""
     rgba = frame.convert(rtc.VideoBufferType.RGBA)
-    pixels = np.frombuffer(rgba.data, dtype=np.uint8).reshape(-1, 4).astype(np.int16)
-    red, green, blue = pixels[:, 0], pixels[:, 1], pixels[:, 2]
-    return float(np.mean((green > 170) & (red < 150) & (blue > 130) & (green - red > 60)))
+    pixels = np.frombuffer(rgba.data, dtype=np.uint8).reshape(-1, 4)
+    return float(np.mean(pixels[:, 2] > 170))
 
 
 async def main():
