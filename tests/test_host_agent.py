@@ -77,6 +77,36 @@ async def test_a_saved_game_in_progress_is_resumed(tmp_path):
     assert session.game.phase == game.Phase.WORDS and session.phone_of("Ana")
 
 
+def test_a_new_session_uses_the_quick_game_by_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(host_agent, "GAME_FORMAT", "quick")
+    assert host_agent.open_session(None).game.format == game.QUICK
+    assert host_agent.open_session(tmp_path / "game.json").game.format == game.QUICK
+
+
+def test_game_format_picks_full_and_falls_back_to_quick():
+    assert host_agent.game_format("full") == game.FULL
+    assert host_agent.game_format(" Quick ") == game.QUICK
+    assert host_agent.game_format("marathon") == game.QUICK
+
+
+async def test_a_finished_saved_game_starts_fresh_in_the_chosen_format(tmp_path):
+    store = tmp_path / "game.json"
+    old = GameSession(store=store)  # a full game from an earlier call
+    await old.run(lambda g: g.end_session())
+    session = host_agent.open_session(store, game.QUICK)
+    assert session.game.format == game.QUICK and session.game.phase == game.Phase.LOBBY
+
+
+async def test_a_resumed_game_keeps_its_saved_format(tmp_path):
+    store = tmp_path / "game.json"
+    old = GameSession(game.Game(format=game.FULL), store=store)
+    for name, phone in PHONES.items():
+        await old.join(name, phone)
+    await old.run(lambda g: g.start_game(game.WordPair("Candy", "Mint", "Gum")))
+    session = host_agent.open_session(store, game.QUICK)
+    assert session.game.format == game.FULL and session.game.phase == game.Phase.WORDS
+
+
 def test_claude_calls_are_bounded_for_a_live_call(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
     client = host_agent.claude()

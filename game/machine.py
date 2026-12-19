@@ -25,8 +25,8 @@ from enum import StrEnum
 
 MIN_PLAYERS = 3
 MAX_PLAYERS = 8
-MAX_ROUNDS = 3  # after this many clue rounds the group has to vote
-DISCUSSION_SECONDS = 30  # the host runs the timer, then calls end_discussion()
+MAX_ROUNDS = 3  # full game: after this many clue rounds the group has to vote
+DISCUSSION_SECONDS = 30  # full game: the host runs the timer, then calls end_discussion()
 
 
 def name_key(name: str) -> str:
@@ -71,6 +71,23 @@ class WordPair:
 
 
 @dataclass(frozen=True)
+class Format:
+    """How long a game runs. The host picks one for the session (docs/RULES.md)."""
+
+    name: str
+    max_rounds: int  # 1 means no "another round or guess?" step
+    discussion_seconds: int
+    questions_per_round: int  # interrogation questions after each clue round
+    story_words: int  # upper bound for Claude's reveal story
+
+
+FULL = Format("full", MAX_ROUNDS, DISCUSSION_SECONDS, questions_per_round=2, story_words=80)
+# Fits Chert's 5-minute call limit with up to about 5 players (CHE-7, Dec 18).
+QUICK = Format("quick", max_rounds=1, discussion_seconds=20, questions_per_round=1, story_words=40)
+FORMATS = {f.name: f for f in (FULL, QUICK)}
+
+
+@dataclass(frozen=True)
 class Result:
     """Everything the reveal story and the iMessage recap need."""
 
@@ -86,11 +103,13 @@ class Result:
     clues: list[dict]  # {"round", "player", "text", "source"}; text is None when skipped
     interrogations: list[dict]  # {"round", "player", "question", "answer"}
     scores: dict[str, int]  # running total for the whole session
+    format: str = FULL.name  # the Format's name (older saves have none: full)
 
 
 class Game:
-    def __init__(self, rng: random.Random | None = None) -> None:
+    def __init__(self, rng: random.Random | None = None, format: Format = FULL) -> None:
         self._rng = rng or random.Random()
+        self.format = format
         self.phase = Phase.LOBBY
         self.players: list[str] = []
         self.waiting: list[str] = []  # joined mid-game; they play from the next game
@@ -234,10 +253,10 @@ class Game:
         )
 
     def end_interrogation(self) -> None:
-        """After round MAX_ROUNDS there is no "another round" question: straight to discussion."""
+        """After the format's last round there is no "another round" question: straight to discussion."""
         self._require(Phase.INTERROGATION)
         self.decisions = {}
-        self.phase = Phase.DISCUSSION if self.round >= MAX_ROUNDS else Phase.DECISION
+        self.phase = Phase.DISCUSSION if self.round >= self.format.max_rounds else Phase.DECISION
 
     # ---- another round or vote --------------------------------------------
 
@@ -293,6 +312,7 @@ class Game:
     def to_dict(self) -> dict:
         """JSON-safe snapshot of the whole state."""
         return {
+            "format": self.format.name,
             "phase": self.phase.value,
             "players": list(self.players),
             "waiting": list(self.waiting),
@@ -313,7 +333,7 @@ class Game:
 
     @classmethod
     def from_dict(cls, data: dict, rng: random.Random | None = None) -> Game:
-        game = cls(rng)
+        game = cls(rng, FORMATS[data.get("format", FULL.name)])
         game.phase = Phase(data["phase"])
         game.players = list(data["players"])
         game.waiting = list(data["waiting"])
@@ -419,5 +439,6 @@ class Game:
             clues=[dict(c) for c in self.clues],
             interrogations=[dict(i) for i in self.interrogations],
             scores=dict(self.scores),
+            format=self.format.name,
         )
         self.phase = Phase.REVEAL

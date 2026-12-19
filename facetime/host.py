@@ -162,14 +162,14 @@ async def welcome(game: "Game", call: Call, count: int | None = None, act=None):
         else:
             return False
         await call.say(f"Great, that's everyone: {spoken_list(game.players)}.")
-    await call.say(script.RULES)
+    await call.say(script.rules(game.format))
     return True
 
 
 async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *, room=None,
                act=None, story=None):
     """Run one game from the clue rounds through the reveal. Returns the Result."""
-    from game import DISCUSSION_SECONDS, Choice, GameError, Phase
+    from game import Choice, GameError, Phase
 
     act = act or direct(game)
     questions = questions or plain_questions(game)
@@ -215,7 +215,7 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                     lambda g, p=target, q=question, a=answer: g.record_interrogation(p, q, a)))
         await act(when(Phase.INTERROGATION)(lambda g: g.end_interrogation()))
         if game.phase == Phase.DISCUSSION:  # round cap: nobody is asked "round or guess?"
-            await call.say(script.last_round_done())
+            await call.say(script.last_round_done(game.format.max_rounds))
         if game.phase != Phase.DECISION:
             break
         await call.say(script.decision_prompt())
@@ -234,9 +234,10 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
         await call.say(script.decision_result(game.phase == Phase.CLUES))
 
     if game.phase == Phase.DISCUSSION:
-        warn = min(10, DISCUSSION_SECONDS)
-        await call.say(script.discussion_start(DISCUSSION_SECONDS))
-        await sleep(DISCUSSION_SECONDS - warn)
+        seconds = game.format.discussion_seconds
+        warn = min(10, seconds)
+        await call.say(script.discussion_start(seconds))
+        await sleep(seconds - warn)
         await call.say(script.discussion_warning(warn))
         await sleep(warn)
         await act(when(Phase.DISCUSSION)(lambda g: g.end_discussion()))
