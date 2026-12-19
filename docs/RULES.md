@@ -56,6 +56,25 @@ Word pairs are in `game/words.py`.
 
 - After the reveal, players can start a new game in the same call or end the session. The host leaves without ending the FaceTime call.
 
+## Daily theme, twist and streak (CHE-14)
+
+The reason to call back tomorrow. All of it is in `game/daily.py`, in plain code, and the caller passes in the group's local date.
+
+- **Daily theme.** Every group playing on the same date gets the same themed pack of 5 word pairs, such as "Finals Week" or "Late-Night Food". There are 14 packs. No pack repeats until all 14 have been used. A group's games that day use the pack first, then more pairs in the same theme from `choose_pair`.
+- **Daily twist.** Most days add one public clue rule, such as "One-word clues only." The host announces it and the group enforces it. Nothing in code checks it. Some days have no twist.
+- **Group streak.** The number of days in a row a group has finished at least one game. Only a real reveal counts (`counts_for_streak`), not a game that ended because the Impostor left or too few players were left. Missing a day resets it to 1 at the next game. The best streak is kept.
+
+| When | Host line (`game/daily.py`) |
+|---|---|
+| After `RULES`, before the first game | `theme_intro(theme, streak)` |
+| At goodbye, and added to the group recap | `tomorrow_teaser(today, streak)` |
+
+**Wiring (not in this change):**
+- The host's `pick_pair` hook calls `daily_pair(today, used, rng, client)` instead of `choose_pair`.
+- After each reveal, if `counts_for_streak(result)`, the session stores `record_game(streak, today)` for this group.
+- The group recap adds `tomorrow_teaser`.
+- Streaks need a store keyed by group (`Streak.to_dict` / `from_dict`), ideally by the group chat.
+
 ## Host script order
 
 | Phase | Lines (`game/script.py`) |
