@@ -34,12 +34,15 @@ the v1 game flow in [PRD.md](PRD.md). Mark each step pass or fail and note what 
 
 ## Game rules (CHE-11, CHE-16)
 
-These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](EDGE_CASES.md). Most need someone to play badly on purpose, so pick who does what before the call. Rows marked † need Akshi's host update on #13 (the `last_round_done` and `sat_out` lines). Without it, the game still follows the rule but the host won't say so.
+These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](EDGE_CASES.md). Most need someone to play badly on purpose, so pick who does what before the call. Rows marked † need #13 merged (it includes the #17 host update).
+
+**Calls use the quick game** while Chert's 5-minute limit applies ([RULES.md](RULES.md#two-formats-quick-and-full)): one clue round, then straight to discussion. Rows marked "full only" need the host set to the full game, and a call of up to 5 minutes won't reach them. Keep a quick-game call to 5 players or fewer.
 
 | Step | How to trigger it | Pass? | Notes |
 |------|-------------------|-------|-------|
-| Round cap † | Choose "another round" after rounds 1 and 2. After round 3 the host says it was the last round and starts the timer without asking. | | |
-| Majority on a split | 2 say "another round", 2 say "guess". The group votes (a tie means vote). | | |
+| Round cap † (full only) | Choose "another round" after rounds 1 and 2. After round 3 the host says it was the last round and starts the timer without asking. | | |
+| Majority on a split (full only) | 2 say "another round", 2 say "guess". The group votes (a tie means vote). | | |
+| Quick game length | Time the call from answer to "play again" with 4–5 players. Expect about 4:15–4:35, under Chert's 5:00. After the clues the host says "Clues are in", asks one question, and gives 20 seconds to talk. | | |
 | Self-vote | One player votes for themselves. The host refuses and asks again. | | |
 | Tied vote | Split the votes 2 and 2. The reveal names the tie, and the Impostor wins. | | |
 | No interrogation leaks | Over the whole game, no question from the host says either secret word. | | |
