@@ -9,13 +9,16 @@ Run (terminal 1):  python -m facetime.host_agent dev
 Then (terminal 2): chert dev --agent <AGENT_NAME>
 
 Two modes:
-- **Full game** when PLAYERS_FILE points at players.json ({"Ana": "+1555..."}).
+- **With texts** when PLAYERS_FILE points at players.json ({"Ana": "+1555..."}).
   Every phone must have texted `join <code>` to the line. Words are texted
   (`deal_words`), texted answers are read (`poll_forever`), and the recap goes
   to the group (`send_recap`). GAME_STORE (optional) saves the game after
   every change so a restarted host resumes it.
 - **Rehearsal** otherwise: names are collected by voice, nothing is texted, and
   the host says so out loud.
+
+GAME_FORMAT picks how long a game runs: `quick` (default: one clue round, fits
+Chert's 5-minute call) or `full` (up to 3 rounds). See docs/RULES.md.
 
 Keep players.json and the game store out of git: they hold phone numbers.
 """
@@ -42,6 +45,8 @@ log = logging.getLogger("facetime.host_agent")
 AGENT_NAME = os.environ.get("AGENT_NAME") or "chert-imposter-host"
 STT_MODEL = "deepgram/nova-3"
 TTS_MODEL = "cartesia/sonic-3"
+# "quick" fits Chert's 5-minute call limit; "full" is up to 3 rounds (docs/RULES.md).
+GAME_FORMAT = os.environ.get("GAME_FORMAT") or "quick"
 
 server = AgentServer()
 
@@ -59,17 +64,31 @@ def claude() -> anthropic.Anthropic | None:
     return anthropic.Anthropic(timeout=CLAUDE_TIMEOUT, max_retries=CLAUDE_RETRIES)
 
 
-def open_session(store: Path | None):
-    """The saved game, or a new one. A game whose call already ended is not
-    resumed: the next call starts fresh (a crash mid-game still resumes)."""
-    from app.session import GameSession
-    from game import Phase
+def game_format(name: str | None = None):
+    """The Format named by GAME_FORMAT. An unknown name falls back to quick."""
+    from game import FORMATS, QUICK
 
-    if store is None:
-        return GameSession()
+    name = (name or GAME_FORMAT).strip().lower()
+    if name not in FORMATS:
+        log.warning("unknown GAME_FORMAT %r; using quick", name)
+    return FORMATS.get(name, QUICK)
+
+
+def open_session(store: Path | None, format=None):
+    """The saved game, or a new one. A game whose call already ended is not
+    resumed: the next call starts fresh (a crash mid-game still resumes, in
+    its saved format). New games use `format` (default: GAME_FORMAT)."""
+    from app.session import GameSession
+    from game import Game, Phase
+
+    def fresh():
+        return GameSession(Game(format=format or game_format()), store=store)
+
+    if store is None or not store.exists():
+        return fresh()
     session = GameSession.load(store)
     if session.game.phase == Phase.ENDED:
-        return GameSession(store=store)
+        return fresh()
     return session
 
 

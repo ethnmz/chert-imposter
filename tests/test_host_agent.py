@@ -184,3 +184,33 @@ async def test_turn_time_claude_calls_do_not_retry(monkeypatch):
     assert seen["pair"].max_retries == host_agent.CLAUDE_RETRIES
     assert seen["questions"].max_retries == 0 and seen["story"].max_retries == 0
     assert seen["questions"].timeout == host_agent.CLAUDE_TIMEOUT
+
+
+def test_a_new_session_uses_the_quick_game_by_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(host_agent, "GAME_FORMAT", "quick")
+    assert host_agent.open_session(None).game.format == game.QUICK
+    assert host_agent.open_session(tmp_path / "game.json").game.format == game.QUICK
+
+
+def test_game_format_picks_full_and_falls_back_to_quick():
+    assert host_agent.game_format("full") == game.FULL
+    assert host_agent.game_format(" Quick ") == game.QUICK
+    assert host_agent.game_format("marathon") == game.QUICK
+
+
+async def test_a_finished_saved_game_starts_fresh_in_the_chosen_format(tmp_path):
+    store = tmp_path / "game.json"
+    old = GameSession(store=store)  # a full game from an earlier call
+    await old.run(lambda g: g.end_session())
+    session = host_agent.open_session(store, game.QUICK)
+    assert session.game.format == game.QUICK and session.game.phase == game.Phase.LOBBY
+
+
+async def test_a_resumed_game_keeps_its_saved_format(tmp_path):
+    store = tmp_path / "game.json"
+    old = GameSession(game.Game(format=game.FULL), store=store)
+    for name, phone in PHONES.items():
+        await old.join(name, phone)
+    await old.run(lambda g: g.start_game(game.WordPair("Candy", "Mint", "Gum")))
+    session = host_agent.open_session(store, game.QUICK)
+    assert session.game.format == game.FULL and session.game.phase == game.Phase.WORDS
