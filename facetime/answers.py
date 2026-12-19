@@ -1,0 +1,81 @@
+"""Read short spoken answers deterministically. No model is involved.
+
+Speech-to-text returns natural phrasing ("Yeah.", "Let's guess the impostor",
+"I vote for Ana"). Each reader returns None when the answer is missing or
+ambiguous, so the host asks again or falls back to text.
+"""
+import re
+
+YES = {"yes", "yeah", "yep", "yup", "correct", "right", "sure", "affirmative"}
+NO = {"no", "nope", "nah", "wrong", "incorrect"}
+
+
+def words(text: str | None) -> list[str]:
+    return re.findall(r"[a-z0-9']+", (text or "").casefold())
+
+
+def confirmed(text: str | None) -> bool:
+    """True only for a clear yes. 'Yes, no, wait' is not clear."""
+    w = set(words(text))
+    return bool(w & YES) and not w & NO and "not" not in w
+
+
+def decision(text: str | None) -> str | None:
+    """'continue', 'vote', or None when neither or both are asked for."""
+    t = " ".join(words(text))
+    more = bool(re.search(r"\b(another|again|continue|one more|keep going)\b", t))
+    vote = bool(re.search(r"\b(guess|vote|impostor|imposter)\b", t))
+    if more == vote:
+        return None
+    return "continue" if more else "vote"
+
+
+def _sound(word: str) -> str:
+    """Spelling-tolerant key: speech-to-text writes Ana or Anna, Jon or Jonn."""
+    return re.sub(r"(.)\1+", r"\1", word)
+
+
+def roster_name(text: str | None, roster: list[str]) -> str | None:
+    """The one roster name spoken in the answer, or None if zero or several.
+
+    Like the game (docs/RULES.md), names match ignoring case and spaces
+    ("maryjane" is "Mary Jane"), and also doubled letters (Ana or Anna).
+    """
+    tokens = words(text)
+    spoken = {_sound("".join(tokens[i:j]))
+              for i in range(len(tokens)) for j in range(i + 1, min(i + 4, len(tokens) + 1))}
+    hits = {name for name in roster if _sound("".join(words(name))) in spoken}
+    return hits.pop() if len(hits) == 1 else None
+
+
+_NAME_LEAD = re.compile(
+    r"(?i)^(?:(?:hi|hey|hello|um|uh|so|okay|ok)\s+)*"
+    r"(?:my name is|my name's|i am|i'm|im|it's|its|this is|call me|it is)\s+")
+
+
+def spoken_name(text: str | None) -> str | None:
+    """'Hey, I'm Ana.' -> 'Ana'. One or two words, else None."""
+    # Keep the transcript's casing ("DJ"), but capitalize all-lowercase words.
+    t = _NAME_LEAD.sub("", " ".join(re.findall(r"[A-Za-z0-9']+", text or "")))
+    parts = t.split()
+    if not parts or len(parts) > 2 or not all(p.replace("'", "").isalpha() for p in parts):
+        return None
+    return " ".join(p.capitalize() if p.islower() else p for p in parts)
+
+
+_NUMBERS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+            "eight": 8, "nine": 9, "ten": 10}
+
+
+def player_count(text: str | None) -> int | None:
+    """'There are four of us' -> 4. None if no number or more than one."""
+    found = {int(w) if w.isdigit() else _NUMBERS[w]
+             for w in words(text) if w.isdigit() or w in _NUMBERS}
+    return found.pop() if len(found) == 1 else None
+
+
+def play_again(text: str | None) -> bool:
+    """True for 'play again' / 'yes'; False for "we're done", 'no' or anything unclear."""
+    w = set(words(text))
+    stop = {"done", "no", "nope", "stop", "finished", "enough", "bye"}
+    return bool(w & ({"again", "another"} | YES)) and not w & stop

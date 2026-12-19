@@ -1,0 +1,285 @@
+from unittest.mock import AsyncMock
+
+import pytest
+
+import game
+from facetime.host import direct, host_session, play, welcome
+
+needs_game = pytest.mark.skipif(not hasattr(game, "Game"), reason="requires CHE-17 Game")
+pytestmark = pytest.mark.asyncio
+
+
+def counting(state):
+    """An act like GameSession.run that records how many changes it applied."""
+    inner = direct(state)
+    calls = []
+
+    async def act(fn):
+        calls.append(fn)
+        return await inner(fn)
+    return act, calls
+
+
+def script(state, again="no"):
+    names = iter(["Hey, I'm Ana", "Ben", "it's Cy"])
+
+    def reply(player, kind, source):
+        if kind == "count":
+            return "three of us"
+        if kind == "name":
+            return next(names)
+        if kind == "confirmation":
+            return "Yeah"
+        if kind == "decision":
+            return "let's guess the imposter"
+        if kind == "vote":
+            return "I vote for Ana" if player != "Ana" else "Ben"
+        if kind == "again":
+            return again
+        return "sweet" if kind == "clue" else "it's sugary"
+    return reply
+
+
+@needs_game
+async def test_host_session_runs_one_game_through_act_and_ends():
+    state = game.Game()
+    act, calls = counting(state)
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    pair = AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum"))
+    questions = AsyncMock(return_value=[{"player": "Ana", "question": "Ana, why that clue?"}])
+
+    result = await host_session(state, call, questions=questions, pick_pair=pair,
+                                deliver_words=words, act=act, sleep=AsyncMock())
+    assert state.players == ["Ana", "Ben", "Cy"]
+    assert result.votes and result.outcome in ("crew_wins", "impostor_wins")
+    assert state.phase == game.Phase.ENDED
+    assert len(calls) > 10
+    assert "heading out" in call.say.await_args.args[0]
+
+
+@needs_game
+async def test_host_session_play_again_starts_second_game():
+    state = game.Game()
+    answers = iter(["play again", "we're done"])
+    call = AsyncMock()
+    base = script(state)
+    call.receive.side_effect = lambda p, k, s: next(answers) if k == "again" else base(p, k, s)
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    pair = AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum"))
+    recap = AsyncMock()
+    result = await host_session(state, call, questions=AsyncMock(return_value=[]),
+                                pick_pair=pair, deliver_words=words, recap=recap,
+                                sleep=AsyncMock())
+    assert result.game_number == 2 and pair.await_count == 2
+    assert recap.await_count == 2
+    assert "recap" in call.say.await_args.args[0]
+
+
+@needs_game
+async def test_welcome_gives_up_without_a_count():
+    state = game.Game()
+    call = AsyncMock()
+    call.receive.return_value = "lots"
+    assert not await welcome(state, call)
+    assert state.players == []
+
+
+@needs_game
+async def test_text_clue_landing_first_makes_late_voice_clue_a_no_op():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    first = state.current_speaker
+    inner = direct(state)
+    raced = []
+
+    async def act(fn):
+        if not raced:
+            # iMessage fallback for the same player is applied just before the voice clue.
+            raced.append(True)
+            state.record_clue(first, "texted", source="text")
+        return await inner(fn)
+
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+    await play(state, call, AsyncMock(return_value=[]), AsyncMock(), act=act)
+    round1 = [c for c in state.result.clues if c["round"] == 1]
+    assert [c["player"] for c in round1].count(first) == 1
+    assert next(c for c in round1 if c["player"] == first)["source"] == "text"
+
+
+@needs_game
+async def test_roster_players_are_read_back_and_confirmed():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    call = AsyncMock()
+    call.receive.return_value = "yes"
+    assert await welcome(state, call)
+    prompt = call.receive.await_args_list[0]
+    assert prompt.args[:2] == (None, "again")
+    assert "Did I get everyone?" in call.say.await_args_list[0].args[0]
+
+
+@needs_game
+async def test_wrong_roster_ends_the_session_without_a_game():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    call = AsyncMock()
+    call.receive.return_value = "no"
+    pair = AsyncMock()
+    assert await host_session(state, call, pick_pair=pair, deliver_words=AsyncMock()) is None
+    pair.assert_not_awaited()
+    assert state.phase == game.Phase.ENDED
+
+
+@needs_game
+async def test_resume_in_words_phase_closes_confirmations_and_plays():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+    pair, words = AsyncMock(), AsyncMock()
+    result = await host_session(state, call, pick_pair=pair, deliver_words=words,
+                                questions=AsyncMock(return_value=[]), sleep=AsyncMock())
+    pair.assert_not_awaited() and words.assert_not_awaited()
+    assert result.game_number == 1 and state.phase == game.Phase.ENDED
+
+
+@needs_game
+async def test_ended_game_is_not_replayed():
+    state = game.Game()
+    state.end_session()
+    call = AsyncMock()
+    await host_session(state, call, pick_pair=AsyncMock(), deliver_words=AsyncMock())
+    call.say.assert_not_awaited()
+
+
+@needs_game
+async def test_resume_mid_round_asks_the_current_speaker_not_the_first():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    first = state.current_speaker
+    state.record_clue(first, "sweet")  # the host crashed after the first clue
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+    await play(state, call, AsyncMock(return_value=[]), AsyncMock())
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert not any("you're first" in line for line in said[:1])
+    asked = [c.args[0] for c in call.receive.await_args_list if c.args[1] == "clue"]
+    assert first not in asked[:2]
+
+
+@needs_game
+async def test_resume_in_discussion_restarts_the_timer():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    for name in list(state.order):
+        state.record_clue(name, "sweet")
+    state.end_interrogation()
+    for name in state.players:
+        state.record_decision(name, game.Choice.VOTE)
+    assert state.phase == game.Phase.DISCUSSION
+    restored = game.Game.from_dict(state.to_dict())  # the host restarted here
+    call = AsyncMock()
+    call.receive.side_effect = script(restored)
+    timer = AsyncMock()
+    result = await play(restored, call, AsyncMock(return_value=[]), timer)
+    assert [c.args[0] for c in timer.await_args_list] == [20, 10]
+    assert result.votes
+
+
+def lobby(*names):
+    state = game.Game()
+    for name in names:
+        state.add_player(name)
+    return state
+
+
+def roster_script(state):
+    base = script(state)
+    return lambda p, k, s: "yes" if k == "again" and state.phase == game.Phase.LOBBY else base(p, k, s)
+
+
+@needs_game
+async def test_a_deal_ended_by_a_failed_text_is_dealt_again_not_revealed():
+    state = lobby("Ana", "Ben", "Cy")
+    call = AsyncMock()
+    call.receive.side_effect = roster_script(state)
+    deals = []
+
+    async def words(g, c, a):
+        deals.append(g.game_number)
+        if len(deals) == 1:  # the Impostor couldn't be texted: the game ends unplayed
+            gone = g.impostor
+            await a(lambda x: (x.remove_player(gone), x.add_player(gone)))
+        else:
+            await a(lambda x: x.close_confirmations())
+    pair = AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum"))
+    story, recap = AsyncMock(return_value="A story."), AsyncMock()
+
+    result = await host_session(state, call, questions=AsyncMock(return_value=[]),
+                                pick_pair=pair, deliver_words=words, story=story, recap=recap,
+                                sleep=AsyncMock())
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert said.count(game.script.redeal()) == 1
+    assert len(deals) == 2 and pair.await_count == 2
+    assert story.await_count == 1 and recap.await_count == 1  # only the played game
+    assert "left the call" not in " ".join(said)
+    assert result.votes and sorted(state.players) == ["Ana", "Ben", "Cy"]
+
+
+@needs_game
+async def test_the_host_gives_up_when_every_deal_fails():
+    from facetime.host import CANNOT_TEXT, MAX_REDEALS
+
+    state = lobby("Ana", "Ben", "Cy")
+    call = AsyncMock()
+    call.receive.side_effect = roster_script(state)
+
+    async def words(g, c, a):  # Cy can never be texted, and two can't play
+        await a(lambda x: (x.remove_player("Cy"), x.add_player("Cy")))
+    pair = AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum"))
+    story = AsyncMock()
+
+    result = await host_session(state, call, pick_pair=pair, deliver_words=words, story=story,
+                                recap=AsyncMock(), sleep=AsyncMock())
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert pair.await_count == MAX_REDEALS + 1
+    assert CANNOT_TEXT in said and story.await_count == 0
+    assert result is None and state.phase == game.Phase.ENDED
+
+
+@needs_game
+async def test_after_the_third_round_the_host_says_it_was_the_last_and_skips_the_question():
+    state = lobby("Ana", "Ben", "Cy")
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    call = AsyncMock()
+    base = script(state)
+    call.receive.side_effect = (
+        lambda p, k, s: "another round" if k == "decision" else base(p, k, s))
+
+    await play(state, call, AsyncMock(return_value=[]), AsyncMock())
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert said.count(game.script.decision_prompt()) == game.MAX_ROUNDS - 1
+    last = said.index(game.script.last_round_done())
+    assert said[last + 1] == game.script.discussion_start(game.DISCUSSION_SECONDS)
+    assert state.round == game.MAX_ROUNDS

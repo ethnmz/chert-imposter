@@ -1,0 +1,348 @@
+"""The FaceTime game host (CHE-20): when to say which line, and what to record.
+
+What the host says comes from `game.script` (CHE-11). The only extra lines are
+the ones a single mixed audio feed forces: per-player decision and vote turns,
+and collecting names by voice when there is no players.json (rehearsals).
+
+Every change to the game goes through `act(fn)`, which applies `fn(game)`.
+Pass `GameSession.run` so the host and iMessage (`imessage.play.handle_text`)
+share one serialized, saved owner. Each change re-checks its phase inside
+`act`, so a text that lands mid-prompt can't make the host write to a stale
+phase. Reading `game.phase` and friends directly is fine.
+
+Claude is used through two injected async functions, both with plain-code
+fallbacks in `game.script`: `questions(game)` and `story(result)`.
+"""
+import asyncio
+from typing import TYPE_CHECKING, Protocol
+
+from facetime.answers import (confirmed, decision, play_again, player_count, roster_name,
+                              spoken_name)
+from game import script
+
+if TYPE_CHECKING:
+    from game import Game
+
+ONE_AT_A_TIME = "I hear everyone through one line, so please talk one at a time."
+TEXT_WAIT = 14  # seconds to wait for a texted answer after offering it (inside ask's 15 s)
+CONFIRM_SECONDS = 60  # how long to wait for word-text replies before starting anyway
+MAX_REDEALS = 2  # deals in a row that a failed word text may end before the host gives up
+CANNOT_TEXT = ("I can't text enough of you to play right now. Check that everyone has "
+               "texted me, then call me back.")
+
+
+class Call(Protocol):
+    async def say(self, text: str) -> None:
+        """Return after playout."""
+        ...
+
+    async def receive(self, player: str | None, kind: str, source: str) -> str | None:
+        """Return only a verified player's answer, or None on ambiguous audio."""
+        ...
+
+
+def direct(game):
+    """Default `act` for a game with no other writer (tests, rehearsals)."""
+    async def act(fn):
+        return fn(game)
+    return act
+
+
+def plain_questions(game):
+    """`questions` with no Claude: the script's plain-code questions."""
+    async def questions(g):
+        return script.interrogation_questions(g, None)
+    return questions
+
+
+async def plain_story(result):
+    return script.reveal_story(result, None)
+
+
+def texted(game, wait=TEXT_WAIT, poll=0.5):
+    """VoiceCall text listener. `imessage.play.handle_text` applies texted clues
+    and votes straight to the game, so the host only waits for the turn to be
+    settled, then moves on. Its phase-checked writes then do nothing."""
+    from game import Phase
+
+    def settled(turn):
+        if turn.kind == "clue":
+            return game.phase != Phase.CLUES or game.current_speaker != turn.player
+        if turn.kind == "vote":
+            return game.phase != Phase.VOTING or turn.player in game.votes
+        return True
+
+    async def listen(turn, call):
+        for _ in range(int(wait / poll)):
+            if settled(turn):
+                break
+            await asyncio.sleep(poll)
+        return False
+    return listen
+
+
+async def ask(call, player, kind, prompt, fallback=None):
+    """Say `prompt`, wait for a voice answer, then optionally offer text.
+
+    `fallback` is the line that offers text (True: the script's clue hint).
+    Returns (answer, source), or (None, None) when nothing usable came back.
+    """
+    if fallback is True:
+        fallback = script.text_fallback_hint(player)
+    await call.say(prompt)
+    for source in (("voice", "text") if fallback else ("voice",)):
+        if source == "text":
+            await call.say(fallback)
+        try:
+            answer = await asyncio.wait_for(call.receive(player, kind, source), 15)
+        except TimeoutError:
+            continue
+        if answer and answer.strip():
+            return answer.strip(), source
+    return None, None
+
+
+async def ask_count(call, low, high, tries=3):
+    """With no roster, the host can't count people on one mixed feed, so it asks."""
+    for _ in range(tries):
+        heard, _ = await ask(call, None, "count", f"How many people are playing? {low} to {high}.")
+        count = player_count(heard)
+        if count is not None and low <= count <= high:
+            return count
+        await call.say(f"Sorry, I need a number from {low} to {high}.")
+    return None
+
+
+def spoken_list(names):
+    return script._join(list(names))
+
+
+async def welcome(game: "Game", call: Call, count: int | None = None, act=None):
+    """Greet and settle the roster, then explain the rules.
+
+    With players already joined from players.json, the host reads them out and
+    asks the group to confirm. Without, it collects names by voice.
+    """
+    from game import MAX_PLAYERS, MIN_PLAYERS, GameError
+
+    act = act or direct(game)
+    if game.players:
+        yes, _ = await ask(call, None, "again", script.welcome(game.players))
+        if not confirmed(yes):
+            await call.say("Okay. Ask whoever runs the game to fix the player list, "
+                           "then call me back.")
+            return False
+        await call.say(ONE_AT_A_TIME)
+    else:
+        if count is not None and not MIN_PLAYERS <= count <= MAX_PLAYERS:
+            raise ValueError("Unsupported group size")
+        await call.say("Hey everyone! I'm your Impostor host. " + ONE_AT_A_TIME)
+        if count is None:
+            count = await ask_count(call, MIN_PLAYERS, MAX_PLAYERS)
+            if count is None:
+                return False
+        for _ in range(count * 2):
+            heard, _ = await ask(call, None, "name",
+                                 "Next player, say: my name is, and then your name.")
+            name = spoken_name(heard)
+            if not name or len(name) > 32:
+                await call.say("Sorry, I didn't catch that.")
+                continue
+            yes, _ = await ask(call, name, "confirmation", f"I heard {name}. Is that right?")
+            if not confirmed(yes):
+                await call.say("No problem, let's try that again.")
+                continue
+            try:
+                await act(lambda g: g.add_player(name))
+            except GameError:
+                await call.say(script.name_taken(name))
+                continue
+            if len(game.players) == count:
+                break
+        else:
+            return False
+        await call.say(f"Great, that's everyone: {spoken_list(game.players)}.")
+    await call.say(script.RULES)
+    return True
+
+
+async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *, room=None,
+               act=None, story=None):
+    """Run one game from the clue rounds through the reveal. Returns the Result."""
+    from game import DISCUSSION_SECONDS, Choice, GameError, Phase
+
+    act = act or direct(game)
+    questions = questions or plain_questions(game)
+    story = story or plain_story
+
+    def when(*phases, player=None):
+        """Wrap a change so it applies only if the game is still where we left it."""
+        def wrap(fn):
+            def guarded(g):
+                if g.phase in phases and (player is None or player in g.players):
+                    return fn(g)
+            return guarded
+        return wrap
+
+    while game.phase == Phase.CLUES:
+        if game.turn == 0:  # resumed mid-round: skip the intro, ask whoever is next
+            await call.say(script.round_start(game.round, list(game.order)))
+        while game.phase == Phase.CLUES:
+            player = game.current_speaker
+            clue, source = await ask(call, player, "clue", script.your_turn(player), True)
+
+            def take(g, player=player, clue=clue, source=source):
+                if g.phase != Phase.CLUES or g.current_speaker != player:
+                    return False
+                if clue:
+                    g.record_clue(player, clue, source=source)
+                    return False
+                g.skip_clue(player)
+                return True
+            if await act(take):
+                await call.say(script.clue_skipped(player))
+        if game.phase != Phase.INTERROGATION:
+            break
+        for item in await questions(game):
+            target, question = item["player"], item["question"]
+            if game.phase != Phase.INTERROGATION:
+                break
+            if target not in game.players:
+                continue  # dropped while waiting: skip to the next question
+            answer, _ = await ask(call, target, "explanation", question)
+            if answer:
+                await act(when(Phase.INTERROGATION, player=target)(
+                    lambda g, p=target, q=question, a=answer: g.record_interrogation(p, q, a)))
+        await act(when(Phase.INTERROGATION)(lambda g: g.end_interrogation()))
+        if game.phase == Phase.DISCUSSION:  # round cap: nobody is asked "round or guess?"
+            await call.say(script.last_round_done())
+        if game.phase != Phase.DECISION:
+            break
+        await call.say(script.decision_prompt())
+        choice = {"continue": Choice.CONTINUE, "vote": Choice.VOTE}
+        for player in list(game.players):
+            if game.phase != Phase.DECISION:
+                break
+            if player in game.decisions:
+                continue  # already answered by text
+            answer, _ = await ask(call, player, "decision", f"{player}, round or guess?")
+            key = decision(answer)
+            if key in choice:
+                await act(when(Phase.DECISION, player=player)(
+                    lambda g, p=player, c=choice[key]: g.record_decision(p, c)))
+        await act(when(Phase.DECISION)(lambda g: g.close_decision()))
+        await call.say(script.decision_result(game.phase == Phase.CLUES))
+
+    if game.phase == Phase.DISCUSSION:
+        warn = min(10, DISCUSSION_SECONDS)
+        await call.say(script.discussion_start(DISCUSSION_SECONDS))
+        await sleep(DISCUSSION_SECONDS - warn)
+        await call.say(script.discussion_warning(warn))
+        await sleep(warn)
+        await act(when(Phase.DISCUSSION)(lambda g: g.end_discussion()))
+        await call.say(script.discussion_end())
+
+    if game.phase == Phase.VOTING:
+        for player in [p for p in game.order if p in game.players]:
+            if game.phase != Phase.VOTING or player in game.votes:
+                continue
+            prompt = script.ask_vote(player)
+            for _ in range(2):
+                vote, _ = await ask(call, player, "vote", prompt,
+                                    f"{player}, you can also text me your vote.")
+                if not vote or game.phase != Phase.VOTING or player not in game.players:
+                    break
+                others = [p for p in game.players if p != player]
+                target = roster_name(vote, others)
+                if target is None:
+                    self_vote = roster_name(vote, [player]) == player
+                    prompt = (script.no_self_vote(player) if self_vote
+                              else script.vote_unclear(player, others))
+                    continue
+                try:
+                    await act(when(Phase.VOTING, player=player)(
+                        lambda g, p=player, t=target: g.record_vote(p, t)))
+                    break
+                except GameError:
+                    prompt = script.vote_unclear(player, others)
+        await act(when(Phase.VOTING)(lambda g: g.close_voting()))
+        if game.phase == Phase.REVEAL:
+            await call.say(script.votes_in())
+
+    if game.phase != Phase.REVEAL:
+        raise ValueError("Expected confirmed words or a resumed game")
+    result = game.result
+    told = await story(result)
+    if told:
+        await call.say(told)
+    await call.say(script.reveal_facts(result))
+    await call.say(script.scoreboard(result.scores))
+    if room is not None:
+        from facetime.camera import show_winner
+
+        await show_winner(room, result)
+    return result
+
+
+async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, questions=None,
+                       story=None, recap=None, act=None, room=None, sleep=asyncio.sleep,
+                       max_games=10):
+    """A whole call: settle the roster, then games until players stop.
+
+    `pick_pair()` returns a WordPair (`game.words.choose_pair`).
+    `deliver_words(game, call, act)` texts each word and returns once replies
+    are in or timed out (`imessage.play.deal_words`).
+    `recap()` sends the group recap (`imessage.play.send_recap`), or None.
+    A game saved mid-play resumes at its phase, restarting that phase's timer.
+    Returns the last Result, or None if the group never got going.
+    """
+    from game import GameError, Phase
+
+    act = act or direct(game)
+    if game.phase == Phase.ENDED:
+        return game.result
+    start = game.phase in (Phase.LOBBY, Phase.REVEAL)
+    if game.phase == Phase.LOBBY and not await welcome(game, call, act=act):
+        await act(lambda g: g.end_session())
+        return None
+    if game.phase == Phase.WORDS:  # resumed while waiting for word replies
+        await act(lambda g: g.close_confirmations() if g.phase == Phase.WORDS else None)
+
+    result = last_played = game.result
+    redeals = 0
+    for _ in range(max_games):
+        if start:
+            pair = await pick_pair()
+            try:
+                await act(lambda g: g.start_game(pair))
+            except GameError:
+                await call.say("We need at least three players to play. Find another friend "
+                               "and call me back!")
+                break
+            await deliver_words(game, call, act)
+            if game.phase == Phase.REVEAL:
+                # A word text failed and that ended the game before a clue was
+                # given. Never reveal it: nobody played, and the result would
+                # name the player who couldn't be texted. Deal again instead.
+                redeals += 1
+                if redeals > MAX_REDEALS:
+                    await call.say(CANNOT_TEXT)
+                    result = last_played
+                    break
+                await call.say(script.redeal())
+                continue
+            redeals = 0
+            if game.game_number > 1:
+                await call.say(f"Game {game.game_number}. Same rules.")
+        start = True
+        result = last_played = await play(game, call, questions, sleep, room=room, act=act,
+                                          story=story)
+        if recap is not None:
+            await recap()
+        again, _ = await ask(call, None, "again", script.play_again_prompt())
+        if not play_again(again):
+            break
+    await act(lambda g: g.end_session() if g.phase != Phase.ENDED else None)
+    await call.say(script.goodbye() if recap is not None
+                   else "That's a wrap! Thanks for playing, I'm heading out.")
+    return result
