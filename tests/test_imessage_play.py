@@ -7,9 +7,10 @@ import random
 import pytest
 
 from app.session import GameSession
-from game import Choice, Game, GameError, Outcome, Phase, WordPair
+from game import Choice, Game, GameError, Outcome, Phase, Result, WordPair
 from imessage.client import ChertError, Inbound
 from imessage.play import (
+    MAX_QUOTE,
     deal_words,
     deal_words_or_remove,
     handle_text,
@@ -339,7 +340,7 @@ def test_the_recap_names_the_impostor_words_clues_votes_and_scores():
     lines = recap_text(result).split("\n")
 
     assert lines[0] == "Impostor, game 1 recap"
-    assert lines[1] == f"The crew wins! {impostor} was the Impostor and got caught."
+    assert lines[1] == f"The group wins! {impostor} was the Impostor and got caught."
     assert lines[2] == "Words: Sour Patch Kids (everyone else) and Swedish Fish (the Impostor)."
     assert lines[3].startswith("Round 1 clues: ")
     assert all(f"{name}: {name}'s clue" in lines[3] for name in PHONES)
@@ -362,10 +363,82 @@ def test_the_recap_shows_a_skipped_clue_and_an_impostor_win():
 
     text = recap_text(game.result)
 
-    assert f"The Impostor wins! It was {impostor}." in text
+    assert f"The Impostor wins! It was {impostor}. Nobody voted." in text
     assert f"{game.order[0]}: (no clue)" in text
-    assert "Votes:" not in text and "Highlight:" not in text
+    assert "Votes:" not in text
+    same = game.order[1:]
+    assert f"Highlight: {same[0]}, {same[1]} and {same[2]} gave the same clue: “soft”." in text
     assert text.split("\n")[-1].startswith(f"Scoreboard: {impostor} 1")
+
+
+def a_result(**changes) -> Result:
+    """A finished game where Cy, the Impostor, was caught."""
+    fields = dict(
+        game_number=1, outcome=Outcome.CREW_WINS, impostor="Cy", category="Candy",
+        common_word="Sour Patch Kids", odd_word="Swedish Fish", rounds=1,
+        votes={"Ana": "Cy", "Ben": "Cy", "Cy": "Ana"}, accused=["Cy"],
+        clues=[{"round": 1, "player": p, "text": t, "source": "voice"}
+               for p, t in (("Ana", "Sour"), ("Ben", "Chewy"), ("Cy", "Red"))],
+        interrogations=[], scores={"Ana": 1, "Ben": 1, "Cy": 0},
+    )
+    return Result(**{**fields, **changes})
+
+
+def test_the_recap_names_everyone_in_a_tie():
+    text = recap_text(a_result(
+        outcome=Outcome.IMPOSTOR_WINS, accused=["Ana", "Ben", "Cy"],
+        votes={"Ana": "Ben", "Ben": "Cy", "Cy": "Ana"},
+    ))
+    assert "The Impostor wins! It was Cy. The vote was a tie between Ana, Ben and Cy." in text
+
+
+def test_the_recap_says_who_was_wrongly_accused():
+    text = recap_text(a_result(
+        outcome=Outcome.IMPOSTOR_WINS, accused=["Ana"],
+        votes={"Ana": "Ben", "Ben": "Ana", "Cy": "Ana"},
+    ))
+    assert "It was Cy. Most votes went to Ana." in text
+    assert "Highlight: Nobody voted for Cy." in text
+
+
+def test_the_same_clue_twice_is_a_highlight_ignoring_case_and_punctuation():
+    clues = [{"round": 1, "player": p, "text": t, "source": "voice"}
+             for p, t in (("Ana", "Sour."), ("Ben", "sour"), ("Cy", "Red"))]
+    assert "Ana and Ben gave the same clue: “Sour”." in recap_text(a_result(clues=clues))
+
+
+def test_one_player_repeating_their_own_clue_is_not_a_highlight():
+    clues = [{"round": n, "player": "Ana", "text": "Sour", "source": "voice"} for n in (1, 2)]
+    assert "same clue" not in recap_text(a_result(rounds=2, clues=clues))
+
+
+def test_the_impostors_explanation_is_quoted_first():
+    asked = [{"round": 1, "player": p, "question": "Why?", "answer": a}
+             for p, a in (("Ana", "It makes my face pucker"), ("Cy", "It's  the color."))]
+    text = recap_text(a_result(interrogations=asked))
+    assert "Cy explained: “It's the color”." in text and "pucker" not in text
+
+
+def test_an_unanswered_question_is_not_quoted():
+    asked = [{"round": 1, "player": "Cy", "question": "Why?", "answer": ""}]
+    assert "explained" not in recap_text(a_result(interrogations=asked))
+
+
+def test_a_long_explanation_is_cut_at_a_word():
+    asked = [{"round": 1, "player": "Cy", "question": "Why?", "answer": "candy " * 40}]
+    quote = recap_text(a_result(interrogations=asked)).split("“")[1].split("”")[0]
+    assert len(quote) <= MAX_QUOTE + 1 and quote.endswith("candy…")
+
+
+def test_the_scoreboard_counts_the_games_in_this_call():
+    text = recap_text(a_result(game_number=3, scores={"cy": 2, "Ben": 2, "Ana": 3}))
+    assert text.split("\n")[-1] == "Scoreboard after 3 games: Ana 3, Ben 2, cy 2"
+
+
+def test_the_scoreboard_before_anyone_scores():
+    text = recap_text(a_result(outcome=Outcome.IMPOSTOR_LEFT, votes={}, accused=[],
+                               scores={"Ana": 0, "Ben": 0, "Cy": 0}))
+    assert text.split("\n")[-1] == "Scoreboard: no points yet."
 
 
 def test_the_recap_when_the_impostor_leaves():
