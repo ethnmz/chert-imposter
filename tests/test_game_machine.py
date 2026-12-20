@@ -789,3 +789,7 @@ def test_a_save_from_before_formats_restores_as_the_full_game():
     restored = Game.from_dict(data)
 
     assert restored.format == FULL and restored.result.format == "full"
+
+
+def test_only_the_full_game_offers_play_again_in_the_same_call():
+    assert FULL.play_again and not QUICK.play_again

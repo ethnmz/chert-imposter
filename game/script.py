@@ -388,6 +388,12 @@ def goodbye() -> str:
     return "That's a wrap! I'll text the group a recap. Thanks for playing, I'm heading out."
 
 
+def call_back(recap: bool = True) -> str:
+    """Goodbye after a quick game: one game per call, so a rematch is a new call."""
+    texted = "The recap's in your texts. " if recap else ""
+    return f"That's a wrap! {texted}Want a rematch? Just call me back. Thanks for playing!"
+
+
 # ---- helpers ---------------------------------------------------------------
 
 

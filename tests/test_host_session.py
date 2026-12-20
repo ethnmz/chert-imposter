@@ -283,3 +283,68 @@ async def test_after_the_third_round_the_host_says_it_was_the_last_and_skips_the
     last = said.index(game.script.last_round_done())
     assert said[last + 1] == game.script.discussion_start(game.DISCUSSION_SECONDS)
     assert state.round == game.MAX_ROUNDS
+
+
+@needs_game
+async def test_a_quick_game_plays_one_round_then_20_seconds_of_talk():
+    state = game.Game(format=game.QUICK)
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+    timer = AsyncMock()
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    pair = AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum"))
+
+    result = await host_session(state, call, pick_pair=pair, deliver_words=words, sleep=timer)
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert game.script.rules(game.QUICK) in said and game.script.RULES not in said
+    assert game.script.decision_prompt() not in said
+    assert game.script.last_round_done(1) in said
+    assert game.script.discussion_start(20) in said
+    assert [c.args[0] for c in timer.await_args_list] == [10, 10]
+    assert result.rounds == 1 and result.format == "quick" and result.votes
+    assert game.script.play_again_prompt() not in said  # one game per call
+    assert said[-1] == game.script.call_back(recap=False)
+    assert state.phase == game.Phase.ENDED and pair.await_count == 1
+
+
+@needs_game
+async def test_the_recap_goes_out_before_the_winner_card(monkeypatch):
+    import facetime.camera
+
+    order = []
+
+    async def card(room, result):
+        order.append("card")
+    monkeypatch.setattr(facetime.camera, "show_winner", card)
+    state = game.Game(format=game.QUICK)
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+
+    async def recap():
+        order.append("recap")
+    await host_session(state, call, pick_pair=AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum")),
+                       deliver_words=words, recap=recap, room=object(), sleep=AsyncMock())
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert order == ["recap", "card"]
+    assert said[-1] == game.script.call_back(recap=True)
+
+
+@needs_game
+async def test_a_full_game_still_asks_to_play_again():
+    state = game.Game(format=game.FULL)
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    recap = AsyncMock()
+    await host_session(state, call, pick_pair=AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum")),
+                       deliver_words=words, recap=recap, sleep=AsyncMock())
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert game.script.play_again_prompt() in said and said[-1] == game.script.goodbye()
+    assert recap.await_count == 1

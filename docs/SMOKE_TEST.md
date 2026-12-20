@@ -42,7 +42,7 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 |------|-------------------|-------|-------|
 | Round cap † (full only) | Choose "another round" after rounds 1 and 2. After round 3 the host says it was the last round and starts the timer without asking. | | |
 | Majority on a split (full only) | 2 say "another round", 2 say "guess". The group votes (a tie means vote). | | |
-| Quick game length | Time the call from answer to "play again" with 4–5 players. Expect about 4:15–4:35, under Chert's 5:00. After the clues the host says "Clues are in", asks one question, and gives 20 seconds to talk. | | |
+| Quick game length | Time the call from answer to "play again" with 4–5 players. Expect about 4:15–4:35, under Chert's 5:00. After the clues the host says "Clues are in", asks one question, and gives 20 seconds to talk. The group recap text arrives before the winner card ends, and the host ends with "Just call me back" instead of asking to play again. | | |
 | Self-vote | One player votes for themselves. The host refuses and asks again. | | |
 | Tied vote | Split the votes 2 and 2. The reveal names the tie, and the Impostor wins. | | |
 | No interrogation leaks | Over the whole game, no question from the host says either secret word. | | |
@@ -50,7 +50,7 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 | Late "ok" text | Reply "ok" to the word text after clues have started. It isn't taken as a clue. | | |
 | Player drops mid-round | A player who has already given a clue hangs up. Known gap: the host can't see who left on Chert's single feed, so each of their later turns times out (about 30 s) and they abstain from the vote. Note how long the wait feels. | | |
 | Text that can't be delivered † | Only if it happens: that player sits out this game and plays the next. The host says so. | | |
-| Play again | Second game: new words, new Impostor pick, and scores carry over. | | |
+| Play again (full only) | Second game: new words, new Impostor pick, and scores carry over. | | |
 
 ## Record
 

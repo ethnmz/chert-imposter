@@ -17,6 +17,7 @@ creates the game. `Game()` defaults to `FULL`. The format is saved with the game
 | Discussion | 20 s | 30 s |
 | Rules read at the start | `rules(QUICK)`, 59 words | `RULES`, 102 words |
 | Reveal story | 2 sentences, under 40 words | 3 to 4 sentences, under 80 words |
+| After the reveal | Goodbye: "call me back" for a rematch (`call_back`) | "Play again?" in the same call |
 
 **Estimated length of a first game on a real call**, including setup and word texts, at today's measured
 speeds: quick about 3:50 for 3 players, 4:15 for 4, 4:35 for 5 and 5:00 for 6. The full game takes
@@ -77,6 +78,8 @@ The sections below describe the full game. Quick differs only as shown in the ta
 ## Play again
 
 - After the reveal, players can start a new game in the same call or end the session. The host leaves without ending the FaceTime call.
+- Quick game: one game per call. A second game would be cut off by the 5-minute limit, so the host says goodbye and asks the group to call back for a rematch. A new call starts with new names and scores from zero.
+- The iMessage recap is sent right after the spoken reveal, before the 10 s winner card, so a call that hits the limit still gets it.
 
 ## Host script order
 
@@ -90,7 +93,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 | Discussion | `discussion_start`, `discussion_warning`, `discussion_end` |
 | Voting | `ask_vote`, `vote_unclear`, `no_self_vote`, `votes_in` |
 | Reveal | `reveal_story`, then `reveal_facts`, `scoreboard`, `winner_caption` (camera) |
-| After | `play_again_prompt`, `goodbye` |
+| After | `play_again_prompt`, `goodbye` (full); `call_back` (quick) |
 
 The group iMessage recap is built by `imessage/play.py` (CHE-18).
 
