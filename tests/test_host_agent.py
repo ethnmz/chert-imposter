@@ -214,3 +214,197 @@ async def test_turn_time_claude_calls_do_not_retry(monkeypatch):
     assert seen["pair"].max_retries == host_agent.CLAUDE_RETRIES
     assert seen["questions"].max_retries == 0 and seen["story"].max_retries == 0
     assert seen["questions"].timeout == host_agent.CLAUDE_TIMEOUT
+
+
+# ---- the call ends from the room side (Chert ends the call) -----------------
+
+
+class FakeRoom:
+    """Just the parts of rtc.Room that until_closed uses."""
+    def __init__(self, connected=True):
+        self.handlers = {}
+        self.connected = connected
+
+    def on(self, name, fn):
+        self.handlers[name] = fn
+
+    def off(self, name, fn):
+        self.handlers.pop(name, None)
+
+    def isconnected(self):
+        return self.connected
+
+    def disconnect(self):
+        self.connected = False
+        self.handlers["disconnected"]("ROOM_DELETED")
+
+
+async def test_the_room_dropping_mid_game_stops_the_host_quietly():
+    # Dec 18: Chert ended the call at its 5-minute cap, the room went away and
+    # the voice session never closed, so LiveKit force-cancelled the host.
+    voice, room = FakeVoiceSession(), FakeRoom()
+    reached = []
+
+    async def game_forever():
+        await asyncio.sleep(3600)
+        reached.append(True)
+
+    run = asyncio.ensure_future(host_agent.until_closed(voice, game_forever(), room=room))
+    await asyncio.sleep(0)
+    room.disconnect()
+    assert await asyncio.wait_for(run, 1) is None and not reached
+    assert voice.handlers == {} and room.handlers == {}
+
+
+async def test_a_room_that_already_dropped_stops_the_host_at_once():
+    run = host_agent.until_closed(FakeVoiceSession(), asyncio.sleep(3600),
+                                  room=FakeRoom(connected=False))
+    assert await asyncio.wait_for(run, 1) is None
+
+
+async def test_a_finished_game_with_a_room_returns_its_result_and_unhooks():
+    voice, room = FakeVoiceSession(), FakeRoom()
+
+    async def done():
+        return "result"
+    assert await host_agent.until_closed(voice, done(), room=room) == "result"
+    assert voice.handlers == {} and room.handlers == {} and room.connected
+
+
+async def test_a_hang_up_still_stops_the_host_when_a_room_is_watched():
+    voice, room = FakeVoiceSession(), FakeRoom()
+    run = asyncio.ensure_future(host_agent.until_closed(voice, asyncio.sleep(3600), room=room))
+    await asyncio.sleep(0)
+    voice.close()
+    assert await asyncio.wait_for(run, 1) is None
+    assert room.handlers == {}
+
+
+async def test_job_shutdown_still_cancels_the_host_when_a_room_is_watched():
+    run = asyncio.ensure_future(host_agent.until_closed(
+        FakeVoiceSession(), asyncio.sleep(3600), room=FakeRoom()))
+    await asyncio.sleep(0)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+
+async def test_a_late_room_drop_after_the_game_ended_changes_nothing():
+    voice, room = FakeVoiceSession(), FakeRoom()
+
+    async def done():
+        return "result"
+    assert await host_agent.until_closed(voice, done(), room=room) == "result"
+    assert "disconnected" not in room.handlers  # unhooked: a later drop can't reach it
+
+
+# ---- player names as speech-to-text hints ------------------------------------
+
+
+class FakeSTT:
+    def __init__(self, fail=False):
+        self.updates = []
+        self.fail = fail
+
+    def update_options(self, *, extra):
+        if self.fail:
+            raise RuntimeError("gateway refused")
+        self.updates.append(extra)
+
+
+async def test_names_said_by_voice_become_keyterms_as_they_are_added():
+    state, stt = game.Game(), FakeSTT()
+    act = host_agent.hint_names(stt, state, host_agent_direct(state))
+    assert stt.updates == []  # nobody yet: nothing to send
+    await act(lambda g: g.add_player("Ana"))
+    await act(lambda g: g.add_player("Max"))
+    assert stt.updates == [{"keyterm": ["Ana"]}, {"keyterm": ["Ana", "Max"]}]
+
+
+async def test_a_players_json_roster_is_hinted_before_the_first_action():
+    session = await started()
+    stt = FakeSTT()
+    host_agent.hint_names(stt, session.game, session.run)
+    assert stt.updates == [{"keyterm": ["Ana", "Ben", "Cy"]}]
+
+
+async def test_actions_that_keep_the_roster_send_nothing_new():
+    session = await started()
+    stt = FakeSTT()
+    act = host_agent.hint_names(stt, session.game, session.run)
+    await act(lambda g: g.close_confirmations())
+    await act(lambda g: g.record_clue(g.order[0], "sweet"))
+    assert len(stt.updates) == 1
+
+
+async def test_a_player_sitting_out_is_dropped_from_the_hints():
+    session = await started()
+    stt = FakeSTT()
+    act = host_agent.hint_names(stt, session.game, session.run)
+    keep = [p for p in session.game.players if p != session.game.impostor][:1]
+    gone = [p for p in session.game.players if p != session.game.impostor and p not in keep]
+    await act(lambda g: g.remove_player(gone[0]))
+    assert stt.updates[-1] == {"keyterm": [p for p in ["Ana", "Ben", "Cy"] if p != gone[0]]}
+
+
+async def test_a_failed_hint_never_stops_the_game(caplog):
+    state, stt = game.Game(), FakeSTT(fail=True)
+    act = host_agent.hint_names(stt, state, host_agent_direct(state))
+    assert await act(lambda g: g.add_player("Ana")) == "Ana"  # result passed through
+    assert state.players == ["Ana"]
+    assert "could not give the player names" in caplog.text
+
+
+async def test_hints_keep_game_errors_and_results_unchanged():
+    state, stt = game.Game(), FakeSTT()
+    act = host_agent.hint_names(stt, state, host_agent_direct(state))
+    await act(lambda g: g.add_player("Ana"))
+    with pytest.raises(game.GameError):
+        await act(lambda g: g.add_player("ana"))  # same name rule as before
+    assert await act(lambda g: len(g.players)) == 1
+    assert stt.updates == [{"keyterm": ["Ana"]}]
+
+
+async def test_hints_do_not_change_how_votes_match_names():
+    from facetime.answers import roster_name
+
+    # The fix is better hearing, not looser matching (docs/RULES.md).
+    assert roster_name("Matt.", ["Anna", "Max"]) is None
+    assert roster_name("Maths.", ["Anna", "Max"]) is None
+    assert roster_name("Max.", ["Anna", "Max"]) == "Max"
+
+
+async def test_replay_with_hints_and_a_watched_room_plays_two_games():
+    from facetime.host import host_session
+
+    state, stt = game.Game(), FakeSTT()
+    voice, room = FakeVoiceSession(), FakeRoom()
+    names = iter(["Ana", "Ben", "Max"])
+    again = iter(["play again", "we're done"])
+
+    def reply(player, kind, source):
+        return {"count": "three", "confirmation": "yes", "decision": "guess",
+                "again": next(again) if kind == "again" else None,
+                "name": next(names) if kind == "name" else None,
+                "vote": "Ana" if player != "Ana" else "Ben"}.get(kind) or "sweet"
+    call = AsyncMock()
+    call.receive.side_effect = reply
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    pair = AsyncMock(side_effect=[game.WordPair("Candy", "Mint", "Gum"),
+                                  game.WordPair("Apps", "Hulu", "Netflix")])
+    result = await host_agent.until_closed(voice, host_session(
+        state, call, pick_pair=pair, deliver_words=words,
+        questions=AsyncMock(return_value=[]), act=host_agent.hint_names(
+            stt, state, host_agent_direct(state)),
+        sleep=AsyncMock()), room=room)
+    assert result.game_number == 2 and state.phase == game.Phase.ENDED
+    assert stt.updates[-1] == {"keyterm": ["Ana", "Ben", "Max"]}
+    assert len(stt.updates) == 3  # one per name; replay doesn't resend
+    assert voice.handlers == {} and room.handlers == {}
+
+
+def host_agent_direct(state):
+    from facetime.host import direct
+    return direct(state)
