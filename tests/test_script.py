@@ -252,3 +252,8 @@ def test_the_last_round_line_fits_a_one_round_game():
     assert "last round" not in script.last_round_done(QUICK.max_rounds)
     assert script.last_round_done() == script.last_round_done(FULL.max_rounds)
     assert "last round" in script.last_round_done()
+
+
+def test_the_quick_goodbye_asks_for_a_call_back():
+    assert "call me back" in script.call_back()
+    assert "recap" in script.call_back(recap=True) and "recap" not in script.call_back(recap=False)
