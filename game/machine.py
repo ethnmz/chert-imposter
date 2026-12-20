@@ -79,11 +79,14 @@ class Format:
     discussion_seconds: int
     questions_per_round: int  # interrogation questions after each clue round
     story_words: int  # upper bound for Claude's reveal story
+    play_again: bool = True  # False: one game per call, then "call me back"
 
 
 FULL = Format("full", MAX_ROUNDS, DISCUSSION_SECONDS, questions_per_round=2, story_words=80)
-# Fits Chert's 5-minute call limit with up to about 5 players (CHE-7, Dec 18).
-QUICK = Format("quick", max_rounds=1, discussion_seconds=20, questions_per_round=1, story_words=40)
+# Fits Chert's 5-minute call limit with up to about 5 players (CHE-7, Dec 18). A
+# second game would be cut off, so the host asks the group to call back instead.
+QUICK = Format("quick", max_rounds=1, discussion_seconds=20, questions_per_round=1, story_words=40,
+               play_again=False)
 FORMATS = {f.name: f for f in (FULL, QUICK)}
 
 
