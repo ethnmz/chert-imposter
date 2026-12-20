@@ -32,6 +32,7 @@ import anthropic
 from dotenv import load_dotenv
 from livekit.agents import Agent, AgentServer, AgentSession, AutoSubscribe, JobContext, cli, room_io
 
+from facetime import visualizer
 from facetime.bridge import RoomClosed, wait_for_bridge
 from facetime.diagnostics import observe
 from facetime.greet import greet_on_bridge_ready
@@ -213,6 +214,12 @@ async def run_call(ctx: JobContext) -> None:
 
     ready = asyncio.Event()
     stop_waiting = greet_on_bridge_ready(ctx.room, ready.set)
+
+    # The host's FaceTime tile: bars that follow its voice. Decoration only, so
+    # a failure is logged inside `visualizer.start` and the call goes on.
+    stage = await visualizer.start(ctx.room, voice_session)
+    if stage is not None:
+        ctx.add_shutdown_callback(stage.aclose)
 
     store = os.environ.get("GAME_STORE")
     session = open_session(Path(store) if store else None)

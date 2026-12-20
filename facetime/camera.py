@@ -20,8 +20,17 @@ def card(result):
     return rtc.VideoFrame(960, 540, rtc.VideoBufferType.RGBA, image.convert("RGBA").tobytes())
 
 
+WINNER_SECONDS = 10
+
+
 async def show_winner(room, result):
+    from facetime.visualizer import stage_of
+
     frame = await asyncio.to_thread(card, result)
+    stage = stage_of(room)
+    if stage is not None:  # the host's tile is already on camera: show the card there
+        await stage.hold(frame, WINNER_SECONDS)
+        return
     source = rtc.VideoSource(frame.width, frame.height)
     track = rtc.LocalVideoTrack.create_video_track("winner", source)
     options = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_CAMERA)
