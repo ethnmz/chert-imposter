@@ -57,6 +57,18 @@ async def test_claude_helpers_work_without_a_client():
     assert asked and all(set(q) >= {"player", "question"} for q in asked)
 
 
+async def test_the_next_call_gets_a_different_word_pair(tmp_path, monkeypatch):
+    """CHE-31: a quick game is one game per call, so the pairs played must
+    outlive the call (PAIR_HISTORY), or the same pair comes back."""
+    monkeypatch.setenv("PAIR_HISTORY", str(tmp_path / "played_pairs.json"))
+    pairs = []
+    for _ in range(3):  # three calls, each with a fresh worker and the same seed
+        pick_pair, _, _ = host_agent.claude_helpers(None, random.Random(1), host_agent.played_pairs())
+        pairs.append(frozenset(((p := await pick_pair()).common, p.odd)))
+    assert len(set(pairs)) == 3
+    assert len(host_agent.played_pairs().pairs) == 3
+
+
 async def test_a_finished_saved_game_starts_fresh_on_the_next_call(tmp_path):
     store = tmp_path / "game.json"
     old = GameSession(store=store)
@@ -203,7 +215,7 @@ async def test_turn_time_claude_calls_do_not_retry(monkeypatch):
     from game import script, words
     seen = {}
     monkeypatch.setattr(words, "choose_pair",
-                        lambda rng, client, used=None: seen.setdefault("pair", client) and game.WordPair("Candy", "Mint", "Gum"))
+                        lambda rng, client, **_: seen.setdefault("pair", client) and game.WordPair("Candy", "Mint", "Gum"))
     monkeypatch.setattr(script, "interrogation_questions",
                         lambda g, client: seen.setdefault("questions", client) and [])
     monkeypatch.setattr(script, "reveal_story", lambda r, client: seen.setdefault("story", client) and "")

@@ -7,12 +7,21 @@ careful listener can spot the odd one out (Sour Patch Kids vs. Swedish Fish).
 `choose_pair` is what the host calls. It asks Claude for a fresh pair when a
 client is given, checks the answer in plain code, and falls back to the
 curated `WORD_BANK` on any failure, so a game can always start.
+
+`PlayedPairs` remembers what was played across calls (CHE-31). A quick game
+is one game per call, so a list kept only for the call is always empty and
+the same pair kept coming back. The category is picked in plain code, away
+from the last few, so Claude is not asked the same open question every time.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import random
+from collections.abc import Iterable
+from dataclasses import asdict
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
@@ -26,6 +35,8 @@ log = logging.getLogger(__name__)
 
 MODEL = "claude-opus-5-5"
 MAX_WORD_LENGTH = 30  # it has to be easy to say out loud and read in a text
+HISTORY_SIZE = 40  # pairs remembered across calls (about the size of the bank)
+RECENT_CATEGORIES = 3  # the next pair's category differs from the last this many
 
 # Curated pairs: the fallback, and the examples Claude is shown.
 WORD_BANK: tuple[WordPair, ...] = (
@@ -68,6 +79,59 @@ WORD_BANK: tuple[WordPair, ...] = (
 )
 
 
+# Categories Claude is asked for: the bank's, plus a few more for variety.
+CATEGORIES: tuple[str, ...] = tuple(sorted({p.category for p in WORD_BANK} | {
+    "Snacks", "TV shows", "Video games", "Cities", "Board games", "School subjects",
+    "Superheroes", "Pizza toppings", "Ice cream flavors", "Pets", "Cars", "Kitchen things",
+}))
+
+
+class PlayedPairs:
+    """Pairs already played, oldest first, kept in a JSON file across calls.
+
+    No file (`path=None`) keeps them in memory only. An unreadable file is
+    ignored with a warning, and a failed save is logged: neither stops a game.
+    """
+
+    def __init__(self, path: Path | None = None, size: int = HISTORY_SIZE):
+        self.path, self.size = path, size
+        self.pairs: list[WordPair] = self._load()
+
+    def _load(self) -> list[WordPair]:
+        if self.path is None or not self.path.exists():
+            return []
+        try:
+            pairs = [WordPair(**item) for item in json.loads(self.path.read_text())]
+        except (OSError, ValueError, TypeError) as error:
+            log.warning("Ignoring unreadable played-pairs file %s: %s", self.path, error)
+            return []
+        return pairs[-self.size:]
+
+    def add(self, pair: WordPair) -> None:
+        key = _key(pair)
+        self.pairs = [p for p in self.pairs if _key(p) != key] + [pair]
+        self.pairs = self.pairs[-self.size:]
+        if self.path is None:
+            return
+        try:
+            temp = self.path.with_name(self.path.name + ".tmp")
+            temp.write_text(json.dumps([asdict(p) for p in self.pairs], indent=1))
+            temp.replace(self.path)
+        except OSError as error:
+            log.warning("Could not save played pairs to %s: %s", self.path, error)
+
+    def recent_categories(self, count: int = RECENT_CATEGORIES) -> list[str]:
+        """The categories of the last `count` pairs, newest first."""
+        return [p.category for p in reversed(self.pairs[-count:])]
+
+
+def pick_category(rng: random.Random, avoid: Iterable[str] = ()) -> str:
+    """A category for Claude, not one of `avoid` (compared ignoring case)."""
+    avoid_keys = {name_key(c) for c in avoid}
+    fresh = [c for c in CATEGORIES if name_key(c) not in avoid_keys]
+    return rng.choice(fresh or list(CATEGORIES))
+
+
 class _PairAnswer(BaseModel):
     category: str
     common: str
@@ -86,15 +150,22 @@ def is_valid_pair(pair: WordPair) -> bool:
     return common != odd and common not in odd and odd not in common
 
 
-def pick_from_bank(rng: random.Random, used: set[WordPair] | None = None) -> WordPair:
-    """A random curated pair, avoiding ones already played this session when possible.
+def pick_from_bank(
+    rng: random.Random,
+    used: Iterable[WordPair] | None = None,
+    avoid_categories: Iterable[str] = (),
+) -> WordPair:
+    """A random curated pair, avoiding ones already played when possible, and
+    then the recent categories too.
 
     The two words are swapped half the time, so the Impostor's word is not
     always the second one listed.
     """
-    used = used or set()
-    unused = [p for p in WORD_BANK if p not in used and _swap(p) not in used]
-    pair = rng.choice(unused or list(WORD_BANK))
+    played = {_key(p) for p in used or ()}
+    avoid_keys = {name_key(c) for c in avoid_categories}
+    unused = [p for p in WORD_BANK if _key(p) not in played]
+    varied = [p for p in unused if name_key(p.category) not in avoid_keys]
+    pair = rng.choice(varied or unused or list(WORD_BANK))
     return _swap(pair) if rng.random() < 0.5 else pair
 
 
@@ -102,7 +173,7 @@ def generate_pair(
     client: anthropic.Anthropic,
     *,
     category: str | None = None,
-    avoid: set[WordPair] | None = None,
+    avoid: Iterable[WordPair] | None = None,
 ) -> WordPair | None:
     """Ask Claude for a fresh pair. Returns None on any failure; the caller falls back."""
     import anthropic  # only needed when a client is used
@@ -154,16 +225,29 @@ def choose_pair(
     client: anthropic.Anthropic | None = None,
     *,
     category: str | None = None,
-    used: set[WordPair] | None = None,
+    used: Iterable[WordPair] | None = None,
+    avoid_categories: Iterable[str] = (),
 ) -> WordPair:
     """The pair for the next game: from Claude if a client is given and it answers
-    well, otherwise from the curated bank. Never raises for an API problem."""
+    well, otherwise from the curated bank. Never raises for an API problem.
+
+    Without a `category`, one is picked here (not one of `avoid_categories`),
+    so repeated calls don't hand Claude the same prompt.
+    """
+    used = list(used or ())
+    avoid_categories = list(avoid_categories)
     if client is not None:
-        pair = generate_pair(client, category=category, avoid=used)
+        topic = category or pick_category(rng, avoid_categories)
+        pair = generate_pair(client, category=topic, avoid=used)
         if pair is not None:
             return _swap(pair) if rng.random() < 0.5 else pair
-    return pick_from_bank(rng, used)
+    return pick_from_bank(rng, used, avoid_categories)
 
 
 def _swap(pair: WordPair) -> WordPair:
     return WordPair(pair.category, pair.odd, pair.common)
+
+
+def _key(pair: WordPair) -> frozenset[str]:
+    """The same two words in either order, ignoring case."""
+    return frozenset((name_key(pair.common), name_key(pair.odd)))

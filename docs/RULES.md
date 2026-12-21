@@ -15,7 +15,7 @@ creates the game. `Game()` defaults to `FULL`. The format is saved with the game
 | Clue rounds | 1, no "another round or guess?" step | up to 3 |
 | Interrogation questions per round | 1 | 2 |
 | Discussion | 20 s | 30 s |
-| Rules read at the start | `rules(QUICK)`, 59 words | `RULES`, 102 words |
+| Said about the game at the start | `rules(QUICK)`: just the premise, 13 words | `RULES`, 102 words |
 | Reveal story | 2 sentences, under 40 words | 3 to 4 sentences, under 80 words |
 | After the reveal | Goodbye: "call me back" for a rematch (`call_back`) | "Play again?" in the same call |
 
@@ -117,3 +117,8 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 ## Decided Dec 19 (Aditri)
 
 10. **The quick game is the format for calls while Chert's 5-minute limit applies.** One clue round with no "another round or guess?" step, 1 interrogation question, 20 s of discussion, shorter rules and a shorter story. The full game stays in code for when a longer call limit is available.
+
+## Changed Dec 21 after the first playtest (CHE-31)
+
+11. **A quick game opens with just the premise, not a rules walkthrough.** The playtest found the spoken rules redundant: each step's own line already says what to do (the word arrives by text, "Ana, your clue?", "who's the Impostor?"). `rules(QUICK)` is now "One of you is the Impostor, with a different secret word. Let's find them." This saves about 15 s of the 5-minute call.
+12. **Word pairs don't repeat across calls.** A quick game is one game per call, and the list of played pairs used to last only for the call, so the same pair kept coming back. `game.words.PlayedPairs` now keeps the last 40 pairs in `played_pairs.json` (`PAIR_HISTORY`). Every pick avoids them, in either word order and ignoring case. The category is also picked in code, away from the last 3, so Claude doesn't get the same prompt every time. Within one full game, the rounds still share a word on purpose.

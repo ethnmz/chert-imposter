@@ -57,19 +57,16 @@ RULES = (
     "Catch the Impostor and the group wins. Otherwise, the Impostor wins."
 )
 
-QUICK_RULES = (
-    "Here's how Impostor works. I'll text each of you a secret word. "
-    "Everyone gets the same word except the Impostor, who gets a different one "
-    "and doesn't know it. Each of you gives one clue about your word. "
-    "Then I'll ask one question, you get {seconds} seconds to talk, and everyone votes. "
-    "Catch the Impostor and the group wins."
-)
+# CHE-31: the playtest found the spoken rules redundant. Each step's own line
+# says what to do (your word is texted, "Ana, your clue?", "who's the
+# Impostor?"), so a quick game opens with just the premise.
+QUICK_RULES = "One of you is the Impostor, with a different secret word. Let's find them."
 
 
 def rules(format: Format = FULL) -> str:
-    """The rules to read at the start of a call, for the session's format."""
+    """What the host says about the game at the start of a call, for the format."""
     if format.max_rounds == 1:
-        return QUICK_RULES.format(seconds=format.discussion_seconds)
+        return QUICK_RULES
     return RULES
 
 
