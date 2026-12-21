@@ -385,7 +385,7 @@ def test_the_mascot_turns_into_a_question_mark_and_stays_inside_the_square():
     pose = visualizer.pose(1.0, 0.0, 0.0)
     # The middle of the round body is orange; a question mark is hollow in its hook.
     assert round_self.getpixel((round(pose.x), round(pose.y - 78)))[0] > 230
-    assert icon.getpixel((round(pose.x), round(pose.y - 78)))[0] < 60
+    assert icon.getpixel((round(pose.x), round(pose.y - 78)))[0] < 130  # the blue stage
     for moment in (0.0, 2.6, 7.9):
         box = ImageChops.difference(tile(painter, moment, "question", 1.0),
                                     visualizer.backdrop()).getbbox()
@@ -495,7 +495,7 @@ def test_dots_show_how_many_are_in_and_the_countdown_shows_the_seconds():
     assert early.tobytes() != late.tobytes()
     # The top right of the ring is used up first: bright early on, dark late.
     spot = (round(WIDTH / 2 + 90), round(HEIGHT / 2 - 90))
-    assert early.getpixel(spot)[0] > 230 and late.getpixel(spot)[0] < 130
+    assert early.getpixel(spot)[0] > 230 and late.getpixel(spot)[0] < 180
 
 
 def test_the_mascot_pops_in_at_the_start_of_the_call():

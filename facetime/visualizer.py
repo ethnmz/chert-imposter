@@ -19,7 +19,10 @@ from dataclasses import dataclass, replace
 import numpy as np
 from livekit import rtc
 from livekit.agents.voice import io
-from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFilter
+
+from facetime.look import (ACCENT, BODY, CENTRE, EDGE, FACE, IDLE, INK, PANEL, SHINE, USED,
+                           font as type_at)
 
 log = logging.getLogger("facetime.visualizer")
 
@@ -32,10 +35,8 @@ UNPUBLISH_SECONDS = 1.0
 GIVE_UP_FRAMES = FPS * 5  # failed frames in a row before the tile stops trying
 FALL = 0.9  # how much of the voice level survives each frame once the voice drops
 FOLLOW = 0.2  # how fast the wobble catches up with the voice, per frame
-EDGE, CENTRE = "#05060d", "#141a33"  # background: near-black, lighter in the middle
 
-# The mascot. A stand-in until the real one is drawn: change the look here.
-BODY, SHINE, FACE = "#ff7a1a", "#ffa35c", "#161a2e"
+# The mascot. A stand-in until the real one is drawn. Colours are in facetime.look.
 RADIUS = 150
 MIDDLE = (WIDTH / 2, HEIGHT / 2)
 DRIFT = ((58, 0.43), (22, 1.07))  # floating left and right: (pixels, speed), added together
@@ -50,7 +51,6 @@ SMALL = 0.36  # its size once tucked into the corner beside a name card
 CORNER = (WIDTH / 2 + 172, HEIGHT - 86)  # where it tucks to: bottom right of the square
 CORNER_ROOM = 154  # height of the strip along the bottom that the tucked mascot needs
 TUCK_SECONDS, POP_SECONDS = 0.4, 0.45  # tucking away or back; popping in at the start
-PANEL, DIM, CREAM, AMBER = (27, 34, 71), "#5b3312", "#fff7dc", "#ffd28a"
 SHARP = 2  # the mascot is drawn this many times larger, then shrunk, for smooth edges
 
 _stages: dict[int, "Stage"] = {}
@@ -163,7 +163,7 @@ def pose(moment: float, energy: float, level: float) -> Pose:
 
 
 def backdrop() -> Image.Image:
-    """Near-black, a little lighter in the middle. No text: FaceTime crops and
+    """The stage colour, a little lighter in the middle. No text: FaceTime crops and
     shrinks the tile, and the mascot reads at any size."""
     ys, xs = np.mgrid[0:HEIGHT, 0:WIDTH]
     distance = np.hypot((xs - WIDTH / 2) / (WIDTH / 2), (ys - HEIGHT / 2) / (HEIGHT / 2))
@@ -291,9 +291,9 @@ def _ease(amount: float) -> float:
 
 def _fit(draw, text: str, size: int, width: int, smallest: int):
     """The font, and the text cut short if need be, that fits `width`."""
-    while size > smallest and draw.textlength(text, font=ImageFont.load_default(size)) > width:
+    while size > smallest and draw.textlength(text, font=type_at(size)) > width:
         size -= 2
-    font = ImageFont.load_default(size)
+    font = type_at(size)
     while len(text) > 1 and draw.textlength(text, font=font) > width:
         text = text[:-2] + "…"
     return text, font
@@ -307,10 +307,10 @@ def name_card(name: str, label: str = "") -> Image.Image:
     middle = 216
     if label:
         text, font = _fit(draw, label.upper(), 40, 400, 24)
-        draw.text((HEIGHT / 2, 112), text, font=font, fill=AMBER, anchor="mm")
+        draw.text((HEIGHT / 2, 112), text, font=font, fill=ACCENT, anchor="mm")
         middle = 246
     text, font = _fit(draw, name, 132, 410, 44)
-    draw.text((HEIGHT / 2, middle), text, font=font, fill=CREAM, anchor="mm")
+    draw.text((HEIGHT / 2, middle), text, font=font, fill=INK, anchor="mm")
     return card
 
 
@@ -381,7 +381,7 @@ class Painter:
             done, total = scene.dots
             total = max(1, min(8, total))
             for index in range(total):
-                colour = ImageColor.getrgb(BODY if index < done else "#3a4066")
+                colour = ImageColor.getrgb(BODY if index < done else IDLE)
                 oval(MIDDLE[0] + (index - (total - 1) / 2) * 40, HEIGHT - 26, 12, 12,
                      colour + (int(255 * morph),))
         if not morph:
@@ -413,12 +413,12 @@ class Painter:
             used = 1.0 - min(1.0, max(0.0, scene.left))
             if used > 0.0:
                 reach = (RING_RADIUS + 2) * scale
-                draw.arc(box(x, y, reach, reach), -90, -90 + 360 * used, fill=DIM,
+                draw.arc(box(x, y, reach, reach), -90, -90 + 360 * used, fill=USED,
                          width=round((RING_THICK + 4) * scale * SHARP))
             if scene.seconds is not None:
-                font = ImageFont.load_default(max(8, round(128 * scale * SHARP)))
+                font = type_at(max(8, round(128 * scale * SHARP)))
                 draw.text(((x - self._left) * SHARP, y * SHARP), str(scene.seconds), font=font,
-                          fill=CREAM, anchor="mm")
+                          fill=INK, anchor="mm")
         look = FACES.get(scene.face, {})
         size = scale * (RADIUS / 118) * max(0.0, 1.0 - morph / FACE_GONE)  # the face shrinks away
         if size > 0.02:

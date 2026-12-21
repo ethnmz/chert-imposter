@@ -2,10 +2,12 @@
 import asyncio
 
 from livekit import rtc
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from game import name_key
 from game.script import winner_caption
+
+from facetime.look import ACCENT, INK, SCORE, SOFT, font as type_at
 
 
 # In a group call FaceTime shows each person as a small square cut from the
@@ -13,14 +15,13 @@ from game.script import winner_caption
 WIDTH, HEIGHT = 960, 540
 SAFE = 470  # widest a line may be: the middle 540 px square, less a margin
 HEADLINE, SMALLEST_HEADLINE = 104, 84
-CREAM, AMBER, PALE, GREEN, BLUE = "#fff7dc", "#ffd28a", "#e6ecff", "#65e3be", "#91caff"
 
 
 def fit(draw, text, size, width=SAFE, smallest=22):
     """Shrink, then truncate, so text stays inside the card."""
-    while size > smallest and draw.textlength(text, font=ImageFont.load_default(size)) > width:
+    while size > smallest and draw.textlength(text, font=type_at(size)) > width:
         size -= 2
-    font = ImageFont.load_default(size)
+    font = type_at(size)
     while len(text) > 1 and draw.textlength(text, font=font) > width:
         text = text[:-2] + "…"
     return text, font
@@ -33,14 +34,14 @@ def headline(draw, caption, biggest=HEADLINE):
     """The winner in the biggest type that fits: one line, or two when the
     caption is too long to stay readable on one ("THE GROUP" / "WINS")."""
     words = caption.split()
-    one = ImageFont.load_default(HEADLINE)
+    one = type_at(HEADLINE)
     while one.size > SMALLEST_HEADLINE and draw.textlength(caption, font=one) > SAFE:
-        one = ImageFont.load_default(one.size - 2)
+        one = type_at(one.size - 2)
     if len(words) < 2 or draw.textlength(caption, font=one) <= SAFE:
         return [fit(draw, caption, min(one.size, biggest), smallest=40)]
     lines = [fit(draw, part, biggest, smallest=40) for part in (" ".join(words[:-1]), words[-1])]
     size = min(font.size for _, font in lines)  # both lines the same size
-    return [(text, ImageFont.load_default(size)) for text, _ in lines]
+    return [(text, type_at(size)) for text, _ in lines]
 
 
 def card(result):
@@ -60,16 +61,16 @@ def card_image(result, foot=0):
     shrink = 0.8 if foot else 1.0  # less room: the smaller lines give some up
     rest = []  # (text, font, colour, space below)
     for text, size, colour, gap in (
-        (f"{result.impostor} was the Impostor", 42, AMBER, 26),
-        (f"Group: {result.common_word}", 34, PALE, 6),
-        (f"Impostor: {result.odd_word}", 34, PALE, 26),
-        ("   ".join(f"{name} {score}" for name, score in top), 32, GREEN, 14),
-        ("Vote tied" if len(result.accused) > 1 else "", 26, BLUE, 0),
+        (f"{result.impostor} was the Impostor", 42, ACCENT, 26),
+        (f"Group: {result.common_word}", 34, SOFT, 6),
+        (f"Impostor: {result.odd_word}", 34, SOFT, 26),
+        ("   ".join(f"{name} {score}" for name, score in top), 32, SCORE, 14),
+        ("Vote tied" if len(result.accused) > 1 else "", 26, SOFT, 0),
     ):
         if text:
             rest.append((*fit(draw, text, round(size * shrink)), colour, round(gap * shrink)))
     for biggest in range(HEADLINE, 40, -6):  # a smaller headline if the card is too tall
-        first = [(text, font, CREAM, 2) for text, font in headline(draw, winner_caption(result), biggest)]
+        first = [(text, font, INK, 2) for text, font in headline(draw, winner_caption(result), biggest)]
         first[-1] = first[-1][:3] + (22,)
         lines = first + rest
         heights = [font.size * 1.12 for _, font, _, _ in lines]
