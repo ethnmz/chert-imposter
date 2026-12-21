@@ -33,11 +33,11 @@ def headline(draw, caption, biggest=HEADLINE):
     """The winner in the biggest type that fits: one line, or two when the
     caption is too long to stay readable on one ("THE GROUP" / "WINS")."""
     words = caption.split()
-    one = ImageFont.load_default(biggest)
+    one = ImageFont.load_default(HEADLINE)
     while one.size > SMALLEST_HEADLINE and draw.textlength(caption, font=one) > SAFE:
         one = ImageFont.load_default(one.size - 2)
     if len(words) < 2 or draw.textlength(caption, font=one) <= SAFE:
-        return [fit(draw, caption, one.size, smallest=40)]
+        return [fit(draw, caption, min(one.size, biggest), smallest=40)]
     lines = [fit(draw, part, biggest, smallest=40) for part in (" ".join(words[:-1]), words[-1])]
     size = min(font.size for _, font in lines)  # both lines the same size
     return [(text, ImageFont.load_default(size)) for text, _ in lines]
