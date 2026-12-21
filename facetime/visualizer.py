@@ -55,6 +55,8 @@ MORPH_SECONDS = 0.5  # how long it takes to turn into an icon, or back
 SOFT = 12  # how gooey the change of shape is
 EDGE_PIXELS = 1.2  # width of the smoothed edge of a changing shape
 FACE_GONE = 0.4  # how far into the change the face has shrunk away
+LASHES, LASHES_SHUT = (38, 62, 86), (30, 50, 70)  # degrees out from straight up, per lash
+LASH = 17  # how long a lash is
 SMALL = 0.36  # its size once tucked into the corner beside a name card
 CORNER = (WIDTH / 2 + 172, HEIGHT - 86)  # where it tucks to: bottom right of the square
 CORNER_ROOM = 154  # height of the strip along the bottom that the tucked mascot needs
@@ -550,6 +552,16 @@ class Painter:
                     if half > 15 * size:  # a point of light: the eye is wet, not painted on
                         oval(centre + 4 * across, eye_y - half * 0.48, 4.6 * size, 4.6 * size,
                              GLINT)
+                # Eyelashes: three on the outer side of each eye, following the lid.
+                shut = bool(look.get("arcs") or winking)
+                lid_wide, lid_tall = (19 * across, 22 * down) if shut else (12.5 * across, half * 0.9)
+                lid_y = eye_y + (8 * down if shut else 4 * size)
+                for angle in LASHES_SHUT if shut else LASHES:
+                    turn = math.radians(-90 + sign * angle)
+                    root = (centre + lid_wide * math.cos(turn), lid_y + lid_tall * math.sin(turn))
+                    line([root, (root[0] + LASH * size * math.cos(turn),
+                                 root[1] + LASH * size * math.sin(turn))],
+                         max(1, round(6 * size * SHARP)))
                 brow = look.get("brows", {}).get(one)
                 if brow:
                     inner, outer, lift = brow
@@ -557,11 +569,12 @@ class Painter:
                     line([(centre - sign * 15 * across, top + inner * down),
                           (centre + sign * 17 * across, top + outer * down)],
                          max(1, round(8 * size * SHARP)))
-            if look.get("cheeks"):
-                rosy = ImageColor.getrgb(BLUSH) + (120,)
-                for sign in (-1, 1):
-                    oval(face_x + sign * 66 * across, y + 26 * down + drop, 15 * across, 9 * down,
-                         rosy)
+            # Blush: always there, fuller when she is pleased.
+            fuller = 1.15 if look.get("cheeks") else 1.0
+            rosy = ImageColor.getrgb(BLUSH) + (150 if look.get("cheeks") else 130,)
+            for sign in (-1, 1):
+                oval(face_x + sign * 70 * across, y + 28 * down + drop, 18 * across * fuller,
+                     10.5 * down * fuller, rosy)
             mouth_y = y + 52 * down + drop / 2
             mouth = look.get("mouth", "smile")
             if pose.mouth >= 0.08:  # talking: a new shape each syllable

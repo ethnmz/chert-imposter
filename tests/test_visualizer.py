@@ -630,3 +630,32 @@ def test_the_icon_sways_and_swells_only_while_it_is_an_icon():
         clock.now += 1 / visualizer.FPS
         stage.frame()
     assert any(abs(call["tilt"]) > 1.0 for call in calls[-visualizer.FPS:])
+
+
+@pytest.mark.parametrize("face", sorted(visualizer.FACES))
+def test_she_has_blush_on_both_cheeks_whatever_her_face(face):
+    picture = drawn(visualizer.Painter(), scene=visualizer.Scene(face=face))
+    skin = picture.getpixel((WIDTH // 2, HEIGHT // 2 - 100))
+    for x in (WIDTH // 2 - 89, WIDTH // 2 + 89):
+        cheek = picture.getpixel((x, HEIGHT // 2 + 36))
+        assert cheek[2] > skin[2] + 12 and cheek[1] < skin[1], (face, cheek, skin)
+
+
+def test_she_has_eyelashes_on_the_outer_side_of_each_eye_only():
+    picture = drawn(visualizer.Painter())
+    dark = lambda x, y: sum(picture.getpixel((x, y))) < 200
+    assert dark(552, 236) and dark(408, 236)  # the middle lash of each eye
+    assert not dark(504, 236) and not dark(456, 236)  # nothing on the inner side
+
+
+def test_her_eyelashes_follow_the_lid_down_when_she_blinks():
+    import dataclasses
+    from PIL import Image
+    painter = visualizer.Painter()
+
+    def top_of_lashes(pose):
+        picture = Image.frombytes("RGBA", (WIDTH, HEIGHT), painter.picture(pose)).convert("RGB")
+        return min(y for x in range(548, 580) for y in range(200, 270)
+                   if sum(picture.getpixel((x, y))) < 200)
+
+    assert top_of_lashes(dataclasses.replace(STILL, eyes=0.0)) > top_of_lashes(STILL) + 8
