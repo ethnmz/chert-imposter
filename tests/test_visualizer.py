@@ -1,5 +1,4 @@
 import asyncio
-from collections import deque
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
 
@@ -9,7 +8,7 @@ from livekit import rtc
 from livekit.agents.voice import io
 
 from facetime import camera, visualizer
-from facetime.visualizer import BARS, HEIGHT, WIDTH, LevelTap, Meter, Stage
+from facetime.visualizer import HEIGHT, WIDTH, LevelTap, Meter, Stage
 
 RATE = 24000
 
@@ -125,13 +124,53 @@ async def test_the_tap_still_plays_audio_when_measuring_fails():
     assert sink.frames == [frame]
 
 
-def test_bars_peak_in_the_middle_and_never_vanish_when_quiet():
-    speaking = visualizer.heights(deque([1.0] * (BARS // 2 + 1)), 0.0)
-    quiet = visualizer.heights(deque([0.0] * (BARS // 2 + 1)), 0.0)
-    assert len(speaking) == len(quiet) == BARS
-    assert speaking[BARS // 2] == max(speaking) == 1.0
-    assert speaking[0] < speaking[BARS // 2] and speaking[-1] < speaking[BARS // 2]
-    assert all(0.0 < bar < 0.1 for bar in quiet)
+def moments(seconds=12.0, step=0.01):
+    return [index * step for index in range(int(seconds / step))]
+
+
+def test_the_mascot_rests_on_the_floor_when_quiet_and_jumps_when_the_host_talks():
+    quiet = [visualizer.pose(moment, 0.0, 0.0) for moment in moments()]
+    loud = [visualizer.pose(moment, 1.0, 1.0) for moment in moments()]
+    assert all(pose.lift == 0.0 and pose.mouth == 0.0 for pose in quiet)
+    assert max(pose.lift for pose in loud) > 0.95
+    assert min(pose.lift for pose in loud) < 0.05  # it lands between jumps
+    assert all(pose.mouth == 1.0 for pose in loud)
+
+
+def test_the_mascot_squashes_on_landing_and_stretches_in_the_air():
+    loud = [visualizer.pose(moment, 1.0, 1.0) for moment in moments()]
+    landing = min(loud, key=lambda pose: pose.lift)
+    flying = max(loud, key=lambda pose: pose.lift)
+    assert landing.wide > landing.tall and flying.tall > flying.wide
+    for pose in loud:  # flatter means wider: it never grows or shrinks
+        assert pose.wide * pose.tall == pytest.approx(visualizer.RADIUS ** 2)
+
+
+@pytest.mark.parametrize("energy", [0.0, 0.5, 1.0])
+def test_the_mascot_never_leaves_the_square_facetime_shows(energy):
+    side = (WIDTH - HEIGHT) // 2
+    for moment in moments(60.0, 0.05):
+        pose = visualizer.pose(moment, energy, energy)
+        assert side <= pose.x - pose.wide and pose.x + pose.wide <= WIDTH - side
+        assert 0 <= pose.y - pose.tall and pose.y + pose.tall <= HEIGHT
+
+
+def test_the_mascot_blinks_now_and_then_and_looks_around_only_when_quiet():
+    quiet = [visualizer.pose(moment, 0.0, 0.0) for moment in moments()]
+    shut = [pose for pose in quiet if pose.eyes < 0.2]
+    assert shut and len(shut) < len(quiet) / 10
+    assert all(0.0 <= pose.eyes <= 1.0 for pose in quiet)
+    assert max(abs(pose.look[0]) for pose in quiet) > 10
+    assert all(visualizer.pose(moment, 1.0, 1.0).look == (0.0, 0.0) for moment in moments(2.0))
+
+
+def test_the_mascot_is_the_same_for_the_same_moment_and_voice():
+    assert visualizer.pose(3.21, 0.4, 0.7) == visualizer.pose(3.21, 0.4, 0.7)
+
+
+def test_the_voice_level_is_kept_between_nothing_and_full():
+    assert visualizer.pose(1.0, 0.5, 4.0).mouth == 1.0
+    assert visualizer.pose(1.0, 0.5, -1.0).mouth == 0.0
 
 
 def test_a_frame_is_the_size_of_the_winner_card_and_changes_with_the_voice():

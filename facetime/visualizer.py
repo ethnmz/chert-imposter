@@ -1,9 +1,9 @@
-"""The host's FaceTime video tile: bars that move with the host's voice.
+"""The host's FaceTime video tile: a round mascot that bounces as the host talks.
 
 On a FaceTime Video call the host would otherwise show the line's default
 picture until the winner card. `start` publishes one camera track for the whole
-call and draws the host's own outgoing audio on it. The winner card
-(`facetime.camera.show_winner`) is shown on the same track, then the bars return.
+call and moves the mascot with the host's own outgoing audio. The winner card
+(`facetime.camera.show_winner`) is shown on the same track, then the mascot returns.
 
 The picture is decoration. Nothing here may break the call: `start` returns
 None instead of raising, and the audio tap passes every frame on untouched
@@ -14,26 +14,35 @@ import logging
 import math
 import time
 from collections import deque
+from dataclasses import dataclass
 
 import numpy as np
 from livekit import rtc
 from livekit.agents.voice import io
-from PIL import Image, ImageColor, ImageDraw, ImageFilter
+from PIL import Image, ImageColor, ImageDraw
 
 log = logging.getLogger("facetime.visualizer")
 
 WIDTH, HEIGHT = 960, 540  # same as the winner card, which shares this track
-FPS = 12
-BARS = 31  # odd: the newest level is the middle bar, older ones move outwards
+FPS = 20
 CHUNK_SECONDS = 0.02
 FLOOR_DB, CEILING_DB = -50.0, -8.0
 PUBLISH_SECONDS = 2.0  # longest the tile may hold up the greeting
 UNPUBLISH_SECONDS = 1.0
 GIVE_UP_FRAMES = FPS * 5  # failed frames in a row before the tile stops trying
-FALL = 0.82  # how much of a bar's height survives each frame once the voice drops
+FALL = 0.86  # how much of the voice level survives each frame once the voice drops
+FOLLOW = 0.3  # how fast the bounce catches up with the voice, per frame
 EDGE, CENTRE = "#05060d", "#141a33"  # background: near-black, lighter in the middle
-BAR_COLOURS = ("#4cc9f0", "#7b8cff", "#c77dff")  # left, middle, right
-GLOW_SCALE, GLOW_BLUR, GLOW_STRENGTH = 6, 5, 0.55
+
+# The mascot. A stand-in until the real one is drawn: change the look here.
+BODY, SHINE, FACE, FLOOR = "#ffcf33", "#ffe27a", "#161a2e", "#232a52"
+RADIUS = 150
+GROUND = 438  # y of the floor it lands on
+HOP, HOPS_PER_SECOND = 96, 2.1  # highest jump in pixels, and how often
+SQUASH, STRETCH = 0.16, 0.07  # flattening on landing, lengthening in the air
+WANDER, SWAY = 34, 22  # slow drift left and right; extra swing while talking
+BLINK_EVERY, BLINK_SECONDS = 3.4, 0.16
+SHARP = 2  # the mascot is drawn this many times larger, then shrunk, for smooth edges
 
 _stages: dict[int, "Stage"] = {}
 
@@ -113,34 +122,41 @@ class LevelTap(io.AudioOutput):
         self._meter.clear()
 
 
-def heights(history, moment: float) -> list[float]:
-    """Bar heights from 0 to 1, left to right. The newest level is in the
-    middle. A slow ripple keeps the tile alive while the host is quiet."""
-    middle = BARS // 2
-    bars = []
-    for index in range(BARS):
-        distance = abs(index - middle)
-        level = history[distance] if distance < len(history) else 0.0
-        ripple = 0.05 + 0.025 * math.sin(moment * 2.0 + index * 0.55)
-        taper = 1.0 - 0.45 * distance / middle  # outer bars are shorter
-        bars.append(min(1.0, max(ripple, level * taper)))
-    return bars
+@dataclass(frozen=True)
+class Pose:
+    """Where the mascot is and what its face is doing, for one frame."""
+    x: float  # centre
+    y: float
+    wide: float  # half its width
+    tall: float  # half its height
+    lift: float  # 0 on the floor to 1 at the top of the highest jump
+    eyes: float  # 0 shut to 1 open
+    look: tuple[float, float]  # where the eyes point, in pixels from straight ahead
+    mouth: float  # 0 closed (a smile) to 1 wide open
 
 
-def _gradient(left: str, middle: str, right: str) -> Image.Image:
-    """A full-size picture fading left to right through three colours."""
-    stops = [np.array(ImageColor.getrgb(c), dtype=np.float64) for c in (left, middle, right)]
-    across = np.linspace(0.0, 2.0, WIDTH)
-    row = np.where(across[:, None] < 1.0,
-                   stops[0] + (stops[1] - stops[0]) * across[:, None],
-                   stops[1] + (stops[2] - stops[1]) * (across[:, None] - 1.0))
-    pixels = np.broadcast_to(row.astype(np.uint8), (HEIGHT, WIDTH, 3))
-    return Image.fromarray(np.ascontiguousarray(pixels), "RGB")
+def pose(moment: float, energy: float, level: float) -> Pose:
+    """The mascot at `moment` seconds. `energy` (0 to 1) is how hard it bounces
+    and follows the voice slowly; `level` (0 to 1) is the voice right now and
+    opens the mouth. Quiet, it breathes, drifts, looks around and blinks."""
+    arc = math.sin(math.pi * ((moment * HOPS_PER_SECOND) % 1.0))  # 0 on the floor, 1 mid-air
+    breath = 0.02 * math.sin(moment * 2.4)
+    tall = RADIUS * (1.0 + breath + energy * (STRETCH * arc - SQUASH * (1.0 - arc) ** 3))
+    wide = RADIUS * RADIUS / tall  # squashed flat it gets wider: same amount of mascot
+    height = HOP * energy * arc
+    blink = (moment % BLINK_EVERY) / BLINK_SECONDS
+    return Pose(
+        x=WIDTH / 2 + WANDER * math.sin(moment * 0.6) + SWAY * energy * math.sin(moment * 2.9),
+        y=GROUND - height - tall, wide=wide, tall=tall, lift=height / HOP,
+        eyes=abs(1.0 - blink) if blink < 2.0 else 1.0,
+        look=(16 * (1 - energy) * math.sin(moment * 0.7),
+              7 * (1 - energy) * math.sin(moment * 0.45 + 1.0)),
+        mouth=min(1.0, max(0.0, level)))
 
 
 def backdrop() -> Image.Image:
     """Near-black, a little lighter in the middle. No text: FaceTime crops and
-    shrinks the tile, and the bars read at any size."""
+    shrinks the tile, and the mascot reads at any size."""
     ys, xs = np.mgrid[0:HEIGHT, 0:WIDTH]
     distance = np.hypot((xs - WIDTH / 2) / (WIDTH / 2), (ys - HEIGHT / 2) / (HEIGHT / 2))
     glow = np.clip(1.0 - distance / 1.25, 0.0, 1.0)[..., None] ** 2
@@ -149,45 +165,60 @@ def backdrop() -> Image.Image:
 
 
 class Painter:
-    """Draws the tile. The parts that never change are made once."""
+    """Draws the tile. The background never changes, so it is made once."""
 
     def __init__(self):
         self._base = backdrop()
-        self._colour = _gradient(*BAR_COLOURS)
-        self._small = (WIDTH // GLOW_SCALE, HEIGHT // GLOW_SCALE)
+        # Only the middle square is redrawn: FaceTime cuts the sides off in a
+        # group call, so the mascot never leaves it.
+        self._left = (WIDTH - HEIGHT) // 2
 
-    def picture(self, bars: list[float]) -> bytes:
-        """RGBA bytes of the tile: one glowing pill per height, tallest in the middle."""
-        shape = Image.new("L", (WIDTH, HEIGHT), 0)
-        draw = ImageDraw.Draw(shape)
-        # Inside the middle square: FaceTime cuts the sides off in a group call.
-        left, right, centre, tallest = 234, 726, HEIGHT // 2, 340
-        slot = (right - left) / len(bars)
-        width = slot * 0.46
-        for index, height in enumerate(bars):
-            x = left + slot * index + (slot - width) / 2
-            half = max(width / 2, tallest * height / 2)
-            draw.rounded_rectangle((x, centre - half, x + width, centre + half), width / 2,
-                                   fill=255)
-        # The glow is the same shape, blurred small (cheap) and blown back up.
-        glow = (shape.resize(self._small, Image.BILINEAR)
-                .filter(ImageFilter.GaussianBlur(GLOW_BLUR))
-                .resize((WIDTH, HEIGHT), Image.BILINEAR)
-                .point(lambda value: int(value * GLOW_STRENGTH)))
+    def picture(self, pose: Pose) -> bytes:
+        """RGBA bytes of the tile with the mascot in `pose`."""
+        side = HEIGHT * SHARP
+        layer = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+
+        def oval(x, y, wide, tall, fill, round_ends=False):
+            box = [(x - self._left - wide) * SHARP, (y - tall) * SHARP,
+                   (x - self._left + wide) * SHARP, (y + tall) * SHARP]
+            if round_ends:
+                draw.rounded_rectangle(box, min(wide, tall) * SHARP, fill=fill)
+            else:
+                draw.ellipse(box, fill=fill)
+
+        across, down = pose.wide / 118, pose.tall / 118  # the face squashes with the body
+        size = RADIUS / 118
+        near = 1.0 - 0.45 * pose.lift  # the patch of floor shrinks as it jumps
+        oval(pose.x, GROUND + 8, RADIUS * 0.95 * near, 16 * near, FLOOR)
+        oval(pose.x, pose.y, pose.wide, pose.tall, BODY)
+        oval(pose.x - 46 * across, pose.y - 62 * down, 30 * across, 17 * down, SHINE)
+        eye_x, eye_y = pose.x + pose.look[0], pose.y - 14 * down + pose.look[1]
+        for sign in (-1, 1):
+            oval(eye_x + sign * 38 * across, eye_y, 13 * across, max(3.0, 30 * down * pose.eyes),
+                 FACE, round_ends=True)
+        mouth_y = pose.y + 52 * down + pose.look[1] / 2
+        if pose.mouth < 0.08:  # quiet: a small smile
+            box = [(eye_x - self._left - 24 * size) * SHARP, (mouth_y - 26 * size) * SHARP,
+                   (eye_x - self._left + 24 * size) * SHARP, (mouth_y + 8 * size) * SHARP]
+            draw.arc(box, 25, 155, fill=FACE, width=round(7 * size * SHARP))
+        else:
+            oval(eye_x, mouth_y, 22 * across, (5 + 24 * pose.mouth) * down, FACE, round_ends=True)
         image = self._base.copy()
-        image.paste(self._colour, mask=glow)
-        image.paste(self._colour, mask=shape)
+        small = layer.reduce(SHARP)
+        image.paste(small, (self._left, 0), small)
         return image.convert("RGBA").tobytes()
 
 
 class Stage:
-    """The host's one video track. Draws the bars, or a card while `hold` runs."""
+    """The host's one video track. Draws the mascot, or a card while `hold` runs."""
 
     def __init__(self, room, meter: Meter, clock=time.monotonic):
         self._room = room
         self._meter = meter
         self._clock = clock
-        self._history: deque[float] = deque([0.0] * (BARS // 2 + 1), maxlen=BARS // 2 + 1)
+        self._level = 0.0  # the voice now, fading once it stops
+        self._energy = 0.0  # the same, smoothed: drives the bounce
         self._painter = Painter()
         self._held: rtc.VideoFrame | None = None
         self._source: rtc.VideoSource | None = None
@@ -208,10 +239,10 @@ class Stage:
         self._task = asyncio.create_task(self._run())
 
     def frame(self) -> rtc.VideoFrame:
-        """Advance the bars by one frame and draw them."""
-        level = max(self._meter.level(), self._history[0] * FALL)
-        self._history.appendleft(level)
-        data = self._painter.picture(heights(self._history, self._clock()))
+        """Move the mascot on by one frame and draw it."""
+        self._level = max(self._meter.level(), self._level * FALL)
+        self._energy += (self._level - self._energy) * FOLLOW
+        data = self._painter.picture(pose(self._clock(), self._energy, self._level))
         return rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA, data)
 
     async def _run(self) -> None:
@@ -234,7 +265,7 @@ class Stage:
             await asyncio.sleep(1 / FPS)
 
     async def hold(self, frame: rtc.VideoFrame, seconds: float) -> None:
-        """Show `frame` (the winner card) for `seconds`, then go back to the bars."""
+        """Show `frame` (the winner card) for `seconds`, then go back to the mascot."""
         self._held = frame
         try:
             await asyncio.sleep(seconds)

@@ -198,15 +198,14 @@ def test_the_winner_card_headline_splits_onto_two_lines_when_one_would_be_small(
         assert draw.textlength(text, font=font) <= camera.SAFE
 
 
-def test_the_voice_bars_stay_inside_the_square_tile():
+def test_the_mascot_is_drawn_inside_the_square_tile():
     from facetime import visualizer
-    painter = visualizer.Painter()
-    quiet = painter.picture([0.0] * visualizer.BARS)
-    loud = painter.picture([1.0] * visualizer.BARS)
-    side = (visualizer.WIDTH - visualizer.HEIGHT) // 2
     from PIL import Image, ImageChops
-    a = Image.frombytes("RGBA", (visualizer.WIDTH, visualizer.HEIGHT), quiet).convert("L")
-    b = Image.frombytes("RGBA", (visualizer.WIDTH, visualizer.HEIGHT), loud).convert("L")
-    changed = ImageChops.difference(a, b).point(lambda v: 255 if v > 40 else 0)  # the bars, not their soft glow
-    box = changed.getbbox()
-    assert box and box[0] >= side and box[2] <= visualizer.WIDTH - side
+    painter = visualizer.Painter()
+    side = (visualizer.WIDTH - visualizer.HEIGHT) // 2
+    blank = visualizer.backdrop()
+    for moment in (0.0, 0.2, 2.6, 7.9):
+        data = painter.picture(visualizer.pose(moment, 1.0, 1.0))
+        tile = Image.frombytes("RGBA", (visualizer.WIDTH, visualizer.HEIGHT), data).convert("RGB")
+        box = ImageChops.difference(tile, blank).getbbox()
+        assert box and box[0] >= side and box[2] <= visualizer.WIDTH - side
