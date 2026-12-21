@@ -42,7 +42,7 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 |------|-------------------|-------|-------|
 | Round cap † (full only) | Choose "another round" after rounds 1 and 2. After round 3 the host says it was the last round and starts the timer without asking. | | |
 | Majority on a split (full only) | 2 say "another round", 2 say "guess". The group votes (a tie means vote). | | |
-| Quick game length | Time the call from answer to "play again" with 4–5 players. Expect about 4:15–4:35, under Chert's 5:00. After the clues the host says "Clues are in", asks one question, and gives 20 seconds to talk. The group recap text arrives before the winner card ends, and the host ends with "Just call me back" instead of asking to play again. | | |
+| Quick game length | Time the call from answer to "play again" with 4–5 players. Expect about 4:15–4:35, under Chert's 5:00. After the clues the host says "Clues are in", asks one question, and gives 20 seconds to talk. The group recap text arrives while the host reads the scores (never before the Impostor is named). The winner card goes up as the host says goodbye, and the host ends with "Just call me back" instead of asking to play again. | | |
 | Self-vote | One player votes for themselves. The host refuses and asks again. | | |
 | Tied vote | Split the votes 2 and 2. The reveal names the tie, and the Impostor wins. | | |
 | No interrogation leaks | Over the whole game, no question from the host says either secret word. | | |
