@@ -49,6 +49,7 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 | Secret word as a clue | Someone says their own word as a clue. The host accepts it without comment. | | |
 | Late "ok" text | Reply "ok" to the word text after clues have started. It isn't taken as a clue. | | |
 | Player drops mid-round | A player who has already given a clue hangs up. Known gap: the host can't see who left on Chert's single feed, so each of their later turns times out (about 30 s) and they abstain from the vote. Note how long the wait feels. | | |
+| Leave by text | A player texts `LEAVE GAME` mid-round. They get a goodbye text, later turns skip them, and the recap doesn't reach them. If it's the Impostor, the game ends with no points. | | |
 | Text that can't be delivered † | Only if it happens: that player sits out this game and plays the next. The host says so. | | |
 | Play again (full only) | Second game: new words, new Impostor pick, and scores carry over. | | |
 

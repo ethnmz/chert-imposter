@@ -16,13 +16,15 @@ else.
 ## Joining and leaving
 
 > [!WARNING]
-> **The host can't detect a player leaving yet.** Chert delivers the whole FaceTime call as one bridge participant, so nothing calls `remove_player` today. The game handles every drop below (tested), but in a real call a dropped player only times out: each of their turns takes about 30 s to skip, and their vote is an abstention. If the Impostor drops, the game goes on instead of ending. Something needs to tell the game who left, for example a spoken "Ana left" or a text command. Rows below marked "Done" are done in the game only.
+> **The host can't detect a silent hang-up yet (CHE-22).** A player who texts `LEAVE GAME` to the line is removed within a few seconds. But Chert delivers the whole FaceTime call as one bridge participant, so nothing calls `remove_player` for someone who just hangs up. The game handles every drop below (tested), but in a real call a dropped player only times out: each of their turns takes about 30 s to skip, and their vote is an abstention. If the Impostor drops, the game goes on instead of ending. Next step: the host asks if they're still there. Rows below marked "Done" are done in the game only.
 
 | Case | What happens | Owner | Status |
 |---|---|---|---|
 | Player joins mid-game | They wait (`game.waiting`) and are dealt in at the next game. Host says `player_joined_mid_game`. | game, host | Done |
 | A 9th player joins | `add_player` raises. Host says `game_full`. | game, host | Done |
 | Two players with the same name | `add_player` raises. Host says `name_taken` and asks for a nickname. Names compare ignoring case and spaces. | game, host | Done |
+| Player texts `LEAVE GAME` | They're removed in any phase, get a goodbye text, and get no recap. Their score stays on the scoreboard. If it's their turn, the host may still wait up to 15 s. | iMessage | Done |
+| Player leaves while the words are going out | They're out for the session, not sitting out. The deal goes on. | iMessage | Done |
 | Player drops during word confirmations | They're removed. If everyone left has confirmed, clues start. | game | Done |
 | Current speaker drops | Their turn passes to the next speaker. | game | Done |
 | Player drops after speaking | Their clue stays in the record. The turn doesn't move. | game | Done |

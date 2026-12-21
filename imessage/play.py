@@ -32,6 +32,9 @@ _ACKS = {"ok", "okay", "k", "kk", "got it", "gotit", "yes", "yep", "yup", "y", "
 _CONTINUE = ("another", "again", "round", "continue", "more")
 _VOTE = ("vote", "guess")
 
+CONFIRMED_REPLY = "Got it. Head back to the call. If you have to go, text LEAVE GAME."
+LEFT_REPLY = "You're out of the game. Thanks for playing!"
+
 
 # ---- wording -----------------------------------------------------------------
 
@@ -155,17 +158,23 @@ async def deal_words_or_remove(session: GameSession, messenger: Messenger) -> li
     """
     failed = await deal_words(session, messenger)
 
-    def sit_out(game: Game) -> None:
-        for name in failed:
+    def sit_out(game: Game) -> list[str]:
+        # Someone who texted LEAVE GAME during the deal is already gone for good.
+        out = [name for name in failed if name in game.players]
+        for name in out:
             game.remove_player(name)
             game.add_player(name)  # waits for the next game (or joins it, if this one ended)
+        return out
 
-    if failed:
-        await session.run(sit_out)
-    return failed
+    return await session.run(sit_out) if failed else []
 
 
 # ---- incoming texts ------------------------------------------------------------
+
+
+def is_leave(text: str) -> bool:
+    """Only the whole message LEAVE GAME: a plain "leave" could be a real clue."""
+    return text.lower().strip(" \t\n.!").split() == ["leave", "game"]
 
 
 def parse_choice(text: str) -> Choice | None:
@@ -198,12 +207,16 @@ async def handle_text(session: GameSession, sender_last4: str, text: str) -> str
     """Apply one incoming text to the game. Returns the reply to send, if any.
 
     A text from a number that is not a player is ignored. So is a text that
-    arrives when the game is not waiting for anything by text.
+    arrives when the game is not waiting for anything by text. LEAVE GAME works
+    in every phase, and forgets the player's number (CHE-22).
     """
     player = session.player_for_phone(sender_last4)
     if player is None:
         return None
     text = text.strip()
+    if is_leave(text):
+        await session.leave(player)
+        return LEFT_REPLY
 
     def apply(game: Game) -> str | None:
         if player not in game.players:
@@ -211,7 +224,7 @@ async def handle_text(session: GameSession, sender_last4: str, text: str) -> str
 
         if game.phase is Phase.WORDS:
             game.confirm_word(player)
-            return "Got it. Head back to the call."
+            return CONFIRMED_REPLY
 
         if game.phase is Phase.CLUES:
             if not text or text.lower().strip(".! ") in _ACKS:
@@ -248,8 +261,9 @@ async def poll_once(session: GameSession, messenger: ChertMessenger) -> int:
     """Fetch new texts, apply each to the game, send the replies. Returns how many arrived."""
     texts: list[Inbound] = await messenger.new_inbound()
     for text in texts:
-        reply = await handle_text(session, text.sender_last4, text.text)
+        # Look the number up first: LEAVE GAME removes it, and they still get a goodbye.
         phone = session.phone_of(session.player_for_phone(text.sender_last4) or "")
+        reply = await handle_text(session, text.sender_last4, text.text)
         if reply and phone:
             try:
                 await messenger.send_private(phone, reply)
