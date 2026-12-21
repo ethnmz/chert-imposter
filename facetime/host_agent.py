@@ -52,6 +52,11 @@ log = logging.getLogger("facetime.host_agent")
 AGENT_NAME = os.environ.get("AGENT_NAME") or "chert-imposter-host"
 STT_MODEL = "deepgram/nova-3"
 TTS_MODEL = "cartesia/sonic-3"
+# The host's voice. Default: ElevenLabs Flash v2.5 with Lauren (ElevenLabs'
+# library voice DODLEQrClDo8wCz460ld). HOST_VOICE=cartesia switches back to
+# sonic-3. ELEVEN_API_KEY must be in .env for the default.
+ELEVEN_MODEL = "eleven_flash_v2_5"
+ELEVEN_VOICE_ID = "DODLEQrClDo8wCz460ld"
 # "quick" fits Chert's 5-minute call limit; "full" is up to 3 rounds (docs/RULES.md).
 GAME_FORMAT = os.environ.get("GAME_FORMAT") or "quick"
 
@@ -245,6 +250,17 @@ async def until_closed(voice_session, work, room=None):
             emitter.off(event, ended)
 
 
+def host_tts():
+    """The host's text-to-speech: ElevenLabs by default, Cartesia with HOST_VOICE=cartesia."""
+    if os.environ.get("HOST_VOICE", "elevenlabs").lower() == "cartesia":
+        return TTS_MODEL
+    from livekit.plugins import elevenlabs
+
+    # Text normalization on, so scores and round numbers are read as words.
+    return elevenlabs.TTS(voice_id=ELEVEN_VOICE_ID, model=ELEVEN_MODEL,
+                          apply_text_normalization="on")
+
+
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: JobContext) -> None:
     try:
@@ -256,7 +272,7 @@ async def entrypoint(ctx: JobContext) -> None:
 async def run_call(ctx: JobContext) -> None:
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
     stt = inference.STT.from_model_string(STT_MODEL)  # what AgentSession builds from the string
-    voice_session = AgentSession(stt=stt, tts=TTS_MODEL)  # no LLM: scripted host
+    voice_session = AgentSession(stt=stt, tts=host_tts())  # no LLM: scripted host
     ctx.add_shutdown_callback(observe(ctx.room, voice_session))
 
     caller = await wait_for_bridge(ctx.room)

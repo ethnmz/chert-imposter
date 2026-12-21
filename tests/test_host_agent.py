@@ -420,3 +420,20 @@ async def test_replay_with_hints_and_a_watched_room_plays_two_games():
 def host_agent_direct(state):
     from facetime.host import direct
     return direct(state)
+
+
+def test_the_host_speaks_with_elevenlabs_flash_by_default(monkeypatch):
+    from facetime import host_agent
+
+    monkeypatch.delenv("HOST_VOICE", raising=False)
+    tts = host_agent.host_tts()
+    assert type(tts).__name__ == "TTS"
+    assert tts._opts.model == "eleven_flash_v2_5"
+    assert tts._opts.voice_id == "DODLEQrClDo8wCz460ld"
+
+
+def test_host_voice_cartesia_switches_back(monkeypatch):
+    from facetime import host_agent
+
+    monkeypatch.setenv("HOST_VOICE", "Cartesia")
+    assert host_agent.host_tts() == "cartesia/sonic-3"
