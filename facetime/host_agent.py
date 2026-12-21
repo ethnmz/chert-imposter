@@ -22,6 +22,9 @@ Two modes:
 GAME_FORMAT picks how long a game runs: `quick` (default: one clue round, fits
 Chert's 5-minute call) or `full` (up to 3 rounds). See docs/RULES.md.
 
+PAIR_HISTORY (default played_pairs.json) remembers the word pairs already
+played, so the next call gets a fresh one (CHE-31).
+
 Keep players.json and the game store out of git: they hold phone numbers.
 """
 import asyncio
@@ -96,20 +99,31 @@ def open_session(store: Path | None, format=None):
     return session
 
 
-def claude_helpers(client, rng):
+def played_pairs():
+    """The word pairs played on earlier calls (PAIR_HISTORY)."""
+    from game.words import PlayedPairs
+
+    return PlayedPairs(Path(os.environ.get("PAIR_HISTORY") or "played_pairs.json"))
+
+
+def claude_helpers(client, rng, played=None):
     """Word pairs, questions and the reveal story. The game.* helpers make
-    blocking Claude calls, so they run in a thread."""
+    blocking Claude calls, so they run in a thread. `played` (a
+    `game.words.PlayedPairs`) is kept across calls; without it, only this call's
+    pairs are avoided."""
     from game import Game, script, words
 
-    used = set()
+    played = played if played is not None else words.PlayedPairs()
     # Players wait in silence for questions and the story: no retry, so the
     # worst case is one timeout, then the plain-code line. pick_pair runs
     # before anyone is waiting on a turn, so it keeps the retry.
     live = client.with_options(max_retries=0) if client is not None else None
 
     async def pick_pair():
-        pair = await asyncio.to_thread(words.choose_pair, rng, client, used=used)
-        used.add(pair)
+        pair = await asyncio.to_thread(
+            words.choose_pair, rng, client,
+            used=list(played.pairs), avoid_categories=played.recent_categories())
+        played.add(pair)
         return pair
 
     async def questions(game):
@@ -299,7 +313,7 @@ async def run_call(ctx: JobContext) -> None:
 
     game = session.game
     voice = VoiceCall(voice_session, text=texted(game) if messenger else None)
-    pick_pair, questions, story = claude_helpers(claude(), random.Random())
+    pick_pair, questions, story = claude_helpers(claude(), random.Random(), played_pairs())
     recap = None
     if messenger:
         from imessage.play import send_recap

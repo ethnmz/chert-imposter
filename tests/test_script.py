@@ -211,12 +211,13 @@ def quick_after_clues(clues: dict[str, str | None]) -> Game:
     return game
 
 
-def test_quick_rules_are_shorter_and_skip_the_round_or_guess_step():
+def test_a_quick_game_opens_with_just_the_premise():
+    """CHE-31: no rules walkthrough; each step's own line says what to do."""
     quick = script.rules(QUICK)
     assert script.rules(FULL) == script.RULES
-    assert len(quick.split()) <= 60 < len(script.RULES.split())
-    assert "20 seconds" in quick and "another round" not in quick
+    assert len(quick.split()) <= 15 < len(script.RULES.split())
     assert "Impostor" in quick and "secret word" in quick
+    assert "another round" not in quick and "seconds" not in quick
 
 
 def test_a_quick_game_asks_one_question_about_the_vaguest_clue():
