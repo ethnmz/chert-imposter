@@ -8,6 +8,7 @@ import pytest
 
 from app.session import GameSession
 from game import Choice, Game, GameError, Outcome, Phase, WordPair
+from imessage import play
 from imessage.client import ChertError, Inbound
 from imessage.play import (
     deal_words,
@@ -632,3 +633,94 @@ def test_removing_too_many_players_ends_the_game():
 
     assert removed == crew[:2]
     assert session.game.result.outcome is Outcome.NOT_ENOUGH_PLAYERS
+
+
+# ---- check-in by text ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Ana", "Ana"),
+        ("  ana. ", "Ana"),
+        ("I'm Ana", "Ana"),
+        ("my name is mary jo!", "Mary Jo"),
+        ("it's DJ", "DJ"),
+        ("McKay", "McKay"),
+    ],
+)
+def test_a_name_is_read_from_a_check_in_text(text, name):
+    assert play.texted_name(text) == name
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "ok", "join ABC123", "JOIN", "leave game", "12345", "👍",
+     "hello there how are you", "a" * 21],
+)
+def test_texts_that_are_not_a_name(text):
+    assert play.texted_name(text) is None
+
+
+def lobby_session() -> GameSession:
+    return GameSession(Game(random.Random(7)))
+
+
+def test_players_join_by_texting_their_name_before_the_first_game():
+    session, messenger = lobby_session(), FakeMessenger()
+    messenger.inbox = [
+        Inbound("m1", last4("Ana"), "Annie", "2026-12-20T01:00:01Z"),
+        Inbound("m2", last4("Ben"), "i'm ben", "2026-12-20T01:00:02Z"),
+        Inbound("m3", "9999", "Mallory", "2026-12-20T01:00:03Z"),
+    ]
+
+    run(poll_once(session, messenger, PHONES))
+
+    assert session.game.players == ["Annie", "Ben"]  # the texted name wins over the file's
+    assert session.phone_of("Annie") == PHONES["Ana"]
+    assert messenger.private == [
+        (PHONES["Ana"], "You're in, Annie. Head back to the call."),
+        (PHONES["Ben"], "You're in, Ben. Head back to the call."),
+    ]
+
+
+def test_an_unclear_check_in_text_gets_instructions():
+    session, messenger = lobby_session(), FakeMessenger()
+    messenger.inbox = [Inbound("m1", last4("Ana"), "join ABC123", "2026-12-20T01:00:01Z")]
+
+    run(poll_once(session, messenger, PHONES))
+
+    assert session.game.players == []
+    assert messenger.private == [(PHONES["Ana"], play.NAME_HELP)]
+
+
+def test_a_name_already_taken_is_turned_away_and_can_be_retried():
+    session, messenger = lobby_session(), FakeMessenger()
+    messenger.inbox = [
+        Inbound("m1", last4("Ana"), "Sam", "2026-12-20T01:00:01Z"),
+        Inbound("m2", last4("Ben"), "sam", "2026-12-20T01:00:02Z"),
+        Inbound("m3", last4("Ben"), "Sam B", "2026-12-20T01:00:03Z"),
+    ]
+
+    run(poll_once(session, messenger, PHONES))
+
+    assert session.game.players == ["Sam", "Sam B"]
+    assert "different name" in messenger.private[1][1]
+
+
+def test_nobody_joins_by_text_once_a_game_is_running():
+    session, messenger = new_session(Phase.CLUES), FakeMessenger()
+    run(session.leave("Di"))
+    messenger.inbox = [Inbound("m1", last4("Di"), "Di", "2026-12-20T01:00:01Z")]
+
+    run(poll_once(session, messenger, PHONES))
+
+    assert "Di" not in session.game.players
+    assert messenger.private == []
+
+
+def test_two_listed_phones_with_the_same_last_four_cannot_check_in():
+    roster = {"Ana": "+15551230001", "Twin": "+15559990001"}
+    assert play.roster_phone(roster, "0001") is None
+    assert play.roster_phone(roster, "01") is None
+    assert play.roster_phone({"Ana": "+15551230001"}, "0001") == "+15551230001"

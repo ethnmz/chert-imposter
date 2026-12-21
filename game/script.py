@@ -79,6 +79,28 @@ def welcome(players: list[str]) -> str:
     return f"Hey everyone! I'm your Impostor host. I've got {_join(players)}. Did I get everyone?"
 
 
+def text_your_name() -> str:
+    """The greeting when players check in by text (players.json holds their numbers)."""
+    return ("Hey everyone! I'm your Impostor host. To join, text me your first name now, "
+            "to this same number.")
+
+
+def still_waiting(players: list[str]) -> str:
+    if not players:
+        return "I don't have anyone yet. Text me your first name to join."
+    return f"I've got {_join(players)} so far. If you're playing, text me your first name."
+
+
+def checked_in(players: list[str]) -> str:
+    return f"Great, I've got {_join(players)}."
+
+
+def too_few_checked_in(count: int, needed: int) -> str:
+    have = "nobody" if count == 0 else f"only {count}"
+    return (f"I have {have}, and we need at least {needed} to play. "
+            "Text me your names, then call me back.")
+
+
 def player_joined_mid_game(name: str) -> str:
     return f"Welcome, {name}! A game's already going, so you'll be dealt in next game."
 
