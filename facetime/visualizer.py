@@ -19,7 +19,7 @@ from dataclasses import dataclass
 import numpy as np
 from livekit import rtc
 from livekit.agents.voice import io
-from PIL import Image, ImageColor, ImageDraw
+from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
 log = logging.getLogger("facetime.visualizer")
 
@@ -35,13 +35,16 @@ FOLLOW = 0.3  # how fast the bounce catches up with the voice, per frame
 EDGE, CENTRE = "#05060d", "#141a33"  # background: near-black, lighter in the middle
 
 # The mascot. A stand-in until the real one is drawn: change the look here.
-BODY, SHINE, FACE, FLOOR = "#ffcf33", "#ffe27a", "#161a2e", "#232a52"
+BODY, SHINE, FACE, FLOOR = "#ff7a1a", "#ffa35c", "#161a2e", "#232a52"
 RADIUS = 150
 GROUND = 438  # y of the floor it lands on
 HOP, HOPS_PER_SECOND = 96, 2.1  # highest jump in pixels, and how often
 SQUASH, STRETCH = 0.16, 0.07  # flattening on landing, lengthening in the air
 WANDER, SWAY = 34, 22  # slow drift left and right; extra swing while talking
 BLINK_EVERY, BLINK_SECONDS = 3.4, 0.16
+MORPH_SECONDS = 0.5  # how long it takes to turn into an icon, or back
+SOFT, CRISP = 16, 24  # how gooey the change of shape is; how sharp its edge is drawn
+FACE_GONE = 0.4  # how far into the change the face has shrunk away
 SHARP = 2  # the mascot is drawn this many times larger, then shrunk, for smooth edges
 
 _stages: dict[int, "Stage"] = {}
@@ -164,22 +167,55 @@ def backdrop() -> Image.Image:
     return Image.fromarray((edge + (centre - edge) * glow).astype(np.uint8), "RGB")
 
 
+def _question_mark(draw: ImageDraw.ImageDraw, x: float, y: float) -> None:
+    """A fat, round question mark centred on (x, y), about as tall as the mascot."""
+    thick, hook = 62, 78  # stroke width; radius of the hook, to the middle of the stroke
+    top = y - 78  # centre of the hook
+    draw.arc((x - hook - thick / 2, top - hook - thick / 2, x + hook + thick / 2,
+              top + hook + thick / 2), 180, 90, fill=255, width=thick)
+    for end_x, end_y in ((x - hook, top), (x, top + hook)):  # round the hook's two ends
+        draw.ellipse((end_x - thick / 2, end_y - thick / 2, end_x + thick / 2, end_y + thick / 2),
+                     fill=255)
+    draw.rounded_rectangle((x - thick / 2, top + hook - thick / 2, x + thick / 2, y + 66),
+                           thick / 2, fill=255)
+    draw.ellipse((x - 40, y + 92, x + 40, y + 172), fill=255)
+
+
+# What the mascot can turn into. Each draws itself in white, centred on (x, y).
+ICONS = {"question": _question_mark}
+
+
+def _field(drawing) -> np.ndarray:
+    """A shape as soft-edged numbers from 0 (outside) to 1 (inside). Mixing two
+    of these and cutting at one half gives a shape part-way between them."""
+    mask = Image.new("L", (HEIGHT, HEIGHT), 0)
+    drawing(ImageDraw.Draw(mask), HEIGHT / 2, GROUND - RADIUS)
+    return np.asarray(mask.filter(ImageFilter.GaussianBlur(SOFT)), dtype=np.float32) / 255.0
+
+
 class Painter:
-    """Draws the tile. The background never changes, so it is made once."""
+    """Draws the tile. The background and the shapes are made once."""
 
     def __init__(self):
         self._base = backdrop()
         # Only the middle square is redrawn: FaceTime cuts the sides off in a
         # group call, so the mascot never leaves it.
         self._left = (WIDTH - HEIGHT) // 2
+        self._body = Image.new("RGB", (HEIGHT, HEIGHT), BODY)
+        self._round = _field(lambda draw, x, y: draw.ellipse(
+            (x - RADIUS, y - RADIUS, x + RADIUS, y + RADIUS), fill=255))
+        self._icons = {name: _field(drawing) for name, drawing in ICONS.items()}
 
-    def picture(self, pose: Pose) -> bytes:
-        """RGBA bytes of the tile with the mascot in `pose`."""
+    def picture(self, pose: Pose, icon: str | None = None, morph: float = 0.0) -> bytes:
+        """RGBA bytes of the tile with the mascot in `pose`. `morph` from 0 to 1
+        turns its body into `icon` (a name in ICONS); an unknown icon is ignored."""
+        target = self._icons.get(icon)
+        morph = min(1.0, max(0.0, morph)) if target is not None else 0.0
         side = HEIGHT * SHARP
-        layer = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(layer)
+        under = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        face = Image.new("RGBA", (side, side), (0, 0, 0, 0))
 
-        def oval(x, y, wide, tall, fill, round_ends=False):
+        def oval(draw, x, y, wide, tall, fill, round_ends=False):
             box = [(x - self._left - wide) * SHARP, (y - tall) * SHARP,
                    (x - self._left + wide) * SHARP, (y + tall) * SHARP]
             if round_ends:
@@ -187,25 +223,42 @@ class Painter:
             else:
                 draw.ellipse(box, fill=fill)
 
+        draw = ImageDraw.Draw(under)
         across, down = pose.wide / 118, pose.tall / 118  # the face squashes with the body
-        size = RADIUS / 118
         near = 1.0 - 0.45 * pose.lift  # the patch of floor shrinks as it jumps
-        oval(pose.x, GROUND + 8, RADIUS * 0.95 * near, 16 * near, FLOOR)
-        oval(pose.x, pose.y, pose.wide, pose.tall, BODY)
-        oval(pose.x - 46 * across, pose.y - 62 * down, 30 * across, 17 * down, SHINE)
-        eye_x, eye_y = pose.x + pose.look[0], pose.y - 14 * down + pose.look[1]
-        for sign in (-1, 1):
-            oval(eye_x + sign * 38 * across, eye_y, 13 * across, max(3.0, 30 * down * pose.eyes),
-                 FACE, round_ends=True)
-        mouth_y = pose.y + 52 * down + pose.look[1] / 2
-        if pose.mouth < 0.08:  # quiet: a small smile
-            box = [(eye_x - self._left - 24 * size) * SHARP, (mouth_y - 26 * size) * SHARP,
-                   (eye_x - self._left + 24 * size) * SHARP, (mouth_y + 8 * size) * SHARP]
-            draw.arc(box, 25, 155, fill=FACE, width=round(7 * size * SHARP))
-        else:
-            oval(eye_x, mouth_y, 22 * across, (5 + 24 * pose.mouth) * down, FACE, round_ends=True)
+        oval(draw, pose.x, GROUND + 8, RADIUS * 0.95 * near, 16 * near, FLOOR)
+        if not morph:
+            oval(draw, pose.x, pose.y, pose.wide, pose.tall, BODY)
+            oval(draw, pose.x - 46 * across, pose.y - 62 * down, 30 * across, 17 * down, SHINE)
+        size = (RADIUS / 118) * max(0.0, 1.0 - morph / FACE_GONE)  # the face shrinks away
+        if size > 0.05:
+            draw = ImageDraw.Draw(face)
+            across, down = across * size / (RADIUS / 118), down * size / (RADIUS / 118)
+            eye_x, eye_y = pose.x + pose.look[0], pose.y - 14 * down + pose.look[1]
+            for sign in (-1, 1):
+                oval(draw, eye_x + sign * 38 * across, eye_y, 13 * across,
+                     max(3.0 * size, 30 * down * pose.eyes), FACE, round_ends=True)
+            mouth_y = pose.y + 52 * down + pose.look[1] / 2
+            if pose.mouth < 0.08:  # quiet: a small smile
+                box = [(eye_x - self._left - 24 * size) * SHARP, (mouth_y - 26 * size) * SHARP,
+                       (eye_x - self._left + 24 * size) * SHARP, (mouth_y + 8 * size) * SHARP]
+                draw.arc(box, 25, 155, fill=FACE, width=max(1, round(7 * size * SHARP)))
+            else:
+                oval(draw, eye_x, mouth_y, 22 * across, (5 + 24 * pose.mouth) * down, FACE,
+                     round_ends=True)
         image = self._base.copy()
-        small = layer.reduce(SHARP)
+        small = under.reduce(SHARP)
+        image.paste(small, (self._left, 0), small)
+        if morph:
+            ease = morph * morph * (3.0 - 2.0 * morph)
+            mixed = self._round + (target - self._round) * ease
+            edge = np.clip((mixed - 0.5) * CRISP + 0.5, 0.0, 1.0)
+            mask = Image.fromarray((edge * 255).astype(np.uint8), "L")
+            # The shapes are made standing on the floor in the middle: move
+            # this one to where the mascot is.
+            image.paste(self._body, (round(self._left + pose.x - WIDTH / 2),
+                                     round(pose.y - (GROUND - RADIUS))), mask)
+        small = face.reduce(SHARP)
         image.paste(small, (self._left, 0), small)
         return image.convert("RGBA").tobytes()
 
@@ -219,6 +272,9 @@ class Stage:
         self._clock = clock
         self._level = 0.0  # the voice now, fading once it stops
         self._energy = 0.0  # the same, smoothed: drives the bounce
+        self._mood = None  # says which icon the game calls for now, if any
+        self._icon: str | None = None  # the icon it is, or is turning to or from
+        self._morph = 0.0  # 0 the mascot, 1 the icon
         self._painter = Painter()
         self._held: rtc.VideoFrame | None = None
         self._source: rtc.VideoSource | None = None
@@ -242,8 +298,29 @@ class Stage:
         """Move the mascot on by one frame and draw it."""
         self._level = max(self._meter.level(), self._level * FALL)
         self._energy += (self._level - self._energy) * FOLLOW
-        data = self._painter.picture(pose(self._clock(), self._energy, self._level))
+        self._change_shape()
+        data = self._painter.picture(pose(self._clock(), self._energy, self._level),
+                                     self._icon, self._morph)
         return rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA, data)
+
+    def follow(self, mood) -> None:
+        """`mood()` is asked every frame and names the icon (see ICONS) the
+        mascot should be, or None for its own round self."""
+        self._mood = mood
+
+    def _change_shape(self) -> None:
+        try:
+            wanted = self._mood() if self._mood else None
+        except Exception:  # the picture must never trip over the game
+            wanted = None
+        if wanted not in ICONS:
+            wanted = None
+        step = 1.0 / (FPS * MORPH_SECONDS)
+        if wanted is not None and (wanted == self._icon or self._morph == 0.0):
+            self._icon = wanted
+            self._morph = min(1.0, self._morph + step)
+        else:  # back to round first, also on the way from one icon to another
+            self._morph = max(0.0, self._morph - step)
 
     async def _run(self) -> None:
         failures = 0

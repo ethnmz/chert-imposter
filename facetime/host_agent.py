@@ -328,6 +328,8 @@ async def run_call(ctx: JobContext) -> None:
     await ready.wait()  # the host's first line is the greeting, inside Chert's 10 s
 
     game = session.game
+    if stage is not None:  # the mascot turns into a question mark while the group votes
+        stage.follow(lambda: "question" if game.phase is Phase.VOTING else None)
     voice = VoiceCall(voice_session, text=texted(game) if messenger else None)
     pick_pair, questions, story = claude_helpers(claude(), random.Random(), played_pairs())
     recap = None

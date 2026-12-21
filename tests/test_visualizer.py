@@ -327,3 +327,64 @@ async def test_a_tile_that_keeps_failing_steps_aside_for_the_winner_card(monkeyp
         await asyncio.sleep(0.05)
     assert visualizer.stage_of(place) is None  # show_winner now publishes its own track
     await stage.aclose()
+
+
+def tile(painter, moment=1.0, icon=None, morph=0.0):
+    from PIL import Image
+    data = painter.picture(visualizer.pose(moment, 0.0, 0.0), icon, morph)
+    return Image.frombytes("RGBA", (WIDTH, HEIGHT), data).convert("RGB")
+
+
+def test_the_mascot_is_orange():
+    pose = visualizer.pose(1.0, 0.0, 0.0)
+    red, green, blue = tile(visualizer.Painter()).getpixel((round(pose.x), round(pose.y + 20)))
+    assert red > 230 and 90 < green < 160 and blue < 60
+
+
+def test_the_mascot_turns_into_a_question_mark_and_stays_inside_the_square():
+    from PIL import ImageChops
+    painter = visualizer.Painter()
+    side = (WIDTH - HEIGHT) // 2
+    round_self, half, icon = (tile(painter, icon="question", morph=m) for m in (0.0, 0.5, 1.0))
+    assert round_self.tobytes() == tile(painter).tobytes()
+    assert len({round_self.tobytes(), half.tobytes(), icon.tobytes()}) == 3
+    pose = visualizer.pose(1.0, 0.0, 0.0)
+    # The middle of the round body is orange; a question mark is hollow in its hook.
+    assert round_self.getpixel((round(pose.x), round(pose.y - 78)))[0] > 230
+    assert icon.getpixel((round(pose.x), round(pose.y - 78)))[0] < 60
+    for moment in (0.0, 2.6, 7.9):
+        box = ImageChops.difference(tile(painter, moment, "question", 1.0),
+                                    visualizer.backdrop()).getbbox()
+        assert box and box[0] >= side and box[2] <= WIDTH - side and box[1] >= 0
+
+
+def test_an_icon_the_painter_does_not_know_leaves_the_mascot_round():
+    painter = visualizer.Painter()
+    assert tile(painter, icon="spaceship", morph=1.0).tobytes() == tile(painter).tobytes()
+
+
+def test_the_stage_changes_shape_while_the_game_calls_for_an_icon_and_changes_back():
+    clock = Clock()
+    stage = Stage(room(), Meter(clock), clock)
+    wanted = ["question"]
+    stage.follow(lambda: wanted[0])
+    frames = int(visualizer.FPS * visualizer.MORPH_SECONDS)
+    stage.frame()
+    assert 0.0 < stage._morph < 1.0 and stage._icon == "question"
+    for _ in range(frames):
+        stage.frame()
+    assert stage._morph == 1.0
+    wanted[0] = None
+    for _ in range(frames + 1):
+        stage.frame()
+    assert stage._morph == 0.0
+
+
+@pytest.mark.parametrize("mood", [lambda: "spaceship", lambda: 1 / 0])
+def test_a_wrong_or_failing_mood_leaves_the_mascot_round(mood):
+    clock = Clock()
+    stage = Stage(room(), Meter(clock), clock)
+    stage.follow(mood)
+    plain = Stage(room(), Meter(clock), clock)
+    assert bytes(stage.frame().data) == bytes(plain.frame().data)
+    assert stage._morph == 0.0
