@@ -12,6 +12,9 @@ from PIL import ImageFont
 # "Sky": a bright blue stage, an orange mascot, white type.
 EDGE, CENTRE = "#1f55e0", "#3f76f5"  # background: deeper at the edges, lighter in the middle
 BODY, SHINE, FACE = "#ff7a1a", "#ffa35c", "#0d1a4d"  # the mascot, its highlight, its eyes and mouth
+SHADE, BLUSH, TONGUE, GLINT = "#e9650a", "#ff5a4d", "#ff6f86", "#ffffff"  # under its chin; cheeks
+SHADOW = "#1a48c4"  # the soft patch under the floating mascot
+SPARK = "#fff3b8"  # sparkles when it is pleased
 PANEL = (13, 26, 77)  # the name card
 USED = "#7577b8"  # the part of the countdown ring that has run out
 IDLE = "#7ea3fa"  # a dot for someone who has not joined or replied yet

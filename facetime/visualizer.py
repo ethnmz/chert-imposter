@@ -21,8 +21,8 @@ from livekit import rtc
 from livekit.agents.voice import io
 from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
-from facetime.look import (ACCENT, BODY, CENTRE, EDGE, FACE, IDLE, INK, PANEL, SHINE, USED,
-                           font as type_at)
+from facetime.look import (ACCENT, BLUSH, BODY, CENTRE, EDGE, FACE, GLINT, IDLE, INK, PANEL,
+                           SHADE, SHADOW, SHINE, SPARK, TONGUE, USED, font as type_at)
 
 log = logging.getLogger("facetime.visualizer")
 
@@ -42,7 +42,15 @@ MIDDLE = (WIDTH / 2, HEIGHT / 2)
 DRIFT = ((58, 0.43), (22, 1.07))  # floating left and right: (pixels, speed), added together
 RISE = ((48, 0.31), (18, 0.83))  # floating up and down
 WOBBLE = 0.06  # how much it squeezes and stretches while the host talks
-BLINK_EVERY, BLINK_SECONDS = 3.4, 0.16
+BLINK_EVERY, BLINK_SECONDS = 2.8, 0.16  # one blink somewhere in every stretch this long
+GLANCE_EVERY, GLANCE_SECONDS = 1.7, 0.12  # how long the eyes rest on a spot; how fast they dart
+GLANCES = ((0, 0), (0, 0), (0, 0), (-18, 2), (18, 2), (-13, -8), (13, -8), (0, 9))
+SYLLABLE = 0.13  # seconds each mouth shape lasts while talking
+# Mouth shapes for talking, as (width, opening): ah, ee, oo, eh, mm.
+MOUTHS = ((1.0, 1.0), (1.4, 0.5), (0.68, 0.9), (1.2, 0.78), (0.9, 0.3))
+FIDGET_EVERY, FIDGET_SECONDS = 6.5, 1.3  # quiet for a while, it does one small thing
+FIDGETS = ("glance", "squish", "wink", "grin")
+LEAN = 0.3  # how far the face slides the way the mascot is drifting
 MORPH_SECONDS = 0.5  # how long it takes to turn into an icon, or back
 SOFT = 12  # how gooey the change of shape is
 EDGE_PIXELS = 1.2  # width of the smoothed edge of a changing shape
@@ -141,25 +149,94 @@ class Pose:
     eyes: float  # 0 shut to 1 open
     look: tuple[float, float]  # where the eyes point, in pixels from straight ahead
     mouth: float  # 0 closed (a smile) to 1 wide open
+    shape: tuple[float, float] = (1.0, 1.0)  # the talking mouth: (width, opening), see MOUTHS
+    lean: tuple[float, float] = (0.0, 0.0)  # the face slid towards where it is going, in pixels
+    pop: float = 0.0  # 0 to 1: eyes widening on a loud word
+    wink: float = 0.0  # 0 to 1: the right eye closing in a wink
+    grin: float = 0.0  # 0 to 1: the quiet smile growing
+
+
+def _dice(number: float, salt: float = 0.0) -> float:
+    """A fixed, scattered number from 0 to 1 for each whole `number`: the same
+    every time, so the mascot's "random" habits can be tested."""
+    return (math.sin(number * 12.9898 + salt * 78.233) * 43758.5453) % 1.0
+
+
+def _bell(amount: float) -> float:
+    """0 at both ends, 1 in the middle, smooth."""
+    return math.sin(math.pi * min(1.0, max(0.0, amount))) ** 2
+
+
+def _glance(moment: float) -> tuple[float, float]:
+    """Where the eyes rest now: they hold a spot, then dart to the next."""
+    slot = math.floor(moment / GLANCE_EVERY)
+    here = GLANCES[int(_dice(slot, 1.0) * len(GLANCES))]
+    before = GLANCES[int(_dice(slot - 1, 1.0) * len(GLANCES))]
+    moved = _ease((moment - slot * GLANCE_EVERY) / GLANCE_SECONDS)
+    return (before[0] + (here[0] - before[0]) * moved, before[1] + (here[1] - before[1]) * moved)
+
+
+def _blink(moment: float) -> float:
+    """How open the eyes are. One blink at a different point in each stretch,
+    and now and then a second straight after it."""
+    slot = math.floor(moment / BLINK_EVERY)
+    since = moment - slot * BLINK_EVERY - _dice(slot, 2.0) * (BLINK_EVERY - 4 * BLINK_SECONDS)
+    if _dice(slot, 3.0) < 0.3 and since > 2 * BLINK_SECONDS:
+        since -= 2.4 * BLINK_SECONDS  # the second of a double blink
+    return abs(1.0 - since / BLINK_SECONDS) if 0.0 <= since < 2 * BLINK_SECONDS else 1.0
+
+
+def _mouth_shape(moment: float) -> tuple[float, float]:
+    """The talking mouth's shape now: a new one each syllable, eased between."""
+    slot = math.floor(moment / SYLLABLE)
+    here = MOUTHS[int(_dice(slot, 4.0) * len(MOUTHS))]
+    before = MOUTHS[int(_dice(slot - 1, 4.0) * len(MOUTHS))]
+    moved = _ease((moment - slot * SYLLABLE) / (SYLLABLE * 0.6))
+    return (before[0] + (here[0] - before[0]) * moved, before[1] + (here[1] - before[1]) * moved)
+
+
+def fidget(moment: float) -> tuple[str, float]:
+    """The small thing the quiet mascot is doing now, and how far into it
+    (0 to 1 and back to 0). ("", 0.0) between them."""
+    slot = math.floor(moment / FIDGET_EVERY)
+    since = moment - slot * FIDGET_EVERY - 2.0
+    if not 0.0 <= since < FIDGET_SECONDS:
+        return "", 0.0
+    # Each one once before any comes round again, in an order that keeps changing.
+    turn = slot * 3 + int(_dice(slot // len(FIDGETS), 5.0) * len(FIDGETS))
+    return FIDGETS[turn % len(FIDGETS)], since / FIDGET_SECONDS
 
 
 def pose(moment: float, energy: float, level: float) -> Pose:
     """The mascot at `moment` seconds. It floats slowly around the square all
-    the time, breathing, looking about and blinking. `energy` (0 to 1) follows
-    the voice slowly and makes it wobble; `level` (0 to 1) is the voice right
-    now and opens the mouth."""
+    the time, breathing, blinking, glancing about and, now and then, fidgeting.
+    `energy` (0 to 1) follows the voice slowly and makes it wobble; `level`
+    (0 to 1) is the voice right now and works the mouth."""
+    quiet = 1.0 - min(1.0, max(0.0, energy))
+    doing, through = fidget(moment)
+    doing = doing if quiet > 0.95 else ""
     breath = 0.02 * math.sin(moment * 2.4)
-    tall = RADIUS * (1.0 + breath + WOBBLE * energy * math.sin(moment * 11.0))
+    squish = -0.07 * math.sin(4 * math.pi * through) * (1 - through) if doing == "squish" else 0.0
+    tall = RADIUS * (1.0 + breath + squish + WOBBLE * energy * math.sin(moment * 11.0))
     wide = RADIUS * RADIUS / tall  # squeezed it gets wider: same amount of mascot
     x = MIDDLE[0] + sum(far * math.sin(moment * speed) for far, speed in DRIFT)
     y = MIDDLE[1] + sum(far * math.sin(moment * speed + 1.3) for far, speed in RISE)
-    blink = (moment % BLINK_EVERY) / BLINK_SECONDS
+    going = (sum(far * speed * math.cos(moment * speed) for far, speed in DRIFT),
+             sum(far * speed * math.cos(moment * speed + 1.3) for far, speed in RISE))
+    look = _glance(moment)
+    if doing == "glance":  # a slow look left, then right
+        look = (22 * math.sin(2 * math.pi * through), 0.0)
+    level = min(1.0, max(0.0, level))
     return Pose(
         x=x, y=y, wide=wide, tall=tall,
-        eyes=abs(1.0 - blink) if blink < 2.0 else 1.0,
-        look=(16 * (1 - energy) * math.sin(moment * 0.7),
-              7 * (1 - energy) * math.sin(moment * 0.45 + 1.0)),
-        mouth=min(1.0, max(0.0, level)))
+        eyes=_blink(moment),
+        look=(look[0] * quiet, look[1] * quiet),
+        mouth=level,
+        shape=_mouth_shape(moment),
+        lean=(max(-14.0, min(14.0, going[0] * LEAN)), max(-10.0, min(10.0, going[1] * LEAN))),
+        pop=min(1.0, max(0.0, (level - 0.7) / 0.3)),
+        wink=_bell(through) if doing == "wink" else 0.0,
+        grin=_bell(through) if doing == "grin" else 0.0)
 
 
 def backdrop() -> Image.Image:
@@ -187,14 +264,16 @@ class Scene:
 
 
 # Expressions. `eyes` scales both eyes, `left` and `right` one each; `mouth` is
-# what the mouth does while the host is quiet (talking always opens it).
+# what the mouth does while the host is quiet (talking always opens it). `brows`
+# gives each eyebrow as (inner end, outer end, lift) in pixels, up being minus.
 FACES = {
     "plain": {},
     "listening": {"eyes": 1.25},
-    "suspicious": {"left": 0.45, "right": 0.8, "mouth": "flat"},
-    "happy": {"arcs": True, "mouth": "grin"},
-    "sad": {"mouth": "frown", "down": 9},
-    "surprised": {"eyes": 1.3, "mouth": "o"},
+    "suspicious": {"left": 0.45, "right": 0.8, "mouth": "flat",
+                   "brows": {"left": (0, 0, -9), "right": (-3, -11, 5)}},
+    "happy": {"arcs": True, "mouth": "grin", "cheeks": True},
+    "sad": {"mouth": "frown", "down": 9, "brows": {"left": (-9, 5, 0), "right": (-9, 5, 0)}},
+    "surprised": {"eyes": 1.3, "mouth": "o", "brows": {"left": (0, 0, 9), "right": (0, 0, 9)}},
 }
 
 
@@ -336,14 +415,16 @@ class Painter:
 
     def picture(self, pose: Pose, icon: str | None = None, morph: float = 0.0, *,
                 scene: Scene | None = None, card: tuple[str, str] | None = None,
-                tuck: float = 0.0, grow: float = 1.0, base: Image.Image | None = None) -> bytes:
+                tuck: float = 0.0, grow: float = 1.0, base: Image.Image | None = None,
+                tilt: float = 0.0, sparkle: float | None = None) -> bytes:
         """RGBA bytes of the tile with the mascot in `pose`.
 
         `morph` from 0 to 1 turns its body into `icon` (a name in ICONS); an
         unknown icon is ignored. `tuck` from 0 to 1 shrinks it into the corner
         and brings up `card`, a (name, label) pair. `grow` scales it (the pop-in
         at the start). `scene` gives its face, dots and countdown. `base`
-        replaces the background (the winner card).
+        replaces the background (the winner card). `tilt` turns an icon by that
+        many degrees. `sparkle`, a time in seconds, puts twinkling stars round it.
         """
         scene = scene or Scene()
         target = self._icons.get(icon)
@@ -384,8 +465,23 @@ class Painter:
                 colour = ImageColor.getrgb(BODY if index < done else IDLE)
                 oval(MIDDLE[0] + (index - (total - 1) / 2) * 40, HEIGHT - 26, 12, 12,
                      colour + (int(255 * morph),))
+        soft = ImageColor.getrgb(SHADOW) + (int(120 * (1.0 - 0.6 * tucked)),)
+        oval(x + 6 * scale, y + tall * 1.14, wide * 0.62, tall * 0.085, soft)  # it floats
+        if sparkle is not None:
+            for index in range(5):  # stars that swell and fade in turn
+                turn = (sparkle * 0.8 + index / 5) % 1.0
+                reach = _bell(turn) * 15 * scale
+                angle = index * 2 * math.pi / 5 + 0.6
+                sx, sy = x + math.cos(angle) * wide * 1.42, y + math.sin(angle) * tall * 1.3
+                if reach > 1.0:
+                    draw.polygon([((px - self._left) * SHARP, py * SHARP) for px, py in (
+                        (sx, sy - reach), (sx + reach * 0.28, sy - reach * 0.28), (sx + reach, sy),
+                        (sx + reach * 0.28, sy + reach * 0.28), (sx, sy + reach),
+                        (sx - reach * 0.28, sy + reach * 0.28), (sx - reach, sy),
+                        (sx - reach * 0.28, sy - reach * 0.28))], fill=SPARK)
         if not morph:
-            oval(x, y, wide, tall, BODY)
+            oval(x, y, wide, tall, SHADE)  # a darker rim under the chin
+            oval(x, y - tall * 0.045, wide * 0.985, tall * 0.955, BODY)
             oval(x - 46 * across, y - 62 * down, 30 * across, 17 * down, SHINE)
         small = layer.reduce(SHARP)
         image.paste(small, (self._left, 0), small)
@@ -398,6 +494,8 @@ class Painter:
             slope = np.maximum(np.hypot(down_slope, across_slope), 1e-3)
             edge = np.clip((mixed - 0.5) / (slope * EDGE_PIXELS) + 0.5, 0.0, 1.0)
             mask = Image.fromarray((edge * 255).astype(np.uint8), "L")
+            if tilt:
+                mask = mask.rotate(tilt, Image.BILINEAR)
             size = max(1, round(HEIGHT * scale))
             if size != HEIGHT:
                 mask = mask.resize((size, size), Image.BILINEAR)
@@ -422,37 +520,75 @@ class Painter:
         look = FACES.get(scene.face, {})
         size = scale * (RADIUS / 118) * max(0.0, 1.0 - morph / FACE_GONE)  # the face shrinks away
         if size > 0.02:
-            across, down = across * size / (scale * RADIUS / 118), down * size / (scale * RADIUS / 118)
-            glance = (pose.look[0] * size, (pose.look[1] + look.get("down", 0)) * size)
-            eye_x, eye_y = x + glance[0], y - 14 * down + glance[1]
+            unit = scale * RADIUS / 118
+            across, down = across * size / unit, down * size / unit
+            thick = max(1, round(7 * size * SHARP))
+
+            def line(points, width):
+                points = [((px - self._left) * SHARP, py * SHARP) for px, py in points]
+                draw.line(points, fill=FACE, width=width, joint="curve")
+                for px, py in points:
+                    draw.ellipse((px - width / 2, py - width / 2, px + width / 2, py + width / 2),
+                                 fill=FACE)
+
+            face_x = x + (pose.look[0] + pose.lean[0]) * size
+            drop = (pose.look[1] + pose.lean[1] + look.get("down", 0)) * size
+            eye_y = y - 14 * down + drop
             for sign, one in ((-1, "left"), (1, "right")):
-                centre = eye_x + sign * 38 * across
-                if look.get("arcs"):  # eyes shut in a smile
+                centre = face_x + sign * 38 * across
+                winking = one == "right" and pose.wink > 0.5
+                if look.get("arcs") or winking:  # an eye shut in a smile
                     draw.arc(box(centre, eye_y + 8 * down, 19 * across, 22 * down), 200, 340,
                              fill=FACE, width=max(1, round(9 * size * SHARP)))
-                    continue
-                open_ = pose.eyes * look.get("eyes", 1.0) * look.get(one, 1.0)
-                oval(centre, eye_y, 13 * across, max(3.0 * size, 30 * down * open_), FACE,
-                     round_ends=True)
-            mouth_y = y + 52 * down + glance[1] / 2
+                else:
+                    wide_open = pose.eyes * look.get("eyes", 1.0) * look.get(one, 1.0)
+                    wide_open *= 1.0 + 0.22 * pose.pop
+                    if one == "right":
+                        wide_open *= 1.0 - pose.wink
+                    half = max(3.0 * size, 30 * down * wide_open)
+                    oval(centre, eye_y, 13 * across, half, FACE, round_ends=True)
+                    if half > 15 * size:  # a point of light: the eye is wet, not painted on
+                        oval(centre + 4 * across, eye_y - half * 0.48, 4.6 * size, 4.6 * size,
+                             GLINT)
+                brow = look.get("brows", {}).get(one)
+                if brow:
+                    inner, outer, lift = brow
+                    top = eye_y - (47 + lift) * down
+                    line([(centre - sign * 15 * across, top + inner * down),
+                          (centre + sign * 17 * across, top + outer * down)],
+                         max(1, round(8 * size * SHARP)))
+            if look.get("cheeks"):
+                rosy = ImageColor.getrgb(BLUSH) + (120,)
+                for sign in (-1, 1):
+                    oval(face_x + sign * 66 * across, y + 26 * down + drop, 15 * across, 9 * down,
+                         rosy)
+            mouth_y = y + 52 * down + drop / 2
             mouth = look.get("mouth", "smile")
-            thick = max(1, round(7 * size * SHARP))
-            if pose.mouth >= 0.08:  # talking
-                oval(eye_x, mouth_y, 22 * across, (5 + 24 * pose.mouth) * down, FACE,
-                     round_ends=True)
+            if pose.mouth >= 0.08:  # talking: a new shape each syllable
+                half_wide = 22 * across * pose.shape[0]
+                half_tall = (5 + 24 * pose.mouth * pose.shape[1]) * down
+                oval(face_x, mouth_y, half_wide, half_tall, FACE, round_ends=True)
+                if half_tall > 15 * size:  # open wide: the tongue shows
+                    oval(face_x, mouth_y + half_tall * 0.5, half_wide * 0.55, half_tall * 0.36,
+                         TONGUE)
+                elif pose.shape[0] > 1.2 and half_tall > 8 * size:  # "ee": teeth
+                    oval(face_x, mouth_y - half_tall * 0.42, half_wide * 0.72, half_tall * 0.3,
+                         GLINT, round_ends=True)
             elif mouth == "flat":
-                oval(eye_x, mouth_y, 20 * across, 4 * down, FACE, round_ends=True)
+                oval(face_x, mouth_y, 20 * across, 4 * down, FACE, round_ends=True)
             elif mouth == "o":
-                oval(eye_x, mouth_y, 13 * across, 16 * down, FACE)
-            elif mouth == "grin":
-                draw.pieslice(box(eye_x, mouth_y - 12 * size, 30 * size, 30 * size), 0, 180,
-                              fill=FACE)
+                oval(face_x, mouth_y, 13 * across, 16 * down, FACE)
+            elif mouth == "grin" or pose.grin > 0.55:
+                reach = 30 * size * (1.0 if mouth == "grin" else 0.85)
+                draw.pieslice(box(face_x, mouth_y - 12 * size, reach, reach), 0, 180, fill=FACE)
+                oval(face_x, mouth_y + reach * 0.42, reach * 0.5, reach * 0.24, TONGUE)
             elif mouth == "frown":
-                draw.arc(box(eye_x, mouth_y + 14 * size, 24 * size, 17 * size), 205, 335,
+                draw.arc(box(face_x, mouth_y + 14 * size, 24 * size, 17 * size), 205, 335,
                          fill=FACE, width=thick)
-            else:  # a small smile
-                draw.arc(box(eye_x, mouth_y - 9 * size, 24 * size, 17 * size), 25, 155,
-                         fill=FACE, width=thick)
+            else:  # a small smile, wider as it grows into a grin
+                broad = 1.0 + 0.5 * pose.grin
+                draw.arc(box(face_x, mouth_y - 9 * size, 24 * size * broad, 17 * size * broad),
+                         25, 155, fill=FACE, width=thick)
         small = layer.reduce(SHARP)
         image.paste(small, (self._left, 0), small)
         return image.convert("RGBA").tobytes()
@@ -510,8 +646,12 @@ class Stage:
         if scene.face == "listening":  # all attention: it stops looking about
             now = replace(now, look=(0.0, 0.0))
         pop = self._grow + 0.35 * math.sin(math.pi * self._grow) * (1 - self._grow)  # overshoots
+        # An icon swells as it forms, sways a little, and pulses with the voice.
+        pop *= 1.0 + 0.1 * math.sin(math.pi * self._morph) + 0.05 * self._level * self._morph
+        tilt = 4.0 * math.sin(moment * 1.7) * self._morph
         data = self._painter.picture(now, self._icon, self._morph, scene=scene, card=self._card,
-                                     tuck=self._tuck, grow=pop, base=self._backdrop)
+                                     tuck=self._tuck, grow=pop, base=self._backdrop, tilt=tilt,
+                                     sparkle=moment if scene.hop else None)
         return rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA, data)
 
     def follow(self, mood) -> None:

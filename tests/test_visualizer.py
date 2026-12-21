@@ -525,3 +525,108 @@ def test_the_stage_tucks_the_mascot_away_for_a_name_and_swaps_names_in_place():
     for _ in range(visualizer.FPS):
         stage.frame()
     assert stage._tuck == 0.0 and stage._card is None
+
+
+# ---- the little things that make it look alive -------------------------------
+
+def test_the_eyes_rest_on_a_spot_then_dart_to_the_next():
+    quiet = [visualizer.pose(moment, 0.0, 0.0) for moment in moments(40.0)]
+    resting = sum(1 for a, b in zip(quiet, quiet[1:]) if a.look == b.look)
+    assert resting > len(quiet) * 0.6  # mostly still, not sliding about
+    assert len({pose.look for pose in quiet}) > 4  # yet it looks at several places
+
+
+def test_blinks_come_at_uneven_times_and_sometimes_in_pairs():
+    step = 0.01
+    opens = [visualizer.pose(index * step, 0.0, 0.0).eyes for index in range(12000)]
+    starts = [index * step for index in range(1, len(opens))
+              if opens[index] < 1.0 and opens[index - 1] == 1.0]
+    gaps = [round(b - a, 2) for a, b in zip(starts, starts[1:])]
+    assert len(starts) > 30 and len(set(gaps)) > 10
+    assert any(gap < 0.6 for gap in gaps)  # a double blink
+    assert all(0.0 <= value <= 1.0 for value in opens)
+
+
+def test_the_talking_mouth_changes_shape_from_syllable_to_syllable():
+    shapes = [visualizer.pose(moment, 1.0, 0.8).shape for moment in moments(6.0)]
+    assert {round(wide, 1) for wide, _ in shapes} >= {0.7, 1.0, 1.4}
+    for (a_wide, a_open), (b_wide, b_open) in zip(shapes, shapes[1:]):  # eased, never a jump
+        assert abs(a_wide - b_wide) < 0.2 and abs(a_open - b_open) < 0.2
+    for wide, opening in visualizer.MOUTHS:
+        assert 0.5 <= wide <= 1.5 and 0.2 <= opening <= 1.0
+
+
+def test_a_loud_word_widens_the_eyes():
+    assert visualizer.pose(1.0, 1.0, 0.5).pop == 0.0
+    assert visualizer.pose(1.0, 1.0, 1.0).pop == 1.0
+    painter = visualizer.Painter()
+    from dataclasses import replace
+    calm = painter.picture(replace(STILL, mouth=0.9))
+    loud = painter.picture(replace(STILL, mouth=0.9, pop=1.0))
+    assert calm != loud
+
+
+def test_the_face_slides_the_way_the_mascot_is_drifting():
+    for moment in moments(30.0, 0.25):
+        before, after = visualizer.pose(moment, 0.0, 0.0), visualizer.pose(moment + 0.01, 0.0, 0.0)
+        now = visualizer.pose(moment, 0.0, 0.0)
+        if abs(after.x - before.x) > 0.1:
+            assert (after.x - before.x) * now.lean[0] > 0
+        assert abs(now.lean[0]) <= 14 and abs(now.lean[1]) <= 10
+
+
+def test_the_quiet_mascot_fidgets_in_turn_and_never_while_the_host_talks():
+    seen = []
+    for moment in moments(visualizer.FIDGET_EVERY * 8, 0.05):
+        doing, through = visualizer.fidget(moment)
+        assert 0.0 <= through < 1.0
+        if doing and (not seen or seen[-1] != doing):
+            seen.append(doing)
+    assert set(seen[:4]) == set(visualizer.FIDGETS)  # each one before any repeats
+    quiet = [visualizer.pose(moment, 0.0, 0.0) for moment in moments(60.0, 0.05)]
+    assert max(pose.wink for pose in quiet) > 0.9 and max(pose.grin for pose in quiet) > 0.9
+    assert max(abs(pose.look[0]) for pose in quiet) > 20  # the slow look left and right
+    loud = [visualizer.pose(moment, 1.0, 0.8) for moment in moments(60.0, 0.05)]
+    assert all(pose.wink == 0.0 and pose.grin == 0.0 for pose in loud)
+
+
+def test_a_wink_a_grin_and_each_mouth_shape_are_all_drawn_differently():
+    from dataclasses import replace
+    painter = visualizer.Painter()
+    pictures = [painter.picture(STILL), painter.picture(replace(STILL, wink=1.0)),
+                painter.picture(replace(STILL, grin=1.0))]
+    pictures += [painter.picture(replace(STILL, mouth=0.9, shape=shape))
+                 for shape in visualizer.MOUTHS]
+    assert len(set(pictures)) == len(pictures)
+
+
+def test_sparkles_and_a_tilted_icon_stay_inside_the_square():
+    from PIL import Image, ImageChops
+    painter = visualizer.Painter()
+    side = (WIDTH - HEIGHT) // 2
+    plain = painter.picture(STILL, scene=visualizer.Scene(face="happy"))
+    for moment in (0.0, 0.3, 0.7, 1.1):
+        data = painter.picture(STILL, scene=visualizer.Scene(face="happy"), sparkle=moment)
+        assert data != plain
+        tile = Image.frombytes("RGBA", (WIDTH, HEIGHT), data).convert("RGB")
+        box = ImageChops.difference(tile, visualizer.backdrop()).getbbox()
+        assert box[0] >= side and box[2] <= WIDTH - side
+    straight = painter.picture(STILL, "question", 1.0)
+    assert painter.picture(STILL, "question", 1.0, tilt=4.0) != straight
+
+
+def test_the_icon_sways_and_swells_only_while_it_is_an_icon():
+    clock = Clock()
+    stage = Stage(room(), Meter(clock), clock)
+    calls = []
+    real = stage._painter.picture
+    stage._painter.picture = lambda *args, **kwargs: calls.append(kwargs) or real(*args, **kwargs)
+    for _ in range(visualizer.FPS):
+        clock.now += 1 / visualizer.FPS
+        stage.frame()
+    assert calls[-1]["tilt"] == 0.0 and calls[-1]["grow"] == pytest.approx(1.0)
+    stage.follow(lambda: "question")
+    for _ in range(visualizer.FPS * 2):
+        clock.now += 1 / visualizer.FPS
+        stage.frame()
+    assert any(abs(call["tilt"]) > 1.0 for call in calls[-visualizer.FPS:])
