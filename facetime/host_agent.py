@@ -294,7 +294,7 @@ async def run_call(ctx: JobContext) -> None:
     ready = asyncio.Event()
     stop_waiting = greet_on_bridge_ready(ctx.room, ready.set)
 
-    # The host's FaceTime tile: a mascot that bounces with its voice. Decoration only, so
+    # The host's FaceTime tile: a mascot that floats and talks with its voice. Decoration only, so
     # a failure is logged inside `visualizer.start` and the call goes on.
     stage = await visualizer.start(ctx.room, voice_session)
     if stage is not None:

@@ -1,4 +1,5 @@
 import asyncio
+import math
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
 
@@ -128,20 +129,26 @@ def moments(seconds=12.0, step=0.01):
     return [index * step for index in range(int(seconds / step))]
 
 
-def test_the_mascot_rests_on_the_floor_when_quiet_and_jumps_when_the_host_talks():
+def test_the_mascot_floats_around_whether_or_not_the_host_talks():
+    for energy in (0.0, 1.0):
+        poses = [visualizer.pose(moment, energy, energy) for moment in moments(60.0, 0.05)]
+        xs, ys = [pose.x for pose in poses], [pose.y for pose in poses]
+        assert max(xs) - min(xs) > 100 and max(ys) - min(ys) > 80
+
+
+def test_the_mascot_moves_smoothly_from_frame_to_frame():
+    step = 1 / visualizer.FPS
+    for index in range(60 * visualizer.FPS):
+        a, b = visualizer.pose(index * step, 1.0, 1.0), visualizer.pose((index + 1) * step, 1.0, 1.0)
+        assert math.hypot(b.x - a.x, b.y - a.y) < 4  # floating, never jumping
+
+
+def test_the_mascot_wobbles_only_while_the_host_talks_and_keeps_its_size():
     quiet = [visualizer.pose(moment, 0.0, 0.0) for moment in moments()]
     loud = [visualizer.pose(moment, 1.0, 1.0) for moment in moments()]
-    assert all(pose.lift == 0.0 and pose.mouth == 0.0 for pose in quiet)
-    assert max(pose.lift for pose in loud) > 0.95
-    assert min(pose.lift for pose in loud) < 0.05  # it lands between jumps
-    assert all(pose.mouth == 1.0 for pose in loud)
-
-
-def test_the_mascot_squashes_on_landing_and_stretches_in_the_air():
-    loud = [visualizer.pose(moment, 1.0, 1.0) for moment in moments()]
-    landing = min(loud, key=lambda pose: pose.lift)
-    flying = max(loud, key=lambda pose: pose.lift)
-    assert landing.wide > landing.tall and flying.tall > flying.wide
+    spread = lambda poses: max(p.tall for p in poses) - min(p.tall for p in poses)
+    assert spread(loud) > 2 * spread(quiet)
+    assert all(pose.mouth == 0.0 for pose in quiet) and all(pose.mouth == 1.0 for pose in loud)
     for pose in loud:  # flatter means wider: it never grows or shrinks
         assert pose.wide * pose.tall == pytest.approx(visualizer.RADIUS ** 2)
 

@@ -1,4 +1,4 @@
-"""The host's FaceTime video tile: a round mascot that bounces as the host talks.
+"""The host's FaceTime video tile: a round mascot that floats about and talks with the host.
 
 On a FaceTime Video call the host would otherwise show the line's default
 picture until the winner card. `start` publishes one camera track for the whole
@@ -24,26 +24,27 @@ from PIL import Image, ImageColor, ImageDraw, ImageFilter
 log = logging.getLogger("facetime.visualizer")
 
 WIDTH, HEIGHT = 960, 540  # same as the winner card, which shares this track
-FPS = 20
+FPS = 30
 CHUNK_SECONDS = 0.02
 FLOOR_DB, CEILING_DB = -50.0, -8.0
 PUBLISH_SECONDS = 2.0  # longest the tile may hold up the greeting
 UNPUBLISH_SECONDS = 1.0
 GIVE_UP_FRAMES = FPS * 5  # failed frames in a row before the tile stops trying
-FALL = 0.86  # how much of the voice level survives each frame once the voice drops
-FOLLOW = 0.3  # how fast the bounce catches up with the voice, per frame
+FALL = 0.9  # how much of the voice level survives each frame once the voice drops
+FOLLOW = 0.2  # how fast the wobble catches up with the voice, per frame
 EDGE, CENTRE = "#05060d", "#141a33"  # background: near-black, lighter in the middle
 
 # The mascot. A stand-in until the real one is drawn: change the look here.
-BODY, SHINE, FACE, FLOOR = "#ff7a1a", "#ffa35c", "#161a2e", "#232a52"
+BODY, SHINE, FACE = "#ff7a1a", "#ffa35c", "#161a2e"
 RADIUS = 150
-GROUND = 438  # y of the floor it lands on
-HOP, HOPS_PER_SECOND = 96, 2.1  # highest jump in pixels, and how often
-SQUASH, STRETCH = 0.16, 0.07  # flattening on landing, lengthening in the air
-WANDER, SWAY = 34, 22  # slow drift left and right; extra swing while talking
+MIDDLE = (WIDTH / 2, HEIGHT / 2)
+DRIFT = ((58, 0.43), (22, 1.07))  # floating left and right: (pixels, speed), added together
+RISE = ((48, 0.31), (18, 0.83))  # floating up and down
+WOBBLE = 0.06  # how much it squeezes and stretches while the host talks
 BLINK_EVERY, BLINK_SECONDS = 3.4, 0.16
 MORPH_SECONDS = 0.5  # how long it takes to turn into an icon, or back
-SOFT, CRISP = 16, 24  # how gooey the change of shape is; how sharp its edge is drawn
+SOFT = 16  # how gooey the change of shape is
+EDGE_PIXELS = 1.2  # width of the smoothed edge of a changing shape
 FACE_GONE = 0.4  # how far into the change the face has shrunk away
 SHARP = 2  # the mascot is drawn this many times larger, then shrunk, for smooth edges
 
@@ -132,25 +133,24 @@ class Pose:
     y: float
     wide: float  # half its width
     tall: float  # half its height
-    lift: float  # 0 on the floor to 1 at the top of the highest jump
     eyes: float  # 0 shut to 1 open
     look: tuple[float, float]  # where the eyes point, in pixels from straight ahead
     mouth: float  # 0 closed (a smile) to 1 wide open
 
 
 def pose(moment: float, energy: float, level: float) -> Pose:
-    """The mascot at `moment` seconds. `energy` (0 to 1) is how hard it bounces
-    and follows the voice slowly; `level` (0 to 1) is the voice right now and
-    opens the mouth. Quiet, it breathes, drifts, looks around and blinks."""
-    arc = math.sin(math.pi * ((moment * HOPS_PER_SECOND) % 1.0))  # 0 on the floor, 1 mid-air
+    """The mascot at `moment` seconds. It floats slowly around the square all
+    the time, breathing, looking about and blinking. `energy` (0 to 1) follows
+    the voice slowly and makes it wobble; `level` (0 to 1) is the voice right
+    now and opens the mouth."""
     breath = 0.02 * math.sin(moment * 2.4)
-    tall = RADIUS * (1.0 + breath + energy * (STRETCH * arc - SQUASH * (1.0 - arc) ** 3))
-    wide = RADIUS * RADIUS / tall  # squashed flat it gets wider: same amount of mascot
-    height = HOP * energy * arc
+    tall = RADIUS * (1.0 + breath + WOBBLE * energy * math.sin(moment * 11.0))
+    wide = RADIUS * RADIUS / tall  # squeezed it gets wider: same amount of mascot
+    x = MIDDLE[0] + sum(far * math.sin(moment * speed) for far, speed in DRIFT)
+    y = MIDDLE[1] + sum(far * math.sin(moment * speed + 1.3) for far, speed in RISE)
     blink = (moment % BLINK_EVERY) / BLINK_SECONDS
     return Pose(
-        x=WIDTH / 2 + WANDER * math.sin(moment * 0.6) + SWAY * energy * math.sin(moment * 2.9),
-        y=GROUND - height - tall, wide=wide, tall=tall, lift=height / HOP,
+        x=x, y=y, wide=wide, tall=tall,
         eyes=abs(1.0 - blink) if blink < 2.0 else 1.0,
         look=(16 * (1 - energy) * math.sin(moment * 0.7),
               7 * (1 - energy) * math.sin(moment * 0.45 + 1.0)),
@@ -189,7 +189,7 @@ def _field(drawing) -> np.ndarray:
     """A shape as soft-edged numbers from 0 (outside) to 1 (inside). Mixing two
     of these and cutting at one half gives a shape part-way between them."""
     mask = Image.new("L", (HEIGHT, HEIGHT), 0)
-    drawing(ImageDraw.Draw(mask), HEIGHT / 2, GROUND - RADIUS)
+    drawing(ImageDraw.Draw(mask), HEIGHT / 2, HEIGHT / 2)
     return np.asarray(mask.filter(ImageFilter.GaussianBlur(SOFT)), dtype=np.float32) / 255.0
 
 
@@ -225,8 +225,6 @@ class Painter:
 
         draw = ImageDraw.Draw(under)
         across, down = pose.wide / 118, pose.tall / 118  # the face squashes with the body
-        near = 1.0 - 0.45 * pose.lift  # the patch of floor shrinks as it jumps
-        oval(draw, pose.x, GROUND + 8, RADIUS * 0.95 * near, 16 * near, FLOOR)
         if not morph:
             oval(draw, pose.x, pose.y, pose.wide, pose.tall, BODY)
             oval(draw, pose.x - 46 * across, pose.y - 62 * down, 30 * across, 17 * down, SHINE)
@@ -252,12 +250,15 @@ class Painter:
         if morph:
             ease = morph * morph * (3.0 - 2.0 * morph)
             mixed = self._round + (target - self._round) * ease
-            edge = np.clip((mixed - 0.5) * CRISP + 0.5, 0.0, 1.0)
+            # Part-way shapes slope gently in places, which would draw a
+            # blurred edge: dividing by the slope keeps the edge one width.
+            down_slope, across_slope = np.gradient(mixed)
+            slope = np.maximum(np.hypot(down_slope, across_slope), 1e-3)
+            edge = np.clip((mixed - 0.5) / (slope * EDGE_PIXELS) + 0.5, 0.0, 1.0)
             mask = Image.fromarray((edge * 255).astype(np.uint8), "L")
-            # The shapes are made standing on the floor in the middle: move
-            # this one to where the mascot is.
-            image.paste(self._body, (round(self._left + pose.x - WIDTH / 2),
-                                     round(pose.y - (GROUND - RADIUS))), mask)
+            # The shapes are made in the middle: move this one to the mascot.
+            image.paste(self._body, (round(self._left + pose.x - MIDDLE[0]),
+                                     round(pose.y - MIDDLE[1])), mask)
         small = face.reduce(SHARP)
         image.paste(small, (self._left, 0), small)
         return image.convert("RGBA").tobytes()
@@ -271,7 +272,7 @@ class Stage:
         self._meter = meter
         self._clock = clock
         self._level = 0.0  # the voice now, fading once it stops
-        self._energy = 0.0  # the same, smoothed: drives the bounce
+        self._energy = 0.0  # the same, smoothed: drives the wobble
         self._mood = None  # says which icon the game calls for now, if any
         self._icon: str | None = None  # the icon it is, or is turning to or from
         self._morph = 0.0  # 0 the mascot, 1 the icon
