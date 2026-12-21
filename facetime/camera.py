@@ -44,6 +44,14 @@ def headline(draw, caption, biggest=HEADLINE):
 
 
 def card(result):
+    """The winner card as a video frame."""
+    image = card_image(result)
+    return rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA, image.convert("RGBA").tobytes())
+
+
+def card_image(result, foot=0):
+    """The winner card as a picture. `foot` pixels along the bottom are left
+    empty (for the mascot, when the card is shown on the host's tile)."""
     from facetime.visualizer import backdrop
 
     image = backdrop()
@@ -65,13 +73,13 @@ def card(result):
         lines = first + rest
         heights = [font.size * 1.12 for _, font, _, _ in lines]
         tall = sum(heights) + sum(gap for *_, gap in lines[:-1])
-        if tall <= TALLEST:
+        if tall <= TALLEST - foot:
             break
-    y = (HEIGHT - tall) / 2
+    y = (HEIGHT - foot - tall) / 2
     for (text, font, colour, gap), height in zip(lines, heights):
         draw.text((WIDTH / 2, y + height / 2), text, font=font, anchor="mm", fill=colour)
         y += height + gap
-    return rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA, image.convert("RGBA").tobytes())
+    return image
 
 
 WINNER_SECONDS = 10
@@ -80,11 +88,17 @@ WINNER_SECONDS = 10
 async def show_winner(room, result):
     from facetime.visualizer import stage_of
 
-    frame = await asyncio.to_thread(card, result)
     stage = stage_of(room)
     if stage is not None:  # the host's tile is already on camera: show the card there
-        await stage.hold(frame, WINNER_SECONDS)
+        from facetime.visualizer import CORNER_ROOM, Scene
+        from game import Outcome
+
+        image = await asyncio.to_thread(card_image, result, CORNER_ROOM)
+        won = result.outcome in (Outcome.CREW_WINS, Outcome.IMPOSTOR_WINS)
+        mood = Scene(face="happy", hop=True) if won else Scene(face="sad")
+        await stage.hold_card(image, WINNER_SECONDS, mood)
         return
+    frame = await asyncio.to_thread(card, result)
     source = rtc.VideoSource(frame.width, frame.height)
     track = rtc.LocalVideoTrack.create_video_track("winner", source)
     options = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_CAMERA)

@@ -215,25 +215,52 @@ async def test_the_stage_publishes_one_camera_track_and_cleans_up(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_winner_card_is_shown_on_the_stage_then_the_bars_come_back(monkeypatch):
+async def test_the_winner_card_is_shown_on_the_stage_then_the_mascot_comes_back(monkeypatch):
+    import game
+    from PIL import Image
     source = MagicMock()
     source.aclose = AsyncMock()
     monkeypatch.setattr(visualizer.rtc, "VideoSource", MagicMock(return_value=source))
     monkeypatch.setattr(visualizer.rtc.LocalVideoTrack, "create_video_track", MagicMock())
     monkeypatch.setattr(camera, "WINNER_SECONDS", 0.25)
-    monkeypatch.setattr(camera, "card", lambda result: "the card")
+    red = Image.new("RGB", (WIDTH, HEIGHT), "#ff0000")
+    monkeypatch.setattr(camera, "card_image", lambda result, foot=0: red)
     place = room()
     stage = Stage(place, Meter())
     await stage.open()
+
+    def corner_pixel():
+        frame = source.capture_frame.call_args.args[0]
+        return Image.frombytes("RGBA", (WIDTH, HEIGHT), bytes(frame.data)).getpixel((5, 5))[:3]
     try:
-        await camera.show_winner(place, NS())
-        shown = [call.args[0] for call in source.capture_frame.call_args_list]
-        assert "the card" in shown
+        await camera.show_winner(place, NS(outcome=game.Outcome.CREW_WINS))
+        assert corner_pixel() == (255, 0, 0)  # the card was on screen to the end
+        assert stage._scene.face == "happy" and stage._tuck > 0  # mascot small beside it
         assert place.local_participant.publish_track.await_count == 1  # no second track
         await asyncio.sleep(0.2)
-        assert source.capture_frame.call_args.args[0] != "the card"
+        assert corner_pixel() != (255, 0, 0)
     finally:
         await stage.aclose()
+
+
+def test_the_mascot_is_sad_on_a_winner_card_with_no_winner():
+    import game
+
+    async def run():
+        stage = MagicMock()
+        stage.hold_card = AsyncMock()
+        visualizer._stages[1] = stage
+        try:
+            place = NS()
+            visualizer._stages[id(place)] = stage
+            await camera.show_winner(place, NS(outcome=game.Outcome.IMPOSTOR_LEFT, impostor="Ben",
+                                               common_word="Mint", odd_word="Gum", scores={},
+                                               accused=[]))
+            return stage.hold_card.await_args.args[2]
+        finally:
+            visualizer._stages.pop(1, None)
+            visualizer._stages.pop(id(place), None)
+    assert asyncio.run(run()).face == "sad"
 
 
 @pytest.mark.asyncio
@@ -393,5 +420,108 @@ def test_a_wrong_or_failing_mood_leaves_the_mascot_round(mood):
     stage = Stage(room(), Meter(clock), clock)
     stage.follow(mood)
     plain = Stage(room(), Meter(clock), clock)
+    stage._grow = plain._grow = 1.0
     assert bytes(stage.frame().data) == bytes(plain.frame().data)
     assert stage._morph == 0.0
+
+
+# ---- every shape, face and the name card ------------------------------------
+
+STILL = visualizer.Pose(WIDTH / 2, HEIGHT / 2, visualizer.RADIUS, visualizer.RADIUS, 1.0,
+                        (0.0, 0.0), 0.0)
+
+
+def drawn(painter, *args, **kwargs):
+    from PIL import Image
+    data = painter.picture(STILL, *args, **kwargs)
+    return Image.frombytes("RGBA", (WIDTH, HEIGHT), data).convert("RGB")
+
+
+def test_every_icon_is_its_own_shape_and_stays_inside_the_square():
+    from PIL import ImageChops
+    painter = visualizer.Painter()
+    side = (WIDTH - HEIGHT) // 2
+    seen = {drawn(painter).tobytes()}
+    for icon in visualizer.ICONS:
+        picture = drawn(painter, icon, 1.0)
+        seen.add(picture.tobytes())
+        left, top, right, bottom = ImageChops.difference(picture, visualizer.backdrop()).getbbox()
+        # Room to float: the mascot drifts up to 80 px sideways and 66 up or down.
+        assert side + 80 <= left and right <= WIDTH - side - 80, icon
+        assert 66 <= top and bottom <= HEIGHT - 66, icon
+    assert len(seen) == len(visualizer.ICONS) + 1
+
+
+def test_every_face_is_different_and_an_unknown_one_is_the_plain_face():
+    painter = visualizer.Painter()
+    faces = {name: drawn(painter, scene=visualizer.Scene(face=name)).tobytes()
+             for name in visualizer.FACES}
+    assert len(set(faces.values())) == len(faces)
+    assert drawn(painter, scene=visualizer.Scene(face="furious")).tobytes() == faces["plain"]
+
+
+def test_the_name_card_shrinks_the_mascot_into_the_corner_below_it():
+    from PIL import ImageChops
+    painter = visualizer.Painter()
+    side = (WIDTH - HEIGHT) // 2
+    blank = visualizer.backdrop()
+    tucked = drawn(painter, card=("Aditri", "Your clue"), tuck=1.0)
+    left, top, right, bottom = ImageChops.difference(tucked, blank).getbbox()
+    assert side <= left and right <= WIDTH - side and bottom <= HEIGHT
+    # The card fills the top of the square; under it only the corner mascot is drawn.
+    below = ImageChops.difference(tucked, blank).crop((0, 400, WIDTH, HEIGHT)).getbbox()
+    assert below and below[0] > WIDTH / 2 and below[2] - below[0] < visualizer.RADIUS
+    assert tucked.getpixel((round(visualizer.CORNER[0]), round(visualizer.CORNER[1]) + 20))[0] > 230
+    assert tucked.getpixel((WIDTH // 2, HEIGHT // 2))[0] < 60  # the mascot left the middle
+
+
+def test_names_of_any_length_fit_on_the_card():
+    from PIL import Image, ImageDraw
+    draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    for name in ("Al", "Aditri", "Bartholomew-Maximilian the Third of Somewhere"):
+        box = visualizer.name_card(name, "Round or guess?").getbbox()
+        assert box and box[0] >= 36 and box[2] <= HEIGHT - 35
+        text, font = visualizer._fit(draw, name, 132, 410, 44)
+        assert draw.textlength(text, font=font) <= 410
+
+
+def test_dots_show_how_many_are_in_and_the_countdown_shows_the_seconds():
+    painter = visualizer.Painter()
+    few = drawn(painter, "phone", 1.0, scene=visualizer.Scene(dots=(1, 4)))
+    more = drawn(painter, "phone", 1.0, scene=visualizer.Scene(dots=(3, 4)))
+    assert few.tobytes() != more.tobytes() != drawn(painter, "phone", 1.0).tobytes()
+    early = drawn(painter, "ring", 1.0, scene=visualizer.Scene(left=0.9, seconds=18))
+    late = drawn(painter, "ring", 1.0, scene=visualizer.Scene(left=0.1, seconds=2))
+    assert early.tobytes() != late.tobytes()
+    # The top right of the ring is used up first: bright early on, dark late.
+    spot = (round(WIDTH / 2 + 90), round(HEIGHT / 2 - 90))
+    assert early.getpixel(spot)[0] > 230 and late.getpixel(spot)[0] < 130
+
+
+def test_the_mascot_pops_in_at_the_start_of_the_call():
+    clock = Clock()
+    stage = Stage(room(), Meter(clock), clock)
+    stage.frame()
+    assert 0.0 < stage._grow < 0.2
+    for _ in range(visualizer.FPS):
+        stage.frame()
+    assert stage._grow == 1.0
+
+
+def test_the_stage_tucks_the_mascot_away_for_a_name_and_swaps_names_in_place():
+    clock = Clock()
+    stage = Stage(room(), Meter(clock), clock)
+    scene = [visualizer.Scene(name="Ana", label="Your clue")]
+    stage.follow(lambda: scene[0])
+    for _ in range(visualizer.FPS):
+        stage.frame()
+    assert stage._tuck == 1.0 and stage._card == ("Ana", "Your clue")
+    scene[0] = visualizer.Scene(name="Ben", label="Your clue")
+    stage.frame()
+    assert stage._tuck == 1.0 and stage._card == ("Ben", "Your clue")
+    scene[0] = visualizer.Scene()
+    stage.frame()
+    assert 0.0 < stage._tuck < 1.0 and stage._card == ("Ben", "Your clue")  # sliding away
+    for _ in range(visualizer.FPS):
+        stage.frame()
+    assert stage._tuck == 0.0 and stage._card is None

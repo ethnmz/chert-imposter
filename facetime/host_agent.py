@@ -328,9 +328,14 @@ async def run_call(ctx: JobContext) -> None:
     await ready.wait()  # the host's first line is the greeting, inside Chert's 10 s
 
     game = session.game
-    if stage is not None:  # the mascot turns into a question mark while the group votes
-        stage.follow(lambda: "question" if game.phase is Phase.VOTING else None)
     voice = VoiceCall(voice_session, text=texted(game) if messenger else None)
+    call = voice.call
+    if stage is not None:  # the tile follows the game: names, icons, the countdown
+        from facetime.scenes import Director
+
+        director = Director(game, len(set(roster.values())) if roster else None)
+        stage.follow(director.scene)
+        call = director.watch(call)
     pick_pair, questions, story = claude_helpers(claude(), random.Random(), played_pairs())
     recap = None
     if messenger:
@@ -341,7 +346,7 @@ async def run_call(ctx: JobContext) -> None:
 
     try:
         result = await until_closed(voice_session, host_session(
-            game, voice.call,
+            game, call,
             pick_pair=pick_pair,
             deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
             questions=questions, story=story, recap=recap,

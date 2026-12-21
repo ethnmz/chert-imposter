@@ -189,6 +189,24 @@ def test_the_winner_card_keeps_all_its_text_inside_the_square_tile(result):
     assert right.tobytes() == blank.crop((blank.width - side, 0, blank.width, blank.height)).tobytes()
 
 
+@pytest.mark.parametrize("result", [
+    _card_result("Aditri", "Sour Patch Kids", "Swedish Fish", {"Aditri": 1, "Akshi": 0, "Diego": 0},
+                 accused=["Aditri", "Akshi"]),
+    _card_result("Bartholomew-Maximilian", "Chocolate chip cookies " * 3, "Oatmeal raisin " * 4,
+                 {"Bartholomew-Maximilian": 12, "Alexandria-Josephine": 11, "Christopher": 10}),
+])
+def test_the_winner_card_leaves_the_bottom_clear_for_the_mascot(result):
+    from PIL import ImageChops
+    from facetime import visualizer
+    image = camera.card_image(result, visualizer.CORNER_ROOM)
+    box = ImageChops.difference(image, visualizer.backdrop()).getbbox()
+    assert box and box[1] >= 20 and box[3] <= visualizer.HEIGHT - visualizer.CORNER_ROOM
+    # The tucked mascot, at its lowest and highest drift, fits in that strip.
+    reach = visualizer.RADIUS * visualizer.SMALL * 1.07 + 8
+    assert visualizer.CORNER[1] - reach >= visualizer.HEIGHT - visualizer.CORNER_ROOM
+    assert visualizer.CORNER[1] + reach <= visualizer.HEIGHT
+
+
 def test_the_winner_card_headline_splits_onto_two_lines_when_one_would_be_small():
     from PIL import Image, ImageDraw
     draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
