@@ -201,8 +201,9 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                act=None, story=None, recap=None):
     """Run one game from the clue rounds through the reveal. Returns the Result.
 
-    `recap()` (optional) is sent right after the spoken reveal, before the
-    10 s winner card, so a call cut off by Chert's 5-minute limit still gets it.
+    `recap()` (optional) is sent right after the spoken reveal, while the host
+    reads the scores and before the 10 s winner card, so a call cut off by
+    Chert's 5-minute limit still gets it.
     """
     from game import Choice, GameError, Phase
 
@@ -278,6 +279,7 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
         await act(when(Phase.DISCUSSION)(lambda g: g.end_discussion()))
         await call.say(script.discussion_end())
 
+    telling = None
     if game.phase == Phase.VOTING:
         for player in [p for p in game.order if p in game.players]:
             if game.phase != Phase.VOTING or player in game.votes:
@@ -303,23 +305,34 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                     prompt = script.vote_unclear(player, others)
         await act(when(Phase.VOTING)(lambda g: g.close_voting()))
         if game.phase == Phase.REVEAL:
+            # CHE-26: Claude writes the story while the host says "votes are in".
+            telling = asyncio.ensure_future(story(game.result))
             await call.say(script.votes_in())
 
     if game.phase != Phase.REVEAL:
         raise ValueError("Expected confirmed words or a resumed game")
     result = game.result
-    told = await story(result)
+    told = await (telling if telling is not None else story(result))
     if told:
         await call.say(told)
     await call.say(script.reveal_facts(result))
-    await call.say(script.scoreboard(result.scores))
-    if recap is not None:
-        await recap()
+    # The recap names the Impostor, so it goes out only after the spoken reveal,
+    # but it is sent while the host reads the scores rather than after.
+    sending = asyncio.ensure_future(recap()) if recap is not None else None
+    try:
+        await call.say(script.scoreboard(result.scores))
+    finally:
+        if sending is not None:
+            await sending
     if room is not None:
-        from facetime.camera import show_winner
-
-        await show_winner(room, result)
+        await show_card(room, result)
     return result
+
+
+async def show_card(room, result):
+    from facetime.camera import show_winner
+
+    await show_winner(room, result)
 
 
 async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, questions=None,
@@ -375,13 +388,20 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
             if game.game_number > 1:
                 await call.say(f"Game {game.game_number}. Same rules.")
         start = True
-        result = last_played = await play(game, call, questions, sleep, room=room, act=act,
+        result = last_played = await play(game, call, questions, sleep, act=act,
                                           story=story, recap=recap)
-        if not game.format.play_again:  # quick: a second game wouldn't fit in the call
-            await act(lambda g: g.end_session() if g.phase != Phase.ENDED else None)
-            await call.say(script.call_back(recap is not None))
-            return result
-        again, _ = await ask(call, None, "again", script.play_again_prompt())
+        # CHE-26: the winner card stays up while the host talks (goodbye or
+        # "play again?") instead of holding everything for its 10 s.
+        card = asyncio.ensure_future(show_card(room, result)) if room is not None else None
+        try:
+            if not game.format.play_again:  # quick: a second game wouldn't fit in the call
+                await act(lambda g: g.end_session() if g.phase != Phase.ENDED else None)
+                await call.say(script.call_back(recap is not None))
+                return result
+            again, _ = await ask(call, None, "again", script.play_again_prompt())
+        finally:
+            if card is not None:
+                await card
         if not play_again(again):
             break
     await act(lambda g: g.end_session() if g.phase != Phase.ENDED else None)
