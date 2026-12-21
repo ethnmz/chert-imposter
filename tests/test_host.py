@@ -139,7 +139,7 @@ def test_card_fits_long_names_and_words():
     from PIL import Image, ImageDraw
     draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     text, font = camera.fit(draw, "Bartholomew-Maximilian " * 4, 76)
-    assert draw.textlength(text, font=font) <= 800 and text.endswith("…")
+    assert draw.textlength(text, font=font) <= camera.SAFE and text.endswith("…")
 
 
 def test_card_lists_tied_scores_like_the_spoken_scoreboard(monkeypatch):
@@ -150,4 +150,63 @@ def test_card_lists_tied_scores_like_the_spoken_scoreboard(monkeypatch):
     result = NS(outcome=game.Outcome.CREW_WINS, game_number=1, accused=["Cy"], impostor="Cy",
                 common_word="Mint", odd_word="Gum", scores={"Cy": 1, "ben": 1, "Ana": 0})
     camera.card(result)
-    assert "ben 1   Cy 1   Ana 0" in drawn and "Group: Mint   ·   Impostor: Gum" in drawn
+    assert "ben 1   Cy 1   Ana 0" in drawn and {"Group: Mint", "Impostor: Gum"} <= set(drawn)
+
+
+# ---- square tile (CHE-15) --------------------------------------------------
+# In a group call FaceTime shows the host as a small square cut from the middle
+# of its video, so nothing may be drawn outside that square.
+
+
+def _outside_the_square(frame):
+    """The left and right strips FaceTime cuts off, as pictures."""
+    from PIL import Image
+    image = Image.frombytes("RGBA", (frame.width, frame.height), bytes(frame.data)).convert("RGB")
+    side = (frame.width - frame.height) // 2
+    return image.crop((0, 0, side, frame.height)), image.crop((frame.width - side, 0, frame.width, frame.height))
+
+
+def _card_result(impostor, common, odd, scores, outcome=None, accused=None):
+    return NS(outcome=outcome or game.Outcome.IMPOSTOR_WINS, game_number=1,
+              accused=accused or [impostor], impostor=impostor, common_word=common,
+              odd_word=odd, scores=scores)
+
+
+@pytest.mark.parametrize("result", [
+    _card_result("Ben", "Mint", "Gum", {"Ana": 1, "Ben": 0, "Cy": 1}, game.Outcome.CREW_WINS),
+    _card_result("Aditri", "Sour Patch Kids", "Swedish Fish", {"Aditri": 1, "Akshi": 0, "Diego": 0},
+                 accused=["Aditri", "Akshi"]),
+    _card_result("Bartholomew-Maximilian", "Chocolate chip cookies " * 3, "Oatmeal raisin " * 4,
+                 {"Bartholomew-Maximilian": 12, "Alexandria-Josephine": 11, "Christopher": 10}),
+    _card_result("Ben", "Mint", "Gum", {}, game.Outcome.IMPOSTOR_LEFT),
+])
+def test_the_winner_card_keeps_all_its_text_inside_the_square_tile(result):
+    from facetime.visualizer import backdrop
+    blank = backdrop()
+    side = (blank.width - blank.height) // 2
+    left, right = _outside_the_square(camera.card(result))
+    assert left.tobytes() == blank.crop((0, 0, side, blank.height)).tobytes()
+    assert right.tobytes() == blank.crop((blank.width - side, 0, blank.width, blank.height)).tobytes()
+
+
+def test_the_winner_card_headline_splits_onto_two_lines_when_one_would_be_small():
+    from PIL import Image, ImageDraw
+    draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    assert [text for text, _ in camera.headline(draw, "THE GROUP WINS")] == ["THE GROUP", "WINS"]
+    assert [text for text, _ in camera.headline(draw, "NO WINNER")] == ["NO WINNER"]
+    for text, font in camera.headline(draw, "ALEXANDRIA-JOSEPHINE WINS"):
+        assert draw.textlength(text, font=font) <= camera.SAFE
+
+
+def test_the_voice_bars_stay_inside_the_square_tile():
+    from facetime import visualizer
+    painter = visualizer.Painter()
+    quiet = painter.picture([0.0] * visualizer.BARS)
+    loud = painter.picture([1.0] * visualizer.BARS)
+    side = (visualizer.WIDTH - visualizer.HEIGHT) // 2
+    from PIL import Image, ImageChops
+    a = Image.frombytes("RGBA", (visualizer.WIDTH, visualizer.HEIGHT), quiet).convert("L")
+    b = Image.frombytes("RGBA", (visualizer.WIDTH, visualizer.HEIGHT), loud).convert("L")
+    changed = ImageChops.difference(a, b).point(lambda v: 255 if v > 40 else 0)  # the bars, not their soft glow
+    box = changed.getbbox()
+    assert box and box[0] >= side and box[2] <= visualizer.WIDTH - side

@@ -160,7 +160,8 @@ class Painter:
         """RGBA bytes of the tile: one glowing pill per height, tallest in the middle."""
         shape = Image.new("L", (WIDTH, HEIGHT), 0)
         draw = ImageDraw.Draw(shape)
-        left, right, centre, tallest = 120, 840, HEIGHT // 2, 300
+        # Inside the middle square: FaceTime cuts the sides off in a group call.
+        left, right, centre, tallest = 234, 726, HEIGHT // 2, 340
         slot = (right - left) / len(bars)
         width = slot * 0.46
         for index, height in enumerate(bars):

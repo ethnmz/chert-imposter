@@ -8,7 +8,15 @@ from game import name_key
 from game.script import winner_caption
 
 
-def fit(draw, text, size, width=800, smallest=22):
+# In a group call FaceTime shows each person as a small square cut from the
+# middle of their video. Everything on the card stays inside that square.
+WIDTH, HEIGHT = 960, 540
+SAFE = 470  # widest a line may be: the middle 540 px square, less a margin
+HEADLINE, SMALLEST_HEADLINE = 104, 84
+CREAM, AMBER, PALE, GREEN, BLUE = "#fff7dc", "#ffd28a", "#e6ecff", "#65e3be", "#91caff"
+
+
+def fit(draw, text, size, width=SAFE, smallest=22):
     """Shrink, then truncate, so text stays inside the card."""
     while size > smallest and draw.textlength(text, font=ImageFont.load_default(size)) > width:
         size -= 2
@@ -18,24 +26,52 @@ def fit(draw, text, size, width=800, smallest=22):
     return text, font
 
 
+TALLEST = 470  # all the lines together: clear of the tile's rounded corners
+
+
+def headline(draw, caption, biggest=HEADLINE):
+    """The winner in the biggest type that fits: one line, or two when the
+    caption is too long to stay readable on one ("THE GROUP" / "WINS")."""
+    words = caption.split()
+    one = ImageFont.load_default(biggest)
+    while one.size > SMALLEST_HEADLINE and draw.textlength(caption, font=one) > SAFE:
+        one = ImageFont.load_default(one.size - 2)
+    if len(words) < 2 or draw.textlength(caption, font=one) <= SAFE:
+        return [fit(draw, caption, one.size, smallest=40)]
+    lines = [fit(draw, part, biggest, smallest=40) for part in (" ".join(words[:-1]), words[-1])]
+    size = min(font.size for _, font in lines)  # both lines the same size
+    return [(text, ImageFont.load_default(size)) for text, _ in lines]
+
+
 def card(result):
-    image = Image.new("RGB", (960, 540), "#11182c")
+    from facetime.visualizer import backdrop
+
+    image = backdrop()
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((54, 40, 906, 500), 36, fill="#1d2945")
     top = sorted(result.scores.items(), key=lambda kv: (-kv[1], name_key(kv[0])))[:3]  # same order as script.scoreboard
-    lines = (
-        (100, f"IMPOSTOR  ·  GAME {result.game_number}", 26, "#91caff"),
-        (185, winner_caption(result), 76, "#fff7dc"),
-        (270, f"{result.impostor} was the Impostor", 36, "#ffd28a"),
-        (330, f"Group: {result.common_word}   ·   Impostor: {result.odd_word}", 30, "#e6ecff"),
-        (400, "   ".join(f"{name} {score}" for name, score in top), 30, "#65e3be"),
-        (458, "Vote tied" if len(result.accused) > 1 else "Thanks for playing",
-         22, "#91caff"),
-    )
-    for y, text, size, color in lines:
-        text, font = fit(draw, text, size)
-        draw.text((480, y), text, font=font, anchor="mm", fill=color)
-    return rtc.VideoFrame(960, 540, rtc.VideoBufferType.RGBA, image.convert("RGBA").tobytes())
+    rest = []  # (text, font, colour, space below)
+    for text, size, colour, gap in (
+        (f"{result.impostor} was the Impostor", 42, AMBER, 26),
+        (f"Group: {result.common_word}", 34, PALE, 6),
+        (f"Impostor: {result.odd_word}", 34, PALE, 26),
+        ("   ".join(f"{name} {score}" for name, score in top), 32, GREEN, 14),
+        ("Vote tied" if len(result.accused) > 1 else "", 26, BLUE, 0),
+    ):
+        if text:
+            rest.append((*fit(draw, text, size), colour, gap))
+    for biggest in range(HEADLINE, 40, -6):  # a smaller headline if the card is too tall
+        first = [(text, font, CREAM, 2) for text, font in headline(draw, winner_caption(result), biggest)]
+        first[-1] = first[-1][:3] + (22,)
+        lines = first + rest
+        heights = [font.size * 1.12 for _, font, _, _ in lines]
+        tall = sum(heights) + sum(gap for *_, gap in lines[:-1])
+        if tall <= TALLEST:
+            break
+    y = (HEIGHT - tall) / 2
+    for (text, font, colour, gap), height in zip(lines, heights):
+        draw.text((WIDTH / 2, y + height / 2), text, font=font, anchor="mm", fill=colour)
+        y += height + gap
+    return rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA, image.convert("RGBA").tobytes())
 
 
 WINNER_SECONDS = 10
