@@ -18,7 +18,8 @@ async def test_fallback():
 
 @pytest.mark.asyncio
 async def test_camera_cleanup(monkeypatch):
-    result = NS(outcome="crew_wins", game_number=2, accused=["Ben"])
+    result = NS(outcome=game.Outcome.CREW_WINS, game_number=2, accused=["Ben"], impostor="Ben",
+                common_word="Candy", odd_word="Mint", scores={"Ana": 1, "Ben": 0, "Cy": 1})
     frame = camera.card(result)
     assert (frame.width, frame.height) == (960, 540)
     participant = AsyncMock()
@@ -132,3 +133,21 @@ async def test_interrogation_skips_a_player_who_left():
     await play(state, call, questions, sleep=AsyncMock())
     asked = [c.args[0] for c in call.receive.await_args_list if c.args[1] == "explanation"]
     assert asked == [asked_next]
+
+
+def test_card_fits_long_names_and_words():
+    from PIL import Image, ImageDraw
+    draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    text, font = camera.fit(draw, "Bartholomew-Maximilian " * 4, 76)
+    assert draw.textlength(text, font=font) <= 800 and text.endswith("…")
+
+
+def test_card_lists_tied_scores_like_the_spoken_scoreboard(monkeypatch):
+    drawn = []
+    real = camera.ImageDraw.ImageDraw.text
+    monkeypatch.setattr(camera.ImageDraw.ImageDraw, "text",
+                        lambda self, xy, text, **kw: (drawn.append(text), real(self, xy, text, **kw)))
+    result = NS(outcome=game.Outcome.CREW_WINS, game_number=1, accused=["Cy"], impostor="Cy",
+                common_word="Mint", odd_word="Gum", scores={"Cy": 1, "ben": 1, "Ana": 0})
+    camera.card(result)
+    assert "ben 1   Cy 1   Ana 0" in drawn and "Group: Mint   ·   Impostor: Gum" in drawn

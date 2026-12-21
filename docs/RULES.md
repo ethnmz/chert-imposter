@@ -4,6 +4,29 @@ The rules the AI host enforces, and where each one lives in code. Game state is
 plain code in `game/machine.py`. What the host says is in `game/script.py`.
 Word pairs are in `game/words.py`.
 
+## Two formats: quick and full
+
+Chert ends every FaceTime call at 5 minutes, and a full game doesn't fit (CHE-7, Dec 18). So the
+session runs one of two formats, `QUICK` or `FULL` in `game/machine.py`. The host picks one when it
+creates the game. `Game()` defaults to `FULL`. The format is saved with the game, so a restart keeps it.
+
+| | Quick | Full |
+|---|---|---|
+| Clue rounds | 1, no "another round or guess?" step | up to 3 |
+| Interrogation questions per round | 1 | 2 |
+| Discussion | 20 s | 30 s |
+| Rules read at the start | `rules(QUICK)`, 59 words | `RULES`, 102 words |
+| Reveal story | 2 sentences, under 40 words | 3 to 4 sentences, under 80 words |
+| After the reveal | Goodbye: "call me back" for a rematch (`call_back`) | "Play again?" in the same call |
+
+**Estimated length of a first game on a real call**, including setup and word texts, at today's measured
+speeds: quick about 3:50 for 3 players, 4:15 for 4, 4:35 for 5 and 5:00 for 6. The full game takes
+about 5:10 for 3 players and one round, and longer with each round or player. So **use quick with up
+to 5 players** while the 5-minute limit applies. The estimate comes from a time model of the host
+script. It matched Akshi's measured first game to within 3 s, with real calls running about 15% slower.
+
+The sections below describe the full game. Quick differs only as shown in the table.
+
 ## Players
 
 - 3 to 8 players. The PRD targets 4 to 8; 3 is allowed so a 4-person game survives one drop.
@@ -55,20 +78,22 @@ Word pairs are in `game/words.py`.
 ## Play again
 
 - After the reveal, players can start a new game in the same call or end the session. The host leaves without ending the FaceTime call.
+- Quick game: one game per call. A second game would be cut off by the 5-minute limit, so the host says goodbye and asks the group to call back for a rematch. A new call starts with new names and scores from zero.
+- The iMessage recap is sent right after the spoken reveal, before the 10 s winner card, so a call that hits the limit still gets it.
 
 ## Host script order
 
 | Phase | Lines (`game/script.py`) |
 |---|---|
-| Lobby | `welcome`, `RULES`, `player_joined_mid_game`, `game_full`, `name_taken` |
+| Lobby | `welcome`, `rules(format)`, `player_joined_mid_game`, `game_full`, `name_taken` |
 | Words | `words_sent`, `sat_out`, `redeal`, `waiting_for_confirmations` |
 | Clues | `round_start`, `your_turn`, `text_fallback_hint`, `clue_skipped` |
 | Interrogation | `interrogation_questions` |
-| Decision | `decision_prompt`, `decision_result` |
+| Decision | `decision_prompt`, `decision_result`, or `last_round_done(max_rounds)` when the game skips it |
 | Discussion | `discussion_start`, `discussion_warning`, `discussion_end` |
 | Voting | `ask_vote`, `vote_unclear`, `no_self_vote`, `votes_in` |
 | Reveal | `reveal_story`, then `reveal_facts`, `scoreboard`, `winner_caption` (camera) |
-| After | `play_again_prompt`, `goodbye` |
+| After | `play_again_prompt`, `goodbye` (full); `call_back` (quick) |
 
 The group iMessage recap is built by `imessage/play.py` (CHE-18).
 
@@ -88,3 +113,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 7. **A round cap of 3.** After the third clue round the host skips "another round or vote" and the game goes straight to discussion. `MAX_ROUNDS` in `game/machine.py`; the host says `script.last_round_done()`.
 8. **A player whose secret-word text can't be delivered sits out that game**, and the host says so out loud. They keep their score and are dealt in at the next game. `deal_words_or_remove` in `imessage/play.py`. If that player was the Impostor, the game ends with nobody scoring and the host starts a new one.
 9. **Saying the secret word as a clue is allowed.** It's a bad move, not a rule break. No code rule.
+
+## Decided Dec 19 (Aditri)
+
+10. **The quick game is the format for calls while Chert's 5-minute limit applies.** One clue round with no "another round or guess?" step, 1 interrogation question, 20 s of discussion, shorter rules and a shorter story. The full game stays in code for when a longer call limit is available.

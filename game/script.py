@@ -23,7 +23,18 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from game.machine import DISCUSSION_SECONDS, MAX_PLAYERS, Game, Outcome, Result, WordPair, name_key
+from game.machine import (
+    DISCUSSION_SECONDS,
+    FORMATS,
+    FULL,
+    MAX_PLAYERS,
+    Format,
+    Game,
+    Outcome,
+    Result,
+    WordPair,
+    name_key,
+)
 
 if TYPE_CHECKING:
     import anthropic
@@ -31,7 +42,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 MODEL = "claude-opus-5-5"
-MAX_QUESTIONS_PER_ROUND = 2  # keeps the mini-round under a minute
+MAX_QUESTIONS_PER_ROUND = FULL.questions_per_round  # full game; a Game's format sets its own
 
 # ---- start and join ---------------------------------------------------------
 
@@ -45,6 +56,21 @@ RULES = (
     "or guess the Impostor. If you vote, you get thirty seconds to talk, then everyone votes. "
     "Catch the Impostor and the group wins. Otherwise, the Impostor wins."
 )
+
+QUICK_RULES = (
+    "Here's how Impostor works. I'll text each of you a secret word. "
+    "Everyone gets the same word except the Impostor, who gets a different one "
+    "and doesn't know it. Each of you gives one clue about your word. "
+    "Then I'll ask one question, you get {seconds} seconds to talk, and everyone votes. "
+    "Catch the Impostor and the group wins."
+)
+
+
+def rules(format: Format = FULL) -> str:
+    """The rules to read at the start of a call, for the session's format."""
+    if format.max_rounds == 1:
+        return QUICK_RULES.format(seconds=format.discussion_seconds)
+    return RULES
 
 
 def welcome(players: list[str]) -> str:
@@ -116,7 +142,7 @@ class _Questions(BaseModel):
     questions: list[str]
 
 
-def interrogation_targets(game: Game, limit: int = MAX_QUESTIONS_PER_ROUND) -> list[dict]:
+def interrogation_targets(game: Game, limit: int | None = None) -> list[dict]:
     """Which of this round's clues the host asks about, in plain code.
 
     Vaguest first: a skipped clue, then a clue someone else also gave this
@@ -124,6 +150,8 @@ def interrogation_targets(game: Game, limit: int = MAX_QUESTIONS_PER_ROUND) -> l
     Everyone is a candidate, the Impostor included, so being questioned
     means nothing on its own.
     """
+    if limit is None:
+        limit = game.format.questions_per_round
     clues = [c for c in game.clues if c["round"] == game.round and c["player"] in game.players]
     said = [name_key(c["text"]) for c in clues if c["text"]]
 
@@ -146,7 +174,7 @@ def fallback_question(clue: dict) -> str:
 
 
 def interrogation_questions(
-    game: Game, client: anthropic.Anthropic | None = None, limit: int = MAX_QUESTIONS_PER_ROUND
+    game: Game, client: anthropic.Anthropic | None = None, limit: int | None = None
 ) -> list[dict]:
     """[{"player", "question"}] for the mini-round after the clues.
 
@@ -210,8 +238,10 @@ def decision_prompt() -> str:
     return "Okay, what do you want to do: another round, or guess the Impostor?"
 
 
-def last_round_done() -> str:
-    """Said instead of decision_prompt after round MAX_ROUNDS, when the game skips the question."""
+def last_round_done(max_rounds: int = FULL.max_rounds) -> str:
+    """Said instead of decision_prompt after the format's last round, when the game skips the question."""
+    if max_rounds == 1:  # quick game: there was only ever one round
+        return "Clues are in. Time to find the Impostor."
     return "That was the last round. Time to find the Impostor."
 
 
@@ -312,13 +342,15 @@ def reveal_story(result: Result, client: anthropic.Anthropic | None = None) -> s
         return fallback_story(result)
     import anthropic  # only needed when a client is used
 
+    words = FORMATS.get(result.format, FULL).story_words
+    sentences = "3 to 4" if words >= 80 else "2"
     clues = "\n".join(
         f"- Round {c['round']}, {c['player']}: {c['text'] or '(no clue)'}" for c in result.clues
     )
     answers = "\n".join(f"- {i['player']} was asked \"{i['question']}\" and said \"{i['answer']}\"" for i in result.interrogations)
     prompt = (
         "You're the host of Impostor, a party game on a group FaceTime call with friends. "
-        "The game just ended. Tell a short, funny story (3 to 4 spoken sentences, under 80 words) "
+        f"The game just ended. Tell a short, funny story ({sentences} spoken sentences, under {words} words) "
         "that recaps the game using the real clues below, building suspense.\n\n"
         f"Category: {result.category}. Everyone's word: {result.common_word}. "
         f"The Impostor's word: {result.odd_word}. The Impostor was {result.impostor}.\n\n"
@@ -354,6 +386,12 @@ def play_again_prompt() -> str:
 
 def goodbye() -> str:
     return "That's a wrap! I'll text the group a recap. Thanks for playing, I'm heading out."
+
+
+def call_back(recap: bool = True) -> str:
+    """Goodbye after a quick game: one game per call, so a rematch is a new call."""
+    texted = "The recap's in your texts. " if recap else ""
+    return f"That's a wrap! {texted}Want a rematch? Just call me back. Thanks for playing!"
 
 
 # ---- helpers ---------------------------------------------------------------

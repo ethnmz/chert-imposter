@@ -2,7 +2,7 @@
 
 import random
 
-from game import Choice, Game, Outcome, WordPair
+from game import FULL, QUICK, Choice, Game, Outcome, WordPair
 from game import script
 from game.script import _Questions
 from tests.fake_claude import FakeClaude, api_down
@@ -195,3 +195,65 @@ def test_sat_out_and_redeal_lines():
     assert script.sat_out(["Ana"]) == "I couldn't text Ana, so you'll sit this game out and play the next one."
     assert script.sat_out(["Ana", "Ben"]).startswith("I couldn't text Ana and Ben, so they'll")
     assert script._safe(script.redeal(), PAIR)
+
+
+# ---- quick game ---------------------------------------------------------------
+
+
+def quick_after_clues(clues: dict[str, str | None]) -> Game:
+    game = Game(random.Random(1), QUICK)
+    for name in NAMES:
+        game.add_player(name)
+    game.start_game(PAIR)
+    game.close_confirmations()
+    while game.current_speaker:
+        game.record_clue(game.current_speaker, clues[game.current_speaker])
+    return game
+
+
+def test_quick_rules_are_shorter_and_skip_the_round_or_guess_step():
+    quick = script.rules(QUICK)
+    assert script.rules(FULL) == script.RULES
+    assert len(quick.split()) <= 60 < len(script.RULES.split())
+    assert "20 seconds" in quick and "another round" not in quick
+    assert "Impostor" in quick and "secret word" in quick
+
+
+def test_a_quick_game_asks_one_question_about_the_vaguest_clue():
+    game = quick_after_clues({"Ana": "chewy and sour", "Ben": "red", "Cy": "sweet treat", "Di": "gummy"})
+
+    asked = script.interrogation_questions(game)
+
+    assert [q["player"] for q in asked] == ["Ben"]
+    assert len(script.interrogation_targets(game, limit=2)) == 2  # an explicit limit still wins
+
+
+def test_a_full_game_still_asks_two_questions():
+    game = after_clues({"Ana": "chewy and sour", "Ben": "red", "Cy": "sweet treat", "Di": "gummy"})
+    assert len(script.interrogation_questions(game)) == 2
+
+
+def test_the_quick_story_is_asked_to_be_shorter():
+    game = quick_after_clues({"Ana": "chewy", "Ben": "sweet", "Cy": "red", "Di": "gummy"})
+    game.end_interrogation()
+    game.end_discussion()
+    game.close_voting()
+    claude = FakeClaude("Four friends, one round, and somebody sweating.")
+
+    script.reveal_story(game.result, claude)
+
+    assert "under 40 words" in claude.prompt and "2 spoken sentences" in claude.prompt
+    full = FakeClaude("A story.")
+    script.reveal_story(finished("Ana").result, full)
+    assert "under 80 words" in full.prompt and "3 to 4 spoken sentences" in full.prompt
+
+
+def test_the_last_round_line_fits_a_one_round_game():
+    assert "last round" not in script.last_round_done(QUICK.max_rounds)
+    assert script.last_round_done() == script.last_round_done(FULL.max_rounds)
+    assert "last round" in script.last_round_done()
+
+
+def test_the_quick_goodbye_asks_for_a_call_back():
+    assert "call me back" in script.call_back()
+    assert "recap" in script.call_back(recap=True) and "recap" not in script.call_back(recap=False)
