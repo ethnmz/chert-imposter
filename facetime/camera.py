@@ -57,6 +57,7 @@ def card_image(result, foot=0):
     image = backdrop()
     draw = ImageDraw.Draw(image)
     top = sorted(result.scores.items(), key=lambda kv: (-kv[1], name_key(kv[0])))[:3]  # same order as script.scoreboard
+    shrink = 0.8 if foot else 1.0  # less room: the smaller lines give some up
     rest = []  # (text, font, colour, space below)
     for text, size, colour, gap in (
         (f"{result.impostor} was the Impostor", 42, AMBER, 26),
@@ -66,7 +67,7 @@ def card_image(result, foot=0):
         ("Vote tied" if len(result.accused) > 1 else "", 26, BLUE, 0),
     ):
         if text:
-            rest.append((*fit(draw, text, size), colour, gap))
+            rest.append((*fit(draw, text, round(size * shrink)), colour, round(gap * shrink)))
     for biggest in range(HEADLINE, 40, -6):  # a smaller headline if the card is too tall
         first = [(text, font, CREAM, 2) for text, font in headline(draw, winner_caption(result), biggest)]
         first[-1] = first[-1][:3] + (22,)
