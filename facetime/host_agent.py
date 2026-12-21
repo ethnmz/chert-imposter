@@ -10,7 +10,9 @@ Then (terminal 2): chert dev --agent <AGENT_NAME>
 
 Two modes:
 - **With texts** when PLAYERS_FILE points at players.json ({"Ana": "+1555..."}).
-  Every phone must have texted `join <code>` to the line. Words are texted
+  Every phone must have texted `join <code>` to the line. At the start of the
+  call each player texts their name to join; the names in the file are only
+  labels for whoever keeps it. Words are texted
   (`deal_words`), texted answers are read (`poll_forever`), and the recap goes
   to the group (`send_recap`). GAME_STORE (optional) saves the game after
   every change so a restarted host resumes it.
@@ -271,17 +273,17 @@ async def run_call(ctx: JobContext) -> None:
     store = os.environ.get("GAME_STORE")
     session = open_session(Path(store) if store else None)
     roster_file = os.environ.get("PLAYERS_FILE")
-    messenger = poller = None
+    messenger = poller = roster = None
     if roster_file:
         from app.config import Settings
         from imessage.client import ChertMessenger
         from imessage.play import load_roster, poll_forever
 
         messenger = ChertMessenger.from_settings(Settings.from_env())
-        if not session.game.players:
-            for name, phone in load_roster(Path(roster_file)).items():
-                await session.join(name, phone)
-        poller = asyncio.create_task(poll_forever(session, messenger))
+        # Nobody is joined up front: each listed phone joins by texting a name
+        # at the start of the call (`host.check_in`).
+        roster = load_roster(Path(roster_file))
+        poller = asyncio.create_task(poll_forever(session, messenger, roster=roster))
 
     async def on_shutdown() -> None:
         stop_waiting()
@@ -312,6 +314,7 @@ async def run_call(ctx: JobContext) -> None:
             deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
             questions=questions, story=story, recap=recap,
             act=hint_names(stt, game, session.run), room=ctx.room,
+            checkin=len(set(roster.values())) if roster else None,
         ), room=ctx.room)
         log.info("session over: %s", result.outcome if result else "no game")
     finally:

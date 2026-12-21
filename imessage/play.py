@@ -110,6 +110,56 @@ def load_roster(path: Path) -> dict[str, str]:
     return roster
 
 
+# ---- check-in by text ----------------------------------------------------------
+
+NAME_HELP = "Text me just your first name to join the game."
+_NAME_LEADS = ("my name is", "my name's", "this is", "it's", "its", "i am", "i'm", "im", "name")
+MAX_NAME = 20
+
+
+def texted_name(text: str) -> str | None:
+    """The name in a check-in text: "Ana", "I'm Ana", "my name is ana.". None if unclear.
+
+    `join <code>` is Chert's own opt-in text, never a name.
+    """
+    words = text.strip().strip(".!,:;\"' ").split()
+    lowered = " ".join(words).lower()
+    if lowered.startswith("join") or lowered in _ACKS or is_leave(text):
+        return None
+    for lead in _NAME_LEADS:
+        if lowered.startswith(lead + " "):
+            words = words[len(lead.split()):]
+            break
+    name = " ".join(words).strip(".!,:;\"' ")
+    if not name or len(name) > MAX_NAME or len(words) > 3 or not any(c.isalpha() for c in name):
+        return None
+    return name.title() if name.islower() else name
+
+
+def roster_phone(roster: dict[str, str], sender_last4: str) -> str | None:
+    """The full number in players.json that ends with the sender's digits, if exactly one."""
+    tail = "".join(ch for ch in sender_last4 if ch.isdigit())
+    if len(tail) < 4:
+        return None
+    matches = {
+        phone for phone in roster.values()
+        if "".join(ch for ch in phone if ch.isdigit()).endswith(tail)
+    }
+    return matches.pop() if len(matches) == 1 else None
+
+
+async def check_in(session: GameSession, phone: str, text: str) -> str:
+    """Join the player who texted their name before the first game. Returns the reply."""
+    name = texted_name(text)
+    if name is None:
+        return NAME_HELP
+    try:
+        player = await session.join(name, phone)
+    except GameError as error:
+        return f"{error} Text me a different name."
+    return f"You're in, {player}. Head back to the call."
+
+
 # ---- secret words --------------------------------------------------------------
 
 
@@ -257,13 +307,23 @@ async def handle_text(session: GameSession, sender_last4: str, text: str) -> str
         return str(error)
 
 
-async def poll_once(session: GameSession, messenger: ChertMessenger) -> int:
-    """Fetch new texts, apply each to the game, send the replies. Returns how many arrived."""
+async def poll_once(
+    session: GameSession, messenger: ChertMessenger, roster: dict[str, str] | None = None
+) -> int:
+    """Fetch new texts, apply each to the game, send the replies. Returns how many arrived.
+
+    With a `roster` (players.json), a listed phone that is not a player yet can
+    join by texting a name while the host is still gathering players (LOBBY).
+    """
     texts: list[Inbound] = await messenger.new_inbound()
     for text in texts:
         # Look the number up first: LEAVE GAME removes it, and they still get a goodbye.
         phone = session.phone_of(session.player_for_phone(text.sender_last4) or "")
-        reply = await handle_text(session, text.sender_last4, text.text)
+        if not phone and roster and session.game.phase is Phase.LOBBY:
+            phone = roster_phone(roster, text.sender_last4)
+            reply = await check_in(session, phone, text.text) if phone else None
+        else:
+            reply = await handle_text(session, text.sender_last4, text.text)
         if reply and phone:
             try:
                 await messenger.send_private(phone, reply)
@@ -273,13 +333,16 @@ async def poll_once(session: GameSession, messenger: ChertMessenger) -> int:
 
 
 async def poll_forever(
-    session: GameSession, messenger: ChertMessenger, seconds: float = POLL_SECONDS
+    session: GameSession,
+    messenger: ChertMessenger,
+    seconds: float = POLL_SECONDS,
+    roster: dict[str, str] | None = None,
 ) -> None:
     """Run alongside the call. Cancel the task to stop. A failed poll is retried next time."""
     await messenger.skip_existing()
     while True:
         try:
-            await poll_once(session, messenger)
+            await poll_once(session, messenger, roster)
         except ChertError as error:
             logger.warning("Could not check for texts: %s", error)
         await asyncio.sleep(seconds)
