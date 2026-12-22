@@ -26,7 +26,7 @@ from enum import StrEnum
 MIN_PLAYERS = 3
 MAX_PLAYERS = 8
 MAX_ROUNDS = 3  # full game: after this many clue rounds the group has to vote
-DISCUSSION_SECONDS = 30  # full game: the host runs the timer, then calls end_discussion()
+DISCUSSION_SECONDS = 60  # cap: the vote starts sooner if a player says "let's vote" or texts VOTE
 
 
 def name_key(name: str) -> str:
@@ -85,8 +85,8 @@ class Format:
 FULL = Format("full", MAX_ROUNDS, DISCUSSION_SECONDS, questions_per_round=2, story_words=80)
 # Fits Chert's 5-minute call limit with up to about 5 players (CHE-7, Dec 18). A
 # second game would be cut off, so the host asks the group to call back instead.
-QUICK = Format("quick", max_rounds=1, discussion_seconds=20, questions_per_round=1, story_words=40,
-               play_again=False)
+QUICK = Format("quick", max_rounds=1, discussion_seconds=DISCUSSION_SECONDS, questions_per_round=1,
+               story_words=40, play_again=False)
 FORMATS = {f.name: f for f in (FULL, QUICK)}
 
 
@@ -280,7 +280,7 @@ class Game:
     # ---- discussion and voting --------------------------------------------
 
     def end_discussion(self) -> None:
-        """The host's DISCUSSION_SECONDS timer finished."""
+        """A player called the vote (said "let's vote" or texted VOTE), or the cap ran out."""
         self._require(Phase.DISCUSSION)
         self.votes = {}
         self.phase = Phase.VOTING

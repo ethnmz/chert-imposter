@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 
 # Prompts anyone may answer: who speaks doesn't matter for these.
-OPEN_KINDS = frozenset({"name", "count", "again"})
+OPEN_KINDS = frozenset({"name", "count", "again", "discussion"})
 
 
 @dataclass(frozen=True)

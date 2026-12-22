@@ -14,14 +14,17 @@ Claude is used through two injected async functions, both with plain-code
 fallbacks in `game.script`: `questions(game)` and `story(result)`.
 """
 import asyncio
+import logging
 from typing import TYPE_CHECKING, Protocol
 
-from facetime.answers import (confirmed, decision, play_again, player_count, roster_name,
-                              spoken_name)
+from facetime.answers import (calls_vote, confirmed, decision, play_again, player_count,
+                              roster_name, spoken_name)
 from game import script
 
 if TYPE_CHECKING:
     from game import Game
+
+log = logging.getLogger(__name__)
 
 ONE_AT_A_TIME = "I hear everyone through one line, so please talk one at a time."
 TEXT_WAIT = 14  # seconds to wait for a texted answer after offering it (inside ask's 15 s)
@@ -197,6 +200,56 @@ async def welcome(game: "Game", call: Call, count: int | None = None, act=None, 
     return True
 
 
+async def vote_called(game: "Game", call: Call, seconds: float, sleep=asyncio.sleep,
+                      poll=0.5) -> bool:
+    """Wait up to `seconds` of discussion. True as soon as the vote is called:
+    someone on the call says "let's vote" (any voice counts, so no turn is
+    directed at a player), or a texted VOTE has already ended the discussion
+    (`imessage.play.handle_text`)."""
+    from game import Phase
+
+    async def hear():
+        try:
+            while True:
+                if calls_vote(await call.receive(None, "discussion", "voice")):
+                    return True
+                await asyncio.sleep(0)  # chatter: keep listening
+        except Exception:  # a broken listener must not cut the talk short
+            log.exception("Stopped listening for a spoken vote call; the cap still applies")
+            await asyncio.Event().wait()
+
+    async def texted():
+        while game.phase == Phase.DISCUSSION:
+            await asyncio.sleep(poll)
+        return True
+
+    timer = asyncio.ensure_future(sleep(seconds))
+    tasks = [asyncio.ensure_future(hear()), asyncio.ensure_future(texted())]
+    try:
+        await asyncio.wait([timer, *tasks], return_when=asyncio.FIRST_COMPLETED)
+        return any(t.done() for t in tasks) or game.phase != Phase.DISCUSSION
+    finally:
+        for task in (timer, *tasks):
+            task.cancel()
+        await asyncio.gather(timer, *tasks, return_exceptions=True)
+
+
+async def discuss(game: "Game", call: Call, act, sleep=asyncio.sleep):
+    """Open discussion until a player calls the vote, capped at the format's
+    discussion_seconds so the reveal still fits in the call (CHE-26)."""
+    from game import Phase
+
+    seconds = game.format.discussion_seconds
+    warn = min(10, seconds)
+    await call.say(script.discussion_start(seconds))
+    called = await vote_called(game, call, seconds - warn, sleep)
+    if not called:
+        await call.say(script.discussion_warning(warn))
+        called = await vote_called(game, call, warn, sleep)
+    await act(lambda g: g.end_discussion() if g.phase == Phase.DISCUSSION else None)
+    await call.say(script.discussion_end(called))
+
+
 async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *, room=None,
                act=None, story=None, recap=None):
     """Run one game from the clue rounds through the reveal. Returns the Result.
@@ -270,14 +323,7 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
         await call.say(script.decision_result(game.phase == Phase.CLUES))
 
     if game.phase == Phase.DISCUSSION:
-        seconds = game.format.discussion_seconds
-        warn = min(10, seconds)
-        await call.say(script.discussion_start(seconds))
-        await sleep(seconds - warn)
-        await call.say(script.discussion_warning(warn))
-        await sleep(warn)
-        await act(when(Phase.DISCUSSION)(lambda g: g.end_discussion()))
-        await call.say(script.discussion_end())
+        await discuss(game, call, act, sleep)
 
     telling = None
     if game.phase == Phase.VOTING:

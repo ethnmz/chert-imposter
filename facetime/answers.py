@@ -30,6 +30,20 @@ def decision(text: str | None) -> str | None:
     return "continue" if more else "vote"
 
 
+_CALL_VOTE = re.compile(
+    r"\b(let'?s|lets|ready to|time to|start the|start|call the|go to the|we can) vot(e|ing)\b")
+
+
+def calls_vote(text: str | None) -> bool:
+    """True when someone in the discussion asks to start the vote: "Let's vote",
+    "Okay, ready to vote", or just "Vote". "I'm not ready to vote" is not."""
+    w = words(text)
+    if not w or {"not", "don't", "dont", "no"} & set(w):
+        return False
+    t = " ".join(w)
+    return t in {"vote", "vote now", "voting"} or bool(_CALL_VOTE.search(t))
+
+
 def _sound(word: str) -> str:
     """Spelling-tolerant key: speech-to-text writes Ana or Anna, Jon or Jonn."""
     return re.sub(r"(.)\1+", r"\1", word)

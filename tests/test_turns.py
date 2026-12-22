@@ -44,3 +44,25 @@ async def test_unattributed_voice_can_fall_back_to_verified_text():
 
     call = TurnCall(AsyncMock(), listen)
     assert await ask(call, "Ana", "clue", "Your clue?", True) == ("crunchy", "text")
+
+
+@pytest.mark.asyncio
+async def test_anyone_can_speak_during_the_discussion_but_not_during_a_vote():
+    turns = asyncio.Queue()
+
+    async def listen(turn):
+        turns.put_nowait(turn)
+        return True
+
+    call = TurnCall(AsyncMock(), listen)
+    task = asyncio.create_task(call.receive(None, "discussion", "voice"))
+    turn = await turns.get()
+    assert call.submit(turn, None, " let's vote ")
+    assert await task == "let's vote"
+
+    task = asyncio.create_task(call.receive(None, "vote", "voice"))
+    turn = await turns.get()
+    assert not call.submit(turn, None, "Ana")  # a vote needs a named voter
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
