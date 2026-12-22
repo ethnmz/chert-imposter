@@ -1,6 +1,6 @@
 import pytest
 
-from facetime.answers import confirmed, decision, roster_name, spoken_name
+from facetime.answers import calls_vote, confirmed, decision, roster_name, spoken_name
 
 
 @pytest.mark.parametrize("text,ok", [
@@ -55,3 +55,19 @@ def test_player_count(text, count):
 def test_play_again(text, again):
     from facetime.answers import play_again
     assert play_again(text) is again
+
+
+# ---- calling the vote by voice (CHE-26) -------------------------------------
+
+
+@pytest.mark.parametrize("heard", ["Let's vote.", "lets vote", "Okay, I'm ready to vote", "Vote!",
+                                   "Time to vote", "can we start voting", "let's vote for Ben"])
+def test_these_call_the_vote(heard):
+    assert calls_vote(heard)
+
+
+@pytest.mark.parametrize("heard", [None, "", "I'm not ready to vote", "don't vote yet",
+                                   "I'd vote for Ben", "the vote is going to be close",
+                                   "Ben said sweet, that's weird", "no, let's vote later"])
+def test_these_do_not(heard):
+    assert not calls_vote(heard)

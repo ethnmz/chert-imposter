@@ -14,7 +14,7 @@ creates the game. `Game()` defaults to `FULL`. The format is saved with the game
 |---|---|---|
 | Clue rounds | 1, no "another round or guess?" step | up to 3 |
 | Interrogation questions per round | 1 | 2 |
-| Discussion | 20 s | 30 s |
+| Discussion | until a player calls the vote, at most 60 s | same |
 | Said about the game at the start | `rules(QUICK)`: just the premise, 13 words | `RULES`, 102 words |
 | Reveal story | 2 sentences, under 40 words | 3 to 4 sentences, under 80 words |
 | After the reveal | Goodbye: "call me back" for a rematch (`call_back`) | "Play again?" in the same call |
@@ -60,7 +60,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 
 ## Discussion and voting
 
-- 30 seconds of discussion (`DISCUSSION_SECONDS`). The host runs the timer.
+- Open discussion until any player calls the vote: say "let's vote" on the call, or text `VOTE`. If nobody does, voting starts after 60 seconds (`DISCUSSION_SECONDS`), with a spoken warning at 10 seconds left. The host says "Vote called" or "Time's up".
 - The host then asks each player in speaking order for their vote. You can't vote for yourself. You can change your vote until the last one is in. Missing votes when time runs out count as abstentions.
 - Nobody hears whether they were right until every vote is in.
 
@@ -116,9 +116,13 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 
 ## Decided Dec 19 (Aditri)
 
-10. **The quick game is the format for calls while Chert's 5-minute limit applies.** One clue round with no "another round or guess?" step, 1 interrogation question, 20 s of discussion, shorter rules and a shorter story. The full game stays in code for when a longer call limit is available.
+10. **The quick game is the format for calls while Chert's 5-minute limit applies.** One clue round with no "another round or guess?" step, 1 interrogation question, a short discussion (now up to 60 s, decision 13), shorter rules and a shorter story. The full game stays in code for when a longer call limit is available.
 
 ## Changed Dec 21 after the first playtest (CHE-31)
 
 11. **A quick game opens with just the premise, not a rules walkthrough.** The playtest found the spoken rules redundant: each step's own line already says what to do (the word arrives by text, "Ana, your clue?", "who's the Impostor?"). `rules(QUICK)` is now "One of you is the Impostor, with a different secret word. Let's find them." This saves about 15 s of the 5-minute call.
 12. **Word pairs don't repeat across calls.** A quick game is one game per call, and the list of played pairs used to last only for the call, so the same pair kept coming back. `game.words.PlayedPairs` now keeps the last 40 pairs in `played_pairs.json` (`PAIR_HISTORY`). Every pick avoids them, in either word order and ignoring case. The category is also picked in code, away from the last 3, so Claude doesn't get the same prompt every time. Within one full game, the rounds still share a word on purpose.
+
+## Decided Dec 22 (Aditri, CHE-26)
+
+13. **Any player can call the vote, with a 60-second cap.** The playtest found 20 s of talk too short. Discussion now stays open until someone says "let's vote" (also "ready to vote", "time to vote", or just "vote"; "not ready to vote" doesn't count) or texts `VOTE` or `LET'S VOTE` as the whole message. Other texts during discussion get a reply saying how to call the vote. The cap keeps the reveal inside Chert's 5-minute call: about 1:00 to 2:05 is left for talk, depending on group size and check-in (CHE-26 comment, Dec 21). Voice can't tell who spoke, so the host listens to the whole call. A false trigger only starts the vote early. `facetime.host.discuss`, `facetime.answers.calls_vote`, `imessage.play.is_vote_call`.
