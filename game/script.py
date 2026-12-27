@@ -148,7 +148,7 @@ def clue_skipped(name: str) -> str:
 
 
 def text_fallback_hint(name: str) -> str:
-    return f"{name}, I'm having trouble hearing you. You can text me your clue instead."
+    return f"{name}, I'm having trouble hearing you. Say it again, or text me your clue."
 
 
 # ---- mini-round interrogation ---------------------------------------------
@@ -165,6 +165,10 @@ def interrogation_targets(game: Game, limit: int | None = None) -> list[dict]:
     round, then the shortest. Ties go in speaking order, so it's repeatable.
     Everyone is a candidate, the Impostor included, so being questioned
     means nothing on its own.
+
+    At least one question is about a clue that was heard, if there is one
+    (CHE-30): otherwise a missed clue uses up a quick game's only question and
+    nobody gets questioned about their clue.
     """
     if limit is None:
         limit = game.format.questions_per_round
@@ -179,7 +183,12 @@ def interrogation_targets(game: Game, limit: int | None = None) -> list[dict]:
         return (1 if repeated else 2, len(clue["text"]), index)
 
     ranked = sorted(enumerate(clues), key=vagueness)
-    return [clue for _, clue in ranked[:limit]]
+    picked = [clue for _, clue in ranked[:limit]]
+    if picked and all(c["text"] is None for c in picked):
+        heard = next((clue for _, clue in ranked if clue["text"] is not None), None)
+        if heard is not None:
+            picked[-1] = heard
+    return picked
 
 
 def fallback_question(clue: dict) -> str:

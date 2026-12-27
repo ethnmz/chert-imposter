@@ -34,15 +34,25 @@ class TurnCall:
         turn = Turn(self._serial, player, kind, source)
         reply = asyncio.get_running_loop().create_future()
         self._pending = turn, reply
+        listening = None
         try:
             # The adapter can reject voice immediately if no verified route
             # exists, so the host can request an attributed text response.
-            if not await self._listen(turn):
+            if source != "text":  # open voice at once, before anyone can speak
+                return await reply if await self._listen(turn) else None
+            # A text listener keeps waiting while voice is open too, so an
+            # answer ends the turn even if the listener hasn't returned.
+            listening = asyncio.ensure_future(self._listen(turn))
+            await asyncio.wait([listening, reply], return_when=asyncio.FIRST_COMPLETED)
+            if not reply.done() and not listening.result():
                 return None
             return await reply
         finally:
             self._pending = None
             reply.cancel()
+            if listening is not None:
+                listening.cancel()
+                await asyncio.gather(listening, return_exceptions=True)
 
     def submit(self, turn, player, text):
         """Call on the session event loop with the original turn token."""

@@ -47,6 +47,8 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 | New player | Someone not in the file texts their name and number. They join, and on the next call "hi" is enough. | | |
 | Calling the vote | Talk for a bit, then one player says "okay, let's vote". The host says "Vote called" within about a second and asks everyone to text a name. On another game, have someone text VOTE instead. Also say "I'm not ready to vote" first: it must not start the vote. | | |
 | Discussion cap | Keep talking without calling the vote. The host warns at 10 seconds left and says "Time's up" at 60 s. | | |
+| Short, quick clue (CHE-30) | One player says a one-word clue ("white") the instant the host finishes "your clue?". The host moves on without "I'm having trouble hearing you". | | |
+| Missed clue (CHE-30) | One player stays quiet until the host offers text, then says the clue out loud. It counts. In another game they stay quiet throughout: the host still questions someone else about their clue. | | |
 | Self-vote | One player texts their own name. They get a text back listing the other players, and can vote again. | | |
 | Tied vote | Split the votes 2 and 2. The reveal names the tie, and the Impostor wins. | | |
 | No interrogation leaks | Over the whole game, no question from the host says either secret word. | | |

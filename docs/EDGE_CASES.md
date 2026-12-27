@@ -57,12 +57,14 @@ else.
 
 | Case | What happens | Owner | Status |
 |---|---|---|---|
-| Speech-to-text fails | The player texts their clue (`source="text"`). Host offers this with `text_fallback_hint`. | host, iMessage | Done |
+| Speech-to-text fails | The player texts their clue (`source="text"`). Host offers this with `text_fallback_hint`, and still takes the clue by voice while it waits. | host, iMessage | Done |
+| Player answers over the end of the host's prompt, or the prompt echoes from a phone | What they say after the prompt counts, and the echo is stripped (clues and explanations only). Speech from before the prompt is dropped. | host | Done (CHE-30) |
+| One clue is missed in a quick game | The single question goes to a player whose clue was heard. | game | Done (CHE-30) |
 | Speaker says nothing | Host times out and calls `skip_clue`. The clue is recorded as skipped. | host | Host |
 | Someone speaks out of turn | `record_clue` raises for anyone but the current speaker. The host ignores it. Texts get "it's X's turn" back. | game, iMessage | Done |
 | Empty clue | Rejected. The speaker still has the turn. | game | Done |
 | A player says the secret word as their clue | Allowed. It's a bad move, not a rule break, and the group can call it out. No code rule. | rules | Done |
-| Everyone skips | The round ends. The interrogation asks the skipped players first. | game | Done |
+| Everyone skips | The round ends. The interrogation asks the skipped players. | game | Done |
 
 ## Interrogation
 

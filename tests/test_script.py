@@ -284,3 +284,22 @@ def test_the_vote_reveal_groups_voters_by_who_they_picked():
 def test_with_texted_votes_the_host_does_not_promise_spoken_turns():
     assert script.discussion_end(called=True, by_text=True) == "Vote called."
     assert script.discussion_end(by_text=True) == "Time's up."
+
+
+# ---- a missed clue doesn't use up the grilling (CHE-30) -----------------------
+
+
+def test_quick_game_grills_a_heard_clue_when_another_was_missed():
+    game = after_clues({"Ana": "chewy", "Ben": None, "Cy": "red", "Di": "sweet tooth"})
+    assert [c["player"] for c in script.interrogation_targets(game, limit=1)] == ["Cy"]
+
+
+def test_one_question_is_about_a_heard_clue_even_if_several_were_missed():
+    game = after_clues({"Ana": None, "Ben": None, "Cy": "red", "Di": "chewy"})
+    first, second = script.interrogation_targets(game, limit=2)
+    assert first["text"] is None and second["player"] == "Cy"
+
+
+def test_when_every_clue_was_missed_the_skipped_players_are_asked():
+    game = after_clues(dict.fromkeys(NAMES))
+    assert len(script.interrogation_targets(game, limit=1)) == 1
