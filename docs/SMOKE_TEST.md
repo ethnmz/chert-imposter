@@ -43,6 +43,8 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 | Round cap † (full only) | Choose "another round" after rounds 1 and 2. After round 3 the host says it was the last round and starts the timer without asking. | | |
 | Majority on a split (full only) | 2 say "another round", 2 say "guess". The group votes (a tie means vote). | | |
 | Quick game length | Time the call from answer to "play again" with 4–5 players. It must stay under Chert's 5:00 even when the talk runs the full 60 s; note when the vote starts. After the clues the host says "Clues are in", asks one question, and opens the discussion. The group recap text arrives while the host reads the scores (never before the Impostor is named). The winner card goes up as the host says goodbye, and the host ends with "Just call me back" instead of asking to play again. | | |
+| Returning player | Someone already in `players.json` texts "hi" at the start. They join under their saved name. | | |
+| New player | Someone not in the file texts their name and number. They join, and on the next call "hi" is enough. | | |
 | Calling the vote | Talk for a bit, then one player says "okay, let's vote". The host says "Vote called" within about a second and asks everyone to text a name. On another game, have someone text VOTE instead. Also say "I'm not ready to vote" first: it must not start the vote. | | |
 | Discussion cap | Keep talking without calling the vote. The host warns at 10 seconds left and says "Time's up" at 60 s. | | |
 | Self-vote | One player texts their own name. They get a text back listing the other players, and can vote again. | | |

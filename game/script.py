@@ -78,14 +78,15 @@ def welcome(players: list[str]) -> str:
 
 def text_your_name() -> str:
     """The greeting when players check in by text (players.json holds their numbers)."""
-    return ("Hey everyone! I'm your Impostor host. To join, text me your first name now, "
-            "to this same number.")
+    return ("Hey everyone! I'm your Impostor host. To join, text me at this same number. "
+            "If you've played before, just say hi. If you're new, text your first name "
+            "and your phone number.")
 
 
 def still_waiting(players: list[str]) -> str:
     if not players:
-        return "I don't have anyone yet. Text me your first name to join."
-    return f"I've got {_join(players)} so far. If you're playing, text me your first name."
+        return "I don't have anyone yet. Text me to join. If you're new, send your name and phone number."
+    return f"I've got {_join(players)} so far. If you're playing, text me. If you're new, send your name and phone number."
 
 
 def checked_in(players: list[str]) -> str:

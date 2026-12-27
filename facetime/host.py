@@ -32,7 +32,9 @@ WORD_PAUSE = 5  # seconds to read the word text before the clues start (CHE-29)
 VOTE_SECONDS = 30  # how long players have to text their vote (CHE-29)
 VOTE_REMINDER = 15  # one spoken reminder if a vote is still missing by then
 CHECKIN_SECONDS = 45  # how long players have to text their name at the start of a call
-CHECKIN_REMINDER = 20  # one spoken reminder if someone is still missing by then
+CHECKIN_REMINDER = 20  # one spoken reminder if there are too few players by then
+CHECKIN_MIN = 20  # the shortest check-in: a new player needs time to type a number
+CHECKIN_QUIET = 10  # start once nobody new has joined for this long
 MAX_REDEALS = 2  # deals in a row that a failed word text may end before the host gives up
 CANNOT_TEXT = ("I can't text enough of you to play right now. Check that everyone has "
                "texted me, then call me back.")
@@ -122,18 +124,26 @@ def spoken_list(names):
     return script._join(list(names))
 
 
-async def check_in(game: "Game", call: Call, expected: int, sleep=asyncio.sleep, poll=0.5):
-    """Players join by texting their name (`imessage.play.check_in` adds them).
+async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
+    """Players join by text (`imessage.play.check_in` adds them).
 
-    The host waits until all `expected` phones are in, or CHECKIN_SECONDS, with
-    one spoken reminder. True once at least MIN_PLAYERS have joined.
+    The host can't know how many are coming: a saved player may be absent and a
+    new one may still be typing. So it starts once enough have joined and nobody
+    new has for CHECKIN_QUIET seconds, and never waits past CHECKIN_SECONDS.
+    True once at least MIN_PLAYERS have joined.
     """
-    from game import MIN_PLAYERS
+    from game import MAX_PLAYERS, MIN_PLAYERS
 
     await call.say(script.text_your_name())
     waited, reminded = 0.0, False
-    while len(game.players) < expected and waited < CHECKIN_SECONDS:
-        if not reminded and waited >= CHECKIN_REMINDER:
+    joined, last_join = 0, 0.0
+    while waited < CHECKIN_SECONDS and len(game.players) < MAX_PLAYERS:
+        if len(game.players) != joined:
+            joined, last_join = len(game.players), waited
+        if joined >= MIN_PLAYERS:
+            if waited >= CHECKIN_MIN and waited - last_join >= CHECKIN_QUIET:
+                break
+        elif not reminded and waited >= CHECKIN_REMINDER:
             reminded = True
             await call.say(script.still_waiting(list(game.players)))
         await sleep(poll)
@@ -146,11 +156,10 @@ async def check_in(game: "Game", call: Call, expected: int, sleep=asyncio.sleep,
 
 
 async def welcome(game: "Game", call: Call, count: int | None = None, act=None, *,
-                  checkin: int | None = None, sleep=asyncio.sleep):
+                  checkin: bool = False, sleep=asyncio.sleep):
     """Greet and settle the roster, then explain the rules.
 
-    `checkin` is how many phones can text in (the size of players.json): the
-    host asks everyone to text their name and waits for them. With players
+    `checkin`: the host asks everyone to text in and waits for them. With players
     already joined (a resumed game), it reads them out and asks the group to
     confirm. With neither, it collects names by voice (rehearsals).
     """
@@ -158,7 +167,7 @@ async def welcome(game: "Game", call: Call, count: int | None = None, act=None, 
 
     act = act or direct(game)
     if checkin and not game.players:
-        if not await check_in(game, call, checkin, sleep):
+        if not await check_in(game, call, sleep):
             return False
     elif game.players:
         yes, _ = await ask(call, None, "again", script.welcome(game.players))
@@ -408,14 +417,14 @@ async def show_card(room, result):
 
 async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, questions=None,
                        story=None, recap=None, act=None, room=None, sleep=asyncio.sleep,
-                       max_games=10, checkin=None, text_votes=False):
+                       max_games=10, checkin=False, text_votes=False):
     """A whole call: settle the roster, then games until players stop.
 
     `pick_pair()` returns a WordPair (`game.words.choose_pair`).
     `deliver_words(game, call, act)` texts each word and starts the clues after a
     short pause (`imessage.play.deal_words`).
     `recap()` sends the group recap (`imessage.play.send_recap`), or None.
-    `checkin` (optional) is how many phones can join by texting their name.
+    `checkin`: players join by text (see `check_in`).
     `text_votes`: votes are texted instead of spoken (see `play`).
     A game saved mid-play resumes at its phase, restarting that phase's timer.
     Returns the last Result, or None if the group never got going.
