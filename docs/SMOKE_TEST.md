@@ -48,6 +48,7 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 | Calling the vote | Talk for a bit, then one player says "okay, let's vote". The host says "Vote called" within about a second and asks everyone to text a name. On another game, have someone text VOTE instead. Also say "I'm not ready to vote" first: it must not start the vote. | | |
 | Discussion cap | Keep talking without calling the vote. The host warns at 10 seconds left and says "Time's up" at 60 s. | | |
 | Short, quick clue (CHE-30) | One player says a one-word clue ("white") the instant the host finishes "your clue?". The host moves on without "I'm having trouble hearing you". | | |
+| Talking over the host (CHE-30) | On one player's turn, someone else starts talking while the host is saying "your clue?" and carries on past it. The player then gives their clue. Note whose words the recap shows as the clue. Known risk: the host hears one mixed feed, so the other person's words may be taken as the clue. Fail if that happens in normal play, not just when forced. | | |
 | Missed clue (CHE-30) | One player stays quiet until the host offers text, then says the clue out loud. It counts. In another game they stay quiet throughout: the host still questions someone else about their clue. | | |
 | Self-vote | One player texts their own name. They get a text back listing the other players, and can vote again. | | |
 | Tied vote | Split the votes 2 and 2. The reveal names the tie, and the Impostor wins. | | |
