@@ -366,6 +366,11 @@ async def handle_text(session: GameSession, sender_last4: str, text: str) -> str
 
     def apply(game: Game) -> str | None:
         if player not in game.players:
+            # The host took them for gone (CHE-22), but here they are.
+            if player not in game.waiting:
+                if game.phase is Phase.ENDED:
+                    return None
+                game.add_player(player)
             return "You're in from the next game."
 
         if game.phase is Phase.CLUES:

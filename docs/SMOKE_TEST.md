@@ -54,7 +54,8 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 | "ok" to the word text | Reply "ok" to the word text. The clues start about 5 s after the host says the words are out, whether or not anyone replies, and the "ok" isn't taken as a clue. | | |
 | Missing vote | One player doesn't vote. The host names them once after about 15 s, closes the vote at 30 s, and the game goes on. | | |
 | Vote reveal | The host reads who voted for whom, matching what each player texted, then names the Impostor. | | |
-| Player drops mid-round | A player who has already given a clue hangs up. Known gap: the host can't see who left on Chert's single feed, so each of their later turns times out (about 30 s), and the vote waits its full 30 s before they abstain. Note how long the wait feels. | | |
+| Player drops mid-round | A player hangs up before their clue. Their turn times out, the host asks if they're still here, and removes them when nobody says yes. If it's the Impostor, the game ends with no points. Note how long the wait feels. | | |
+| Quiet but still here | A player stays silent on their clue, then says "I'm here" when asked. They lose the clue but stay in and vote. | | |
 | Leave by text | A player texts `LEAVE GAME` mid-round. They get a goodbye text, later turns skip them, and the recap doesn't reach them. If it's the Impostor, the game ends with no points. | | |
 | Text that can't be delivered † | Only if it happens: that player sits out this game and plays the next. The host says so. | | |
 | Play again (full only) | Second game: new words, new Impostor pick, and scores carry over. | | |

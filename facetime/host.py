@@ -18,7 +18,7 @@ import logging
 from typing import TYPE_CHECKING, Protocol
 
 from facetime.answers import (calls_vote, confirmed, decision, play_again, player_count,
-                              roster_name, spoken_name)
+                              roster_name, spoken_name, still_here)
 from game import script
 
 if TYPE_CHECKING:
@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 ONE_AT_A_TIME = "I hear everyone through one line, so please talk one at a time."
 TEXT_WAIT = 14  # seconds to wait for a texted answer after offering it (inside ask's 15 s)
 WORD_PAUSE = 5  # seconds to read the word text before the clues start (CHE-29)
+PRESENCE_SECONDS = 8  # how long to wait for "is Ana still here?" (CHE-22)
 VOTE_SECONDS = 30  # how long players have to text their vote (CHE-29)
 VOTE_REMINDER = 15  # one spoken reminder if a vote is still missing by then
 CHECKIN_SECONDS = 45  # how long players have to text their name at the start of a call
@@ -88,7 +89,7 @@ def texted(game, wait=TEXT_WAIT, poll=0.5):
     return listen
 
 
-async def ask(call, player, kind, prompt, fallback=None):
+async def ask(call, player, kind, prompt, fallback=None, seconds=15):
     """Say `prompt`, wait for a voice answer, then optionally offer text.
 
     `fallback` is the line that offers text (True: the script's clue hint).
@@ -101,7 +102,7 @@ async def ask(call, player, kind, prompt, fallback=None):
         if source == "text":
             await call.say(fallback)
         try:
-            answer = await asyncio.wait_for(call.receive(player, kind, source), 15)
+            answer = await asyncio.wait_for(call.receive(player, kind, source), seconds)
         except TimeoutError:
             continue
         if answer and answer.strip():
@@ -310,17 +311,29 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
         while game.phase == Phase.CLUES:
             player = game.current_speaker
             clue, source = await ask(call, player, "clue", script.your_turn(player), True)
+            gone = False
+            if not clue and game.phase == Phase.CLUES and game.current_speaker == player:
+                # Chert's single feed never says who hung up, so ask (CHE-22).
+                heard, _ = await ask(call, None, "presence", script.still_here(player),
+                                     seconds=PRESENCE_SECONDS)
+                gone = not still_here(heard)
 
-            def take(g, player=player, clue=clue, source=source):
+            def take(g, player=player, clue=clue, source=source, gone=gone):
                 if g.phase != Phase.CLUES or g.current_speaker != player:
-                    return False
+                    return None  # a text settled the turn meanwhile
                 if clue:
                     g.record_clue(player, clue, source=source)
-                    return False
+                    return None
+                if gone:
+                    g.remove_player(player)
+                    return "gone"
                 g.skip_clue(player)
-                return True
-            if await act(take):
+                return "skipped"
+            settled = await act(take)
+            if settled == "skipped":
                 await call.say(script.clue_skipped(player))
+            elif settled == "gone" and game.phase != Phase.REVEAL:  # else the reveal says it
+                await call.say(script.player_gone(player))
         if game.phase != Phase.INTERROGATION:
             break
         for item in await questions(game):

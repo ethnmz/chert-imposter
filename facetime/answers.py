@@ -20,6 +20,22 @@ def confirmed(text: str | None) -> bool:
     return bool(w & YES) and not w & NO and "not" not in w
 
 
+def still_here(text: str | None) -> bool:
+    """The answer to "is Ana still here?", from anyone on the call.
+
+    Only silence or a clear no means gone. Anything else ("yeah", "I'm here",
+    "sorry, what?") keeps the player in: removing someone who is there is worse
+    than waiting for someone who isn't.
+    """
+    w = set(words(text))
+    if not w:
+        return False
+    away = {"not", "isn't", "isnt"}
+    if "here" in w and not w & away:
+        return True
+    return not w & (NO | away | {"left", "gone", "dropped", "hung"})
+
+
 def decision(text: str | None) -> str | None:
     """'continue', 'vote', or None when neither or both are asked for."""
     t = " ".join(words(text))

@@ -815,3 +815,17 @@ def test_a_late_vote_text_after_the_cap_is_read_as_a_ballot_not_a_trigger():
     reply = run(handle_text(session, last4("Ana"), "VOTE"))
     assert session.game.phase is Phase.VOTING and "Ana" not in session.game.votes
     assert reply.startswith("Reply with one name")
+
+
+def test_a_player_wrongly_taken_for_gone_can_text_back_in_for_the_next_game():
+    session = new_session(Phase.CLUES)
+    player = next(p for p in session.game.players if p != session.game.impostor)
+    do(session, lambda game: game.remove_player(player))
+
+    for _ in range(2):
+        assert run(handle_text(session, last4(player), "hey")) == "You're in from the next game."
+    assert session.game.waiting == [player]
+
+    do(session, lambda game: game.end_session())
+    do(session, lambda game: game.waiting.clear())
+    assert run(handle_text(session, last4(player), "hey")) is None

@@ -71,3 +71,13 @@ def test_these_call_the_vote(heard):
                                    "Ben said sweet, that's weird", "no, let's vote later"])
 def test_these_do_not(heard):
     assert not calls_vote(heard)
+
+
+@pytest.mark.parametrize(("text", "here"), [
+    ("Yeah.", True), ("I'm here", True), ("No, no, I'm here!", True), ("Sorry, what?", True),
+    ("No", False), ("She left", False), ("not here", False), ("she isn't here", False),
+    ("he hung up", False), ("", False), (None, False),
+])
+def test_still_here(text, here):
+    from facetime.answers import still_here
+    assert still_here(text) is here

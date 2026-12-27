@@ -147,6 +147,14 @@ def clue_skipped(name: str) -> str:
     return f"I didn't catch a clue from {name}. Moving on."
 
 
+def still_here(name: str) -> str:
+    return f"Is {name} still here? Anyone can answer."
+
+
+def player_gone(name: str) -> str:
+    return f"Okay, it looks like {name} left. We'll keep going."
+
+
 def text_fallback_hint(name: str) -> str:
     return f"{name}, I'm having trouble hearing you. You can text me your clue instead."
 

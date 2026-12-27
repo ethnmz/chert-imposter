@@ -74,8 +74,9 @@ async def test_all_voice_and_text_missing():
     call.receive.return_value = None
     choose = AsyncMock(return_value=[])
     result = await play(state, call, choose, sleep=AsyncMock())
-    assert result.votes == {}
-    assert all(c["source"] == "skipped" for c in result.clues)
+    # Nobody answers anything, not even "still here?": the call is empty.
+    assert result.votes == {} and result.clues == []
+    assert result.outcome in ("impostor_left", "not_enough_players")
 
 
 @pytest.mark.skipif(not hasattr(game, "Game"), reason="requires CHE-17")

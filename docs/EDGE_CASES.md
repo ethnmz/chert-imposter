@@ -15,8 +15,8 @@ else.
 
 ## Joining and leaving
 
-> [!WARNING]
-> **The host can't detect a silent hang-up yet (CHE-22).** A player who texts `LEAVE GAME` to the line is removed within a few seconds. But Chert delivers the whole FaceTime call as one bridge participant, so nothing calls `remove_player` for someone who just hangs up. The game handles every drop below (tested), but in a real call a dropped player only times out: each of their turns takes about 30 s to skip, and their vote is an abstention. If the Impostor drops, the game goes on instead of ending. Next step: the host asks if they're still there. Rows below marked "Done" are done in the game only.
+> [!NOTE]
+> **How the host notices a silent hang-up (CHE-22).** Chert delivers the whole FaceTime call as one bridge participant, so nothing says who hung up. When a player gives no clue by voice or text, the host asks "Is Ana still here? Anyone can answer." Silence for 8 s, or a clear no, removes them. Any other answer, or a texted clue, keeps them in. Someone who hangs up after their clue isn't noticed until their next clue turn: in a quick game they just miss the vote.
 
 | Case | What happens | Owner | Status |
 |---|---|---|---|
@@ -58,7 +58,7 @@ else.
 | Case | What happens | Owner | Status |
 |---|---|---|---|
 | Speech-to-text fails | The player texts their clue (`source="text"`). Host offers this with `text_fallback_hint`. | host, iMessage | Done |
-| Speaker says nothing | Host times out and calls `skip_clue`. The clue is recorded as skipped. | host | Host |
+| Speaker says nothing | The host asks if they're still here. If so it calls `skip_clue` and the clue is recorded as skipped; if not they're removed. | host | Done |
 | Someone speaks out of turn | `record_clue` raises for anyone but the current speaker. The host ignores it. Texts get "it's X's turn" back. | game, iMessage | Done |
 | Empty clue | Rejected. The speaker still has the turn. | game | Done |
 | A player says the secret word as their clue | Allowed. It's a bad move, not a rule break, and the group can call it out. No code rule. | rules | Done |

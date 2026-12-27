@@ -791,3 +791,89 @@ async def test_check_in_ends_once_nobody_new_is_joining(joins, ends):
     assert await welcome(state, AsyncMock(), checkin=True, sleep=sleep)
     assert abs(sum(spent) - ends) <= 1
     assert len(state.players) == len(joins)
+
+
+# ---- a player who silently hung up (CHE-22) ----------------------------------
+
+
+def clue_time(*names):
+    state = lobby(*names)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    return state
+
+
+def quiet_player(state, silent, presence):
+    """`silent` never gives a clue; `presence` is what is heard to "still here?"."""
+    base = script(state)
+
+    def reply(player, kind, source):
+        if kind == "presence":
+            return presence() if callable(presence) else presence
+        if kind == "clue" and player == silent:
+            return None
+        return base(player, kind, source)
+    return reply
+
+
+@needs_game
+@pytest.mark.parametrize("heard", [None, "no, she left"])
+async def test_a_player_who_hung_up_is_removed_within_their_turn(heard):
+    state = clue_time("Ana", "Ben", "Cy", "Di")
+    silent = next(p for p in state.order if p != state.impostor)
+    call = AsyncMock()
+    call.receive.side_effect = quiet_player(state, silent, heard)
+
+    result = await play(state, call, AsyncMock(return_value=[]), AsyncMock())
+
+    said = said_by(call)
+    assert silent not in state.players and result.rounds == 1
+    assert said.count(game.script.player_gone(silent)) == 1
+    assert game.script.clue_skipped(silent) not in said
+    after = said[said.index(game.script.player_gone(silent)):]
+    assert game.script.ask_vote(silent) not in after
+
+
+@needs_game
+async def test_a_quiet_player_who_is_still_here_only_loses_the_clue():
+    state = clue_time("Ana", "Ben", "Cy")
+    silent = state.order[0]
+    call = AsyncMock()
+    call.receive.side_effect = quiet_player(state, silent, "yeah, I'm here")
+
+    await play(state, call, AsyncMock(return_value=[]), AsyncMock())
+
+    assert silent in state.players
+    assert said_by(call).count(game.script.clue_skipped(silent)) == 1
+    call.receive.assert_any_await(None, "presence", "voice")
+
+
+@needs_game
+async def test_a_clue_texted_while_the_host_asks_keeps_the_player_in():
+    state = clue_time("Ana", "Ben", "Cy")
+    silent = state.order[0]
+
+    def texts_now():
+        state.record_clue(silent, "chewy", source="text")
+        return None
+    call = AsyncMock()
+    call.receive.side_effect = quiet_player(state, silent, texts_now)
+
+    result = await play(state, call, AsyncMock(return_value=[]), AsyncMock())
+
+    assert silent in state.players
+    assert result.clues[0]["text"] == "chewy"
+    assert game.script.player_gone(silent) not in said_by(call)
+
+
+@needs_game
+async def test_the_game_ends_with_no_points_when_the_impostor_hung_up():
+    state = clue_time("Ana", "Ben", "Cy", "Di")
+    call = AsyncMock()
+    call.receive.side_effect = quiet_player(state, state.impostor, None)
+
+    result = await play(state, call, AsyncMock(return_value=[]), AsyncMock())
+
+    assert result.outcome is game.Outcome.IMPOSTOR_LEFT
+    assert set(result.scores.values()) == {0}
+    assert game.script.reveal_facts(result) in said_by(call)

@@ -43,7 +43,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 ## Clue rounds
 
 - Round 1's speaking order is random. Each later round starts one player further along.
-- Each player gives one clue, by voice or by text if audio fails. A player who doesn't answer before the host's timeout is skipped.
+- Each player gives one clue, by voice or by text if audio fails. When a player doesn't answer, the host asks if they're still there. They're skipped if anyone says yes, and removed from the game if nobody does (CHE-22).
 - Saying your secret word as your clue is allowed. It's a bad move, not a rule break.
 
 ## Mini-round interrogation
@@ -87,7 +87,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 |---|---|
 | Lobby | `welcome`, `rules(format)`, `player_joined_mid_game`, `game_full`, `name_taken` |
 | Words | `words_sent`, `sat_out`, `redeal` |
-| Clues | `round_start`, `your_turn`, `text_fallback_hint`, `clue_skipped` |
+| Clues | `round_start`, `your_turn`, `text_fallback_hint`, `still_here`, `clue_skipped`, `player_gone` |
 | Interrogation | `interrogation_questions` |
 | Decision | `decision_prompt`, `decision_result`, or `last_round_done(max_rounds)` when the game skips it |
 | Discussion | `discussion_start`, `discussion_warning`, `discussion_end` |
