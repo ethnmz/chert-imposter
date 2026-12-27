@@ -81,3 +81,21 @@ def test_these_do_not(heard):
 def test_still_here(text, here):
     from facetime.answers import still_here
     assert still_here(text) is here
+
+
+@pytest.mark.parametrize("text", [
+    "No way! Let's vote.", "I don't think it's Ben. Okay, let's vote.", "I don't know, let's vote",
+    "Let\u2019s vote", "can we vote", "we should vote", "vote now please", "Okay, vote!",
+    "It isn't me. I'm ready to vote."])
+def test_a_no_about_something_else_does_not_hide_a_vote_call(text):
+    from facetime.answers import calls_vote
+    assert calls_vote(text)
+
+
+@pytest.mark.parametrize("text", [
+    "I'm not ready to vote", "let's vote after Cy talks", "I don't think we should vote", "don't start voting", "let's not vote yet",
+    "before we start voting, Ben, why red?", "wait until we're ready to vote", "I vote for Ben",
+    "No.", "", None])
+def test_talk_about_voting_does_not_call_the_vote(text):
+    from facetime.answers import calls_vote
+    assert not calls_vote(text)

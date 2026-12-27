@@ -8,6 +8,9 @@ is open counts as that player's answer. Speech already in progress when the
 turn opened (crosstalk, the end of an earlier answer) is dropped, and the
 host's text fallback (CHE-18) covers anything uncertain.
 
+The discussion is different: nobody is addressed and people talk over each other
+without a pause, so every finished piece of speech is passed on as it arrives.
+
 Run the session with no LLM (`AgentSession(stt=..., tts=...)`): it then never
 replies on its own (livekit-agents skips the reply when `llm is None`), and
 all speech comes from the deterministic host script.
@@ -39,6 +42,9 @@ class VoiceCall:
         self._speaking = False
         self._parts: list[str] = []
         self._flush: asyncio.TimerHandle | None = None
+        self._discussion: Turn | None = None  # passing on everything that is said
+        self._heard: list[str] = []         # said while the host was between two receives
+        self._skip = False                  # the next piece began before the discussion opened
         self.call = TurnCall(self.say, self._listen)
         session.on("user_state_changed", self._on_state)
         session.on("user_input_transcribed", self._on_transcript)
@@ -50,7 +56,8 @@ class VoiceCall:
 
     async def say(self, text: str) -> None:
         # Close voice input first so the host's own prompt can't open a turn.
-        self._open = None
+        self._open = self._discussion = None
+        self._heard = []
         handle = self._session.say(text, allow_interruptions=False, add_to_chat_ctx=False)
         await handle.wait_for_playout()
 
@@ -59,6 +66,16 @@ class VoiceCall:
             self._open = None
             return bool(self._text) and await self._text(turn, self.call)
         self._reset()
+        if turn.kind == "discussion":
+            if self._discussion is None:
+                # The piece in progress may be the host's own "say let's vote",
+                # echoed by a phone. What follows it counts.
+                self._skip = self._speaking
+            self._open, self._discussion = None, turn
+            if self._heard:
+                self.call.submit(turn, None, self._heard.pop(0))
+            return True
+        self._discussion = None
         if self._speaking:
             # Speech that began before the turn opened can't count; the next
             # utterance can.
@@ -78,6 +95,7 @@ class VoiceCall:
     def _on_state(self, ev: Any) -> None:
         if ev.new_state == "speaking":
             self._speaking = True
+            self._skip = False  # new speech, not what was in progress at the opening
             if self._speech is None:
                 self._speech = self._open
             if self._flush:
@@ -92,7 +110,15 @@ class VoiceCall:
                 self._schedule()
 
     def _on_transcript(self, ev: Any) -> None:
-        if not ev.is_final or self._speech is None or not ev.transcript.strip():
+        if not ev.is_final or not ev.transcript.strip():
+            return
+        if self._discussion is not None:
+            if self._skip:
+                self._skip = False
+            elif not self.call.submit(self._discussion, None, ev.transcript):
+                self._heard.append(ev.transcript)
+            return
+        if self._speech is None:
             return
         self._parts.append(ev.transcript.strip())
         if not self._speaking:
