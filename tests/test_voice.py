@@ -138,3 +138,73 @@ async def test_close_unsubscribes():
     s = FakeSession()
     VoiceCall(s).close()
     assert all(not fns for fns in s.handlers.values())
+
+
+# ---- discussion: people talk over each other (CHE-26) --------------------------
+
+
+class Talk:
+    """A VoiceCall with hand-fed speech events, listening for a called vote."""
+    def __init__(self):
+        from types import SimpleNamespace as NS
+        self.NS, self.handlers = NS, {}
+        self.voice = VoiceCall(self, settle=0.01)
+
+    def on(self, event, fn):
+        self.handlers[event] = fn
+
+    def speaking(self, now):
+        states = ("speaking", "listening") if now else ("listening", "speaking")
+        self.handlers["user_state_changed"](self.NS(new_state=states[0], old_state=states[1]))
+
+    async def heard(self, *pieces):
+        for text in pieces:
+            self.handlers["user_input_transcribed"](self.NS(is_final=True, transcript=text))
+        await asyncio.sleep(0.01)
+
+    async def listen(self, seconds=0.5):
+        import game
+        from facetime.host import vote_called
+        state = self.NS(phase=game.Phase.DISCUSSION)
+        task = asyncio.ensure_future(vote_called(state, self.voice.call, seconds))
+        await asyncio.sleep(0.01)
+        return task
+
+
+@pytest.mark.asyncio
+async def test_lets_vote_is_heard_while_everyone_keeps_talking():
+    talk = Talk()
+    called = await talk.listen(seconds=30)
+    talk.speaking(True)  # and nobody ever pauses
+    await talk.heard("it's Ben", "no it's not", "okay let's vote", "wait what")
+    assert await asyncio.wait_for(called, 1)
+
+
+@pytest.mark.asyncio
+async def test_the_hosts_own_prompt_echoed_back_does_not_call_the_vote():
+    talk = Talk()
+    talk.speaking(True)
+    called = await talk.listen(seconds=0.1)
+    await talk.heard("say let's vote or text me vote")
+    talk.speaking(False)
+    assert not await called
+
+
+@pytest.mark.asyncio
+async def test_talking_over_the_host_does_not_block_the_next_words():
+    talk = Talk()
+    talk.speaking(True)
+    called = await talk.listen(seconds=30)
+    await talk.heard("so I think Ben", "let's vote")
+    assert await asyncio.wait_for(called, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_noise_with_no_words_does_not_use_up_the_first_lets_vote():
+    talk = Talk()
+    talk.speaking(True)  # a cough as the host finishes: no transcript follows
+    called = await talk.listen(seconds=30)
+    talk.speaking(False)
+    talk.speaking(True)
+    await talk.heard("let's vote")
+    assert await asyncio.wait_for(called, 1)

@@ -445,6 +445,11 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
                 await call.say(script.call_back(recap is not None))
                 return result
             again, _ = await ask(call, None, "again", script.play_again_prompt())
+        except asyncio.CancelledError:  # everyone hung up: nobody is watching the card
+            if card is not None:
+                card.cancel()
+                card = None
+            raise
         finally:
             if card is not None:
                 await card

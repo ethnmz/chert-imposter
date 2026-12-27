@@ -681,3 +681,39 @@ async def test_a_broken_listener_falls_back_to_the_cap():
     said = [c.args[0] for c in call.say.await_args_list]
     assert ran_out == [50, 10]  # the talk ran its full length
     assert game.script.discussion_end(called=False) in said
+
+
+@needs_game
+async def test_a_hang_up_during_the_goodbye_does_not_wait_for_the_winner_card(monkeypatch):
+    import facetime.camera
+
+    goodbye, card = asyncio.Event(), []
+
+    async def show(room, result):
+        try:
+            await forever()
+        finally:
+            card.append("stopped")
+    monkeypatch.setattr(facetime.camera, "show_winner", show)
+    state = game.Game(format=game.QUICK)
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+
+    async def say(text):
+        if text == game.script.call_back(recap=False):
+            await asyncio.sleep(0)
+            goodbye.set()
+            await forever()
+    call.say.side_effect = say
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    host = asyncio.ensure_future(host_session(
+        state, call, pick_pair=AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum")),
+        deliver_words=words, room=object(), sleep=AsyncMock()))
+    await asyncio.wait_for(goodbye.wait(), 5)
+    host.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(host, 1)
+    await asyncio.sleep(0)
+    assert card == ["stopped"]

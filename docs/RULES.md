@@ -24,6 +24,8 @@ speeds: quick about 3:50 for 3 players, 4:15 for 4, 4:35 for 5 and 5:00 for 6. T
 about 5:10 for 3 players and one round, and longer with each round or player. So **use quick with up
 to 5 players** while the 5-minute limit applies. The estimate comes from a time model of the host
 script. It matched Akshi's measured first game to within 3 s, with real calls running about 15% slower.
+These lengths assume 20 seconds of talk. Discussion can now run to 60 (decision 13), which adds up to
+40 seconds. With 5 players and someone who never checks in, that leaves nothing to spare.
 
 The sections below describe the full game. Quick differs only as shown in the table.
 
@@ -125,4 +127,4 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 
 ## Decided Dec 22 (Aditri, CHE-26)
 
-13. **Any player can call the vote, with a 60-second cap.** The playtest found 20 s of talk too short. Discussion now stays open until someone says "let's vote" (also "ready to vote", "time to vote", or just "vote"; "not ready to vote" doesn't count) or texts `VOTE` or `LET'S VOTE` as the whole message. Other texts during discussion get a reply saying how to call the vote. The cap keeps the reveal inside Chert's 5-minute call: about 1:00 to 2:05 is left for talk, depending on group size and check-in (CHE-26 comment, Dec 21). Voice can't tell who spoke, so the host listens to the whole call. A false trigger only starts the vote early. `facetime.host.discuss`, `facetime.answers.calls_vote`, `imessage.play.is_vote_call`.
+13. **Any player can call the vote, with a 60-second cap.** The playtest found 20 s of talk too short. Discussion now stays open until someone says "let's vote" (also "ready to vote", "time to vote", or just "vote"; "can we vote"; "not ready to vote" doesn't count) or texts `VOTE` or `LET'S VOTE` as the whole message. Other texts during discussion get a reply saying how to call the vote. The cap keeps the reveal inside Chert's 5-minute call: about 1:00 to 2:05 is left for talk, depending on group size and check-in (CHE-26 comment, Dec 21). Voice can't tell who spoke, so the host listens to the whole call. A false trigger only starts the vote early. `facetime.host.discuss`, `facetime.answers.calls_vote`, `imessage.play.is_vote_call`.
