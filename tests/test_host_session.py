@@ -370,7 +370,7 @@ async def test_players_check_in_by_text_and_no_names_are_asked_by_voice():
     call = AsyncMock()
     sleep = joining(state, [(2, "Ana"), (4, "Ben"), (6, "Cy")])
 
-    assert await welcome(state, call, checkin=3, sleep=sleep)
+    assert await welcome(state, call, checkin=True, sleep=sleep)
 
     said = [c.args[0] for c in call.say.await_args_list]
     assert said[0] == game.script.text_your_name()
@@ -385,7 +385,7 @@ async def test_check_in_reminds_once_then_starts_with_whoever_texted():
     call = AsyncMock()
     sleep = joining(state, [(1, "Ana"), (2, "Ben"), (30, "Cy")])
 
-    assert await welcome(state, call, checkin=4, sleep=sleep)  # the fourth never texts
+    assert await welcome(state, call, checkin=True, sleep=sleep)
 
     said = [c.args[0] for c in call.say.await_args_list]
     assert said[1] == game.script.still_waiting(["Ana", "Ben"])
@@ -400,7 +400,7 @@ async def test_too_few_check_ins_ends_the_session_without_a_game():
     pick = AsyncMock()
 
     result = await host_session(state, call, pick_pair=pick, deliver_words=AsyncMock(),
-                                checkin=4, sleep=joining(state, [(1, "Ana")]))
+                                checkin=True, sleep=joining(state, [(1, "Ana")]))
 
     assert result is None and state.phase == game.Phase.ENDED
     pick.assert_not_awaited()
@@ -769,6 +769,28 @@ async def test_a_called_vote_moves_straight_to_texted_votes():
     said = said_by(call)
     assert said[said.index("Vote called.") + 1] == game.script.vote_by_text()
     assert {c.args[1] for c in call.receive.await_args_list} == {"discussion"}
+
+
+# ---- how long check-in lasts (CHE-27) ----------------------------------------
+
+
+@needs_game
+@pytest.mark.parametrize(("joins", "ends"), [
+    ([(1, "Ana"), (2, "Ben"), (3, "Cy")], 20),  # a new player may still be typing
+    ([(1, "Ana"), (2, "Ben"), (18, "Cy")], 28),  # 10 s after the last one
+    ([(1, "Ana"), (2, "Ben"), (3, "Cy"), (19, "Di"), (28, "Eve"), (37, "Fay")], 45),  # the cap
+    ([(i + 1, f"P{i}") for i in range(8)], 8),  # full: nobody else can join
+])
+async def test_check_in_ends_once_nobody_new_is_joining(joins, ends):
+    state, spent = game.Game(), []
+    inner = joining(state, list(joins))
+
+    async def sleep(seconds):
+        spent.append(seconds)
+        await inner(seconds)
+    assert await welcome(state, AsyncMock(), checkin=True, sleep=sleep)
+    assert abs(sum(spent) - ends) <= 1
+    assert len(state.players) == len(joins)
 
 
 @needs_game

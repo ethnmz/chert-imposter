@@ -732,46 +732,112 @@ def lobby_session() -> GameSession:
     return GameSession(Game(random.Random(7)))
 
 
-def test_players_join_by_texting_their_name_before_the_first_game():
-    session, messenger = lobby_session(), FakeMessenger()
+def text_in(session, roster, *texts, path=None):
+    """Poll these (sender last 4, text) pairs during check-in. Returns the replies."""
+    messenger = FakeMessenger()
     messenger.inbox = [
-        Inbound("m1", last4("Ana"), "Annie", "2026-12-20T01:00:01Z"),
-        Inbound("m2", last4("Ben"), "i'm ben", "2026-12-20T01:00:02Z"),
-        Inbound("m3", "9999", "Mallory", "2026-12-20T01:00:03Z"),
+        Inbound(f"m{i}", sender, text, f"2026-12-27T01:00:{i:02}Z")
+        for i, (sender, text) in enumerate(texts)
     ]
-
-    run(poll_once(session, messenger, PHONES))
-
-    assert session.game.players == ["Annie", "Ben"]  # the texted name wins over the file's
-    assert session.phone_of("Annie") == PHONES["Ana"]
-    assert messenger.private == [
-        (PHONES["Ana"], "You're in, Annie. Head back to the call."),
-        (PHONES["Ben"], "You're in, Ben. Head back to the call."),
-    ]
+    run(poll_once(session, messenger, roster, path))
+    return messenger.private
 
 
-def test_an_unclear_check_in_text_gets_instructions():
-    session, messenger = lobby_session(), FakeMessenger()
-    messenger.inbox = [Inbound("m1", last4("Ana"), "join ABC123", "2026-12-20T01:00:01Z")]
+@pytest.mark.parametrize("text", ["hi", "Annie", "join ABC123", "👍"])
+def test_a_saved_player_joins_under_their_saved_name_with_any_text(text):
+    session = lobby_session()
 
-    run(poll_once(session, messenger, PHONES))
+    assert text_in(session, dict(PHONES), (last4("Ana"), text)) == [
+        (PHONES["Ana"], "You're in, Ana. Head back to the call.")]
+    assert session.phones == {"Ana": PHONES["Ana"]}
 
+
+def test_a_new_player_signs_up_once_and_is_known_on_the_next_call(tmp_path):
+    path = tmp_path / "players.json"
+    roster = load_roster(path)
+    assert roster == {}
+
+    replies = text_in(lobby_session(), roster, ("4567", "I'm eve, my number is (555) 123-4567"),
+                      path=path)
+
+    assert replies == [("+15551234567", "You're in, Eve. Head back to the call.")]
+    assert load_roster(path) == {"Eve": "+15551234567"}
+    assert path.stat().st_mode & 0o077 == 0
+    assert list(tmp_path.iterdir()) == [path]
+
+    next_call = lobby_session()
+    text_in(next_call, load_roster(path), ("4567", "hi"))
+    assert next_call.game.players == ["Eve"]
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Ana 555 123 4567", ("Ana", "+15551234567")),
+    ("555-123-4567 Ana", ("Ana", "+15551234567")),
+    ("Mary Jo, +44 7700 900123", ("Mary Jo", "+447700900123")),
+    ("my name is ana and my phone number is 1 (555) 123-4567", ("Ana", "+15551234567")),
+    ("Ana and 5551234567", ("Ana", "+15551234567")),
+    ("5551234567", (None, "+15551234567")),
+    ("Ana", (None, None)),
+    ("Ana 123 4567", (None, None)),
+])
+def test_parse_signup(text, expected):
+    assert play.parse_signup(text) == expected
+
+
+def test_a_number_that_is_not_the_senders_is_ignored(tmp_path):
+    session, roster, path = lobby_session(), {}, tmp_path / "players.json"
+
+    assert text_in(session, roster, ("9999", "Eve 555 123 4567"), path=path) == []
+    assert session.game.players == [] and roster == {} and not path.exists()
+
+
+def test_a_new_player_who_leaves_something_out():
+    session, roster = lobby_session(), {}
+
+    # A name alone can't be answered: Chert hides the number.
+    assert text_in(session, roster, ("4567", "Eve")) == []
+    assert text_in(session, roster, ("4567", "5551234567")) == [("+15551234567", play.NAME_HELP)]
+    assert session.game.players == [] and roster == {}
+
+
+def test_a_new_player_cannot_take_a_saved_name():
+    session, roster = lobby_session(), dict(PHONES)
+
+    replies = text_in(session, roster, ("4567", "ana 5551234567"), ("4567", "Ana B 5551234567"))
+
+    assert "different name" in replies[0][1]
+    assert session.game.players == ["Ana B"]
+    assert roster == {**PHONES, "Ana B": "+15551234567"}
+
+
+def test_a_saved_player_who_texts_their_number_again_is_not_saved_twice():
+    session, roster = lobby_session(), {"Ana": "+1 (555) 123-0001"}
+
+    replies = text_in(session, roster, ("0001", "Annie 555 123 0001"), ("0001", "555 123 0001"))
+
+    assert len(replies) == 1  # already in: the second text is not taken for someone else
+    assert session.game.players == ["Ana"] and roster == {"Ana": "+1 (555) 123-0001"}
+
+
+def test_two_phones_with_the_same_last_four_cannot_both_play():
+    session = lobby_session()
+
+    replies = text_in(session, dict(PHONES), ("0001", "hi"), ("0001", "Twin 555 999 0001"))
+
+    assert session.game.players == ["Ana"]
+    assert replies[1][0] == "+15559990001" and "same four digits" in replies[1][1]
+
+
+def test_leave_game_does_not_check_anyone_in():
+    session = lobby_session()
+    assert text_in(session, dict(PHONES), (last4("Ana"), "LEAVE GAME")) == []
     assert session.game.players == []
-    assert messenger.private == [(PHONES["Ana"], play.NAME_HELP)]
 
 
-def test_a_name_already_taken_is_turned_away_and_can_be_retried():
-    session, messenger = lobby_session(), FakeMessenger()
-    messenger.inbox = [
-        Inbound("m1", last4("Ana"), "Sam", "2026-12-20T01:00:01Z"),
-        Inbound("m2", last4("Ben"), "sam", "2026-12-20T01:00:02Z"),
-        Inbound("m3", last4("Ben"), "Sam B", "2026-12-20T01:00:03Z"),
-    ]
-
-    run(poll_once(session, messenger, PHONES))
-
-    assert session.game.players == ["Sam", "Sam B"]
-    assert "different name" in messenger.private[1][1]
+def test_a_player_still_joins_when_the_file_cannot_be_written(tmp_path):
+    session = lobby_session()
+    text_in(session, {}, ("4567", "Eve 5551234567"), path=tmp_path / "missing" / "players.json")
+    assert session.game.players == ["Eve"]
 
 
 def test_nobody_joins_by_text_once_a_game_is_running():

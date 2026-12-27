@@ -11,8 +11,9 @@ Then (terminal 2): chert dev --agent <AGENT_NAME>
 Two modes:
 - **With texts** when PLAYERS_FILE points at players.json ({"Ana": "+1555..."}).
   Every phone must have texted `join <code>` to the line. At the start of the
-  call each player texts their name to join; the names in the file are only
-  labels for whoever keeps it. Words are texted
+  call, saved players text anything to join under their name in the file. New
+  players text their name and number, and are added to the file, which may
+  start out missing. Words are texted
   (`deal_words`), texted clues and votes are read (`poll_forever`), and the recap goes
   to the group (`send_recap`). GAME_STORE (optional) saves the game after
   every change so a restarted host resumes it.
@@ -303,10 +304,11 @@ async def run_call(ctx: JobContext) -> None:
         from imessage.play import load_roster, poll_forever
 
         messenger = ChertMessenger.from_settings(Settings.from_env())
-        # Nobody is joined up front: each listed phone joins by texting a name
-        # at the start of the call (`host.check_in`).
+        # Nobody is joined up front: the host can't see who is on the call, so
+        # each player texts in at the start (`host.check_in`).
         roster = load_roster(Path(roster_file))
-        poller = asyncio.create_task(poll_forever(session, messenger, roster=roster))
+        poller = asyncio.create_task(poll_forever(
+            session, messenger, roster=roster, roster_file=Path(roster_file)))
 
     async def on_shutdown() -> None:
         stop_waiting()
@@ -337,7 +339,7 @@ async def run_call(ctx: JobContext) -> None:
             deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
             questions=questions, story=story, recap=recap,
             act=hint_names(stt, game, session.run), room=ctx.room,
-            checkin=len(set(roster.values())) if roster else None,
+            checkin=roster is not None,
             text_votes=messenger is not None,
         ), room=ctx.room)
         log.info("session over: %s", result.outcome if result else "no game")

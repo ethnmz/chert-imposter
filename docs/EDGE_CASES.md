@@ -48,7 +48,10 @@ else.
 | An "ok" arrives during clues | It is ignored, not taken as a clue. | iMessage | Done (#8) |
 | Claude is down or suggests a bad pair | `choose_pair` uses the curated list. | game | Done (#9) |
 | The same pair twice in one session | `choose_pair` avoids pairs already played until the list runs out. The host keeps the `used` set. | game, host | Done (#9) |
-| Only one phone number known per name | Chert shows only the last 4 digits of a sender, so full numbers come from `players.json` before the game. Two players sharing the last 4 digits can't be told apart by text. | iMessage | Done (#6, #8) |
+| Chert shows only the last 4 digits of a sender | A new player texts their name and full number, which must end with those 4 digits. Both are saved in `players.json` for later calls. | iMessage | Done (CHE-27) |
+| Two players' numbers end in the same 4 digits | Their texts can't be told apart, so the second one can't join and is told why by text. If both are already saved, each has to text their full number to join. | iMessage | Done (CHE-27) |
+| A new player picks a saved player's name | They're asked for a different name. | iMessage | Done (CHE-27) |
+| A new player texts only a name | Chert hides their number, so they get no reply. The host's spoken reminder asks for name and number. | iMessage, host | Known gap |
 
 ## Clues
 

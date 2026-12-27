@@ -7,8 +7,9 @@ Plain code only. Wording lives in the `*_text` functions so it is easy to edit.
     await send_recap(session, messenger)        # game.phase is REVEAL
 
 Chert only shows the last four digits of whoever texts the line, and has no
-list of joined phones. So every player's full number has to be known before the
-game: `load_roster` reads it from a JSON file that is never committed.
+list of joined phones. So a new player texts their name and full number once.
+Both are saved in players.json (never committed), and from then on any text
+from that phone joins them under the saved name (CHE-27).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -160,7 +162,14 @@ def _scoreboard(result: Result) -> str:
 
 
 def load_roster(path: Path) -> dict[str, str]:
-    """Read {"Ana": "+15551230001", ...}. Keep this file out of git."""
+    """Read {"Ana": "+15551230001", ...}. Keep this file out of git.
+
+    A file that doesn't exist yet is an empty roster: the first players to sign
+    up by text create it.
+    """
+    if not path.exists():
+        logger.warning("No saved players at %s yet: everyone signs up by text.", path)
+        return {}
     roster = json.loads(path.read_text())
     if not isinstance(roster, dict) or not all(
         isinstance(name, str) and isinstance(phone, str) for name, phone in roster.items()
@@ -169,9 +178,22 @@ def load_roster(path: Path) -> dict[str, str]:
     return roster
 
 
+def save_roster(path: Path, roster: dict[str, str]) -> None:
+    """Swap in a complete new file, so a crash can't lose anyone. Owner-only access."""
+    temp = path.with_suffix(path.suffix + ".tmp")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as file:
+        json.dump(roster, file, indent=2, ensure_ascii=False)
+    os.replace(temp, path)
+
+
 # ---- check-in by text ----------------------------------------------------------
 
-NAME_HELP = "Text me just your first name to join the game."
+NAME_HELP = "Text me your first name and your phone number together, like: Ana 555 123 4567."
+_NUMBER = re.compile(r"\+?\(?\d[\d\s().-]{7,}\d")
+_NUMBER_LEAD = re.compile(
+    r"[\s,;:-]*\b(?:and\s+)?(?:my\s+)?(?:phone\s+)?(?:number|cell|phone)(?:\s+is|'s)?[\s,;:-]*$"
+    r"|\s+and\s*$", re.IGNORECASE)
 _NAME_LEADS = ("my name is", "my name's", "this is", "it's", "its", "i am", "i'm", "im", "name")
 MAX_NAME = 20
 
@@ -207,16 +229,79 @@ def roster_phone(roster: dict[str, str], sender_last4: str) -> str | None:
     return matches.pop() if len(matches) == 1 else None
 
 
-async def check_in(session: GameSession, phone: str, text: str) -> str:
-    """Join the player who texted their name before the first game. Returns the reply."""
-    name = texted_name(text)
+def full_number(text: str) -> str | None:
+    """A phone number as Chert wants it (+15551234567). Ten digits means US or Canada."""
+    digits = _digits(text)
+    if text.strip().startswith("+"):
+        return f"+{digits}" if 8 <= len(digits) <= 15 else None
+    if len(digits) == 10:
+        return f"+1{digits}"
+    return f"+{digits}" if len(digits) == 11 and digits[0] == "1" else None
+
+
+def _digits(text: str) -> str:
+    return "".join(ch for ch in text if ch.isdigit())
+
+
+def parse_signup(text: str) -> tuple[str | None, str | None]:
+    """(name, phone) from "Ana 555 123 4567" or "I'm Ana, my number is ...". None if missing."""
+    found = _NUMBER.search(text)
+    phone = full_number(found.group()) if found else None
+    if phone is None:
+        return None, None
+    before = _NUMBER_LEAD.sub("", text[:found.start()])
+    return texted_name(before) or texted_name(text[found.end():]), phone
+
+
+async def check_in(
+    session: GameSession,
+    roster: dict[str, str],
+    sender_last4: str,
+    text: str,
+    path: Path | None = None,
+) -> tuple[str | None, str | None]:
+    """Join whoever texted before the first game. Returns (their phone, the reply).
+
+    A saved phone joins under its saved name, whatever the text says. A new
+    player texts their name and full number, which must end with the digits
+    Chert shows for the sender. They are added to `roster`, and saved to `path`.
+    Without a full number there is nobody to reply to, so both are None.
+    """
+    if is_leave(text):
+        return None, None
+    new_name, phone = parse_signup(text)
+    if phone is None:
+        phone = roster_phone(roster, sender_last4)
+    elif not sender_last4 or not phone.endswith(sender_last4):
+        logger.warning("A texted number does not match its sender. Ignored.")
+        return None, None
+    if phone is None:
+        logger.info("A new phone texted without its full number, so it can't be answered.")
+        return None, None
+
+    # Clues and votes are matched by the last four digits, so two can't share them.
+    if any(_digits(other)[-4:] == phone[-4:] for other in session.phones.values()):
+        return phone, ("Your number ends in the same four digits as another player's, "
+                       "so I can't tell your texts apart. Sorry, you can't join this game.")
+
+    saved = next((n for n, p in roster.items() if _digits(p) == _digits(phone)), None)
+    name = saved or new_name
     if name is None:
-        return NAME_HELP
+        return phone, NAME_HELP
+    if saved is None and any(name_key(name) == name_key(other) for other in roster):
+        return phone, f"I already know a {name}. Text me a different name with your number."
     try:
         player = await session.join(name, phone)
     except GameError as error:
-        return f"{error} Text me a different name."
-    return f"You're in, {player}. Head back to the call."
+        return phone, str(error)
+    if saved is None:
+        roster[player] = phone
+        if path is not None:
+            try:
+                save_roster(path, roster)
+            except OSError as error:  # they can still play tonight
+                logger.warning("Could not save a new player: %s", error)
+    return phone, f"You're in, {player}. Head back to the call."
 
 
 # ---- secret words --------------------------------------------------------------
@@ -378,20 +463,27 @@ async def handle_text(session: GameSession, sender_last4: str, text: str) -> str
 
 
 async def poll_once(
-    session: GameSession, messenger: ChertMessenger, roster: dict[str, str] | None = None
+    session: GameSession,
+    messenger: ChertMessenger,
+    roster: dict[str, str] | None = None,
+    roster_file: Path | None = None,
 ) -> int:
     """Fetch new texts, apply each to the game, send the replies. Returns how many arrived.
 
-    With a `roster` (players.json), a listed phone that is not a player yet can
-    join by texting a name while the host is still gathering players (LOBBY).
+    With a `roster` (players.json, maybe still empty), phones that are not
+    playing yet can join while the host is still gathering players (LOBBY). New
+    players are saved to `roster_file`.
     """
     texts: list[Inbound] = await messenger.new_inbound()
     for text in texts:
         # Look the number up first: LEAVE GAME removes it, and they still get a goodbye.
         phone = session.phone_of(session.player_for_phone(text.sender_last4) or "")
-        if not phone and roster and session.game.phase is Phase.LOBBY:
-            phone = roster_phone(roster, text.sender_last4)
-            reply = await check_in(session, phone, text.text) if phone else None
+        gathering = roster is not None and session.game.phase is Phase.LOBBY
+        # A full number means a sign-up, even if a player's number ends the same.
+        given = parse_signup(text.text)[1] if gathering else None
+        if gathering and (not phone or (given and _digits(given) != _digits(phone))):
+            phone, reply = await check_in(
+                session, roster, text.sender_last4, text.text, roster_file)
         else:
             reply = await handle_text(session, text.sender_last4, text.text)
         if reply and phone:
@@ -407,12 +499,13 @@ async def poll_forever(
     messenger: ChertMessenger,
     seconds: float = POLL_SECONDS,
     roster: dict[str, str] | None = None,
+    roster_file: Path | None = None,
 ) -> None:
     """Run alongside the call. Cancel the task to stop. A failed poll is retried next time."""
     await messenger.skip_existing()
     while True:
         try:
-            await poll_once(session, messenger, roster)
+            await poll_once(session, messenger, roster, roster_file)
         except ChertError as error:
             logger.warning("Could not check for texts: %s", error)
         await asyncio.sleep(seconds)
