@@ -30,18 +30,33 @@ def decision(text: str | None) -> str | None:
     return "continue" if more else "vote"
 
 
-_CALL_VOTE = re.compile(
-    r"\b(let'?s|lets|ready to|time to|start the|start|call the|go to the|we can) vot(e|ing)\b")
+# Asking outright. A "no" or "don't" nearby is about something else:
+# "I don't know, let's vote". Only putting it off ("let's vote later") cancels it.
+_ASK_VOTE = re.compile(r"\b(let'?s|let us|can we)( just| go)? vote\b(?!.*\b(later|after|when|once)\b)")
+# These can be turned down ("I'm not ready to vote") or put off ("before we
+# start voting"), so the words before them matter.
+_MAYBE_VOTE = re.compile(
+    r"\b(ready to|time to|start the|start|call the|go to the|we can|we should|should we) vot(e|ing)\b")
+_NOT_YET = {"not", "no", "never", "don't", "dont", "isn't", "aren't", "can't", "shouldn't",
+            "before", "until", "till", "when", "if", "once", "after"}
+_VOTE_FILLER = {"okay", "ok", "alright", "so", "now", "please", "guys", "everyone", "yeah", "yes"}
 
 
 def calls_vote(text: str | None) -> bool:
     """True when someone in the discussion asks to start the vote: "Let's vote",
-    "Okay, ready to vote", or just "Vote". "I'm not ready to vote" is not."""
-    w = words(text)
-    if not w or {"not", "don't", "dont", "no"} & set(w):
-        return False
-    t = " ".join(w)
-    return t in {"vote", "vote now", "voting"} or bool(_CALL_VOTE.search(t))
+    "Okay, ready to vote", or just "Vote". "I'm not ready to vote" is not.
+
+    Each sentence is read on its own, so "No way! Let's vote." counts.
+    """
+    for sentence in re.split(r"[.!?;]+", (text or "").replace("\u2019", "'")):
+        w = words(sentence)
+        t = " ".join(w)
+        if _ASK_VOTE.search(t) or [x for x in w if x not in _VOTE_FILLER] in (["vote"], ["voting"]):
+            return True
+        maybe = _MAYBE_VOTE.search(t)
+        if maybe and not _NOT_YET & set(t[:maybe.start()].split()[-5:]):
+            return True
+    return False
 
 
 def _sound(word: str) -> str:
