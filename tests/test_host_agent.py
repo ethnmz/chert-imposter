@@ -20,29 +20,24 @@ async def started():
     return session
 
 
-async def test_texted_words_reminds_then_starts_without_late_players():
-    session = await started()
-    messenger = AsyncMock()
-    await session.run(lambda g: g.confirm_word("Ana"))
-    call = AsyncMock()
-    deliver = host_agent.texted_words(session, messenger, wait=0.04, poll=0.01)
-    await deliver(session.game, call, session.run)
-    assert messenger.send_private.await_count == 3
-    said = [c.args[0] for c in call.say.await_args_list]
-    assert said[0] == game.script.words_sent()
-    assert any("Ben" in line and "Cy" in line and "Ana" not in line for line in said[1:])
-    assert session.game.phase == game.Phase.CLUES
-
-
-async def test_texted_words_returns_once_everyone_replied():
-    session = await started()
-    for name in PHONES:
-        await session.run(lambda g, n=name: g.confirm_word(n))
-    call = AsyncMock()
-    await host_agent.texted_words(session, AsyncMock(), wait=5, poll=0.01)(
+async def test_the_clues_start_after_a_short_pause_with_no_replies():
+    session, messenger, call, pause = await started(), AsyncMock(), AsyncMock(), AsyncMock()
+    await host_agent.texted_words(session, messenger, sleep=pause)(
         session.game, call, session.run)
-    assert call.say.await_count == 1  # no reminder
+    assert messenger.send_private.await_count == 3
+    assert [c.args[0] for c in call.say.await_args_list] == [game.script.words_sent()]
+    pause.assert_awaited_once_with(host_agent.WORD_PAUSE)
     assert session.game.phase == game.Phase.CLUES
+
+
+async def test_a_game_that_ends_during_the_pause_is_left_alone():
+    session = await started()
+
+    async def pause(_):
+        await session.leave(session.game.impostor)
+    await host_agent.texted_words(session, AsyncMock(), sleep=pause)(
+        session.game, AsyncMock(), session.run)
+    assert session.game.phase == game.Phase.REVEAL
 
 
 async def test_claude_helpers_work_without_a_client():
@@ -189,7 +184,7 @@ async def test_a_player_who_cannot_be_texted_sits_out_and_the_host_says_so():
     crew = next(p for p in session.game.players if p != session.game.impostor)
     call = AsyncMock()
     deliver = host_agent.texted_words(session, refusing(session.phone_of(crew)),
-                                      wait=0.02, poll=0.01)
+                                      pause=0)
     await deliver(session.game, call, session.run)
     said = [c.args[0] for c in call.say.await_args_list]
     assert said[0] == game.script.sat_out([crew])
@@ -204,7 +199,7 @@ async def test_when_the_impostor_cannot_be_texted_the_host_does_not_wait_for_rep
     impostor = session.game.impostor
     call = AsyncMock()
     deliver = host_agent.texted_words(session, refusing(session.phone_of(impostor)),
-                                      wait=5, poll=0.01)
+                                      pause=0)
     await deliver(session.game, call, session.run)
     assert [c.args[0] for c in call.say.await_args_list] == [game.script.sat_out([impostor])]
     assert session.game.phase == game.Phase.REVEAL

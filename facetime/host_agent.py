@@ -13,7 +13,7 @@ Two modes:
   Every phone must have texted `join <code>` to the line. At the start of the
   call each player texts their name to join; the names in the file are only
   labels for whoever keeps it. Words are texted
-  (`deal_words`), texted answers are read (`poll_forever`), and the recap goes
+  (`deal_words`), texted clues and votes are read (`poll_forever`), and the recap goes
   to the group (`send_recap`). GAME_STORE (optional) saves the game after
   every change so a restarted host resumes it.
 - **Rehearsal** otherwise: names are collected by voice, nothing is texted, and
@@ -42,7 +42,7 @@ from facetime import visualizer
 from facetime.bridge import RoomClosed, wait_for_bridge
 from facetime.diagnostics import observe
 from facetime.greet import greet_on_bridge_ready
-from facetime.host import CONFIRM_SECONDS, host_session, texted
+from facetime.host import WORD_PAUSE, host_session, texted
 from facetime.voice import VoiceCall
 
 load_dotenv()
@@ -149,12 +149,13 @@ async def rehearsal_words(game, call, act):
     await act(lambda g: g.close_confirmations() if g.phase == Phase.WORDS else None)
 
 
-def texted_words(session, messenger, wait=CONFIRM_SECONDS, poll=0.5):
-    """Text each word, then wait for replies (applied by the text poller).
+def texted_words(session, messenger, pause=WORD_PAUSE, sleep=asyncio.sleep):
+    """Text each word, give players a moment to read it, then start the clues.
 
-    A player who can't be texted sits this game out, and the host says so. If
-    that ends the game (they were the Impostor, or too few are left), return at
-    once: `host_session` sees the phase and deals again.
+    Nobody has to reply (CHE-29). A player who can't be texted sits this game
+    out, and the host says so. If that ends the game (they were the Impostor, or
+    too few are left), return at once: `host_session` sees the phase and deals
+    again.
     """
     from game import Phase, script
     from imessage.play import deal_words_or_remove
@@ -167,15 +168,7 @@ def texted_words(session, messenger, wait=CONFIRM_SECONDS, poll=0.5):
         if game.phase == Phase.REVEAL:
             return
         await call.say(script.words_sent())
-        steps = int(wait / poll)
-        for step in range(steps):
-            if game.phase != Phase.WORDS:
-                return
-            if step == steps // 2:
-                waiting = [p for p in game.players if p not in game.confirmed]
-                if waiting:
-                    await call.say(script.waiting_for_confirmations(waiting))
-            await asyncio.sleep(poll)
+        await sleep(pause)
         await act(lambda g: g.close_confirmations() if g.phase == Phase.WORDS else None)
     return deliver
 
@@ -345,6 +338,7 @@ async def run_call(ctx: JobContext) -> None:
             questions=questions, story=story, recap=recap,
             act=hint_names(stt, game, session.run), room=ctx.room,
             checkin=len(set(roster.values())) if roster else None,
+            text_votes=messenger is not None,
         ), room=ctx.room)
         log.info("session over: %s", result.outcome if result else "no game")
     finally:

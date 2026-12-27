@@ -24,8 +24,8 @@ the v1 game flow in [PRD.md](PRD.md). Mark each step pass or fail and note what 
 | 4 | Host questions a vague clue without exposing the Impostor | | |
 | 5 | "Another round" and "Guess the Impostor" are both understood | | |
 | 5 | Speaking order rotates in the second round | | |
-| 6 | Discussion stays open until someone says "let's vote" or texts VOTE (60 s at most), then each player is asked to vote | | |
-| 6 | A vote sent by iMessage is accepted when audio fails | | |
+| 6 | Discussion stays open until someone says "let's vote" or texts VOTE (60 s at most), then everyone is asked to text a name | | |
+| 6 | Every texted vote is counted, and nobody hears a vote before they are all in | | |
 | 7 | Reveal names the Impostor and both words, and handles a tie | | |
 | 7 | Winner appears on the host's FaceTime camera | | |
 | 7 | Recap arrives in the group iMessage chat | | |
@@ -43,14 +43,16 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 | Round cap † (full only) | Choose "another round" after rounds 1 and 2. After round 3 the host says it was the last round and starts the timer without asking. | | |
 | Majority on a split (full only) | 2 say "another round", 2 say "guess". The group votes (a tie means vote). | | |
 | Quick game length | Time the call from answer to "play again" with 4–5 players. It must stay under Chert's 5:00 even when the talk runs the full 60 s; note when the vote starts. After the clues the host says "Clues are in", asks one question, and opens the discussion. The group recap text arrives while the host reads the scores (never before the Impostor is named). The winner card goes up as the host says goodbye, and the host ends with "Just call me back" instead of asking to play again. | | |
-| Calling the vote | Talk for a bit, then one player says "okay, let's vote". The host says "Vote called" within about a second and starts asking for votes. On another game, have someone text VOTE instead. Also say "I'm not ready to vote" first: it must not start the vote. | | |
+| Calling the vote | Talk for a bit, then one player says "okay, let's vote". The host says "Vote called" within about a second and asks everyone to text a name. On another game, have someone text VOTE instead. Also say "I'm not ready to vote" first: it must not start the vote. | | |
 | Discussion cap | Keep talking without calling the vote. The host warns at 10 seconds left and says "Time's up" at 60 s. | | |
-| Self-vote | One player votes for themselves. The host refuses and asks again. | | |
+| Self-vote | One player texts their own name. They get a text back listing the other players, and can vote again. | | |
 | Tied vote | Split the votes 2 and 2. The reveal names the tie, and the Impostor wins. | | |
 | No interrogation leaks | Over the whole game, no question from the host says either secret word. | | |
 | Secret word as a clue | Someone says their own word as a clue. The host accepts it without comment. | | |
-| Late "ok" text | Reply "ok" to the word text after clues have started. It isn't taken as a clue. | | |
-| Player drops mid-round | A player who has already given a clue hangs up. Known gap: the host can't see who left on Chert's single feed, so each of their later turns times out (about 30 s) and they abstain from the vote. Note how long the wait feels. | | |
+| "ok" to the word text | Reply "ok" to the word text. The clues start about 5 s after the host says the words are out, whether or not anyone replies, and the "ok" isn't taken as a clue. | | |
+| Missing vote | One player doesn't vote. The host names them once after about 15 s, closes the vote at 30 s, and the game goes on. | | |
+| Vote reveal | The host reads who voted for whom, matching what each player texted, then names the Impostor. | | |
+| Player drops mid-round | A player who has already given a clue hangs up. Known gap: the host can't see who left on Chert's single feed, so each of their later turns times out (about 30 s), and the vote waits its full 30 s before they abstain. Note how long the wait feels. | | |
 | Leave by text | A player texts `LEAVE GAME` mid-round. They get a goodbye text, later turns skip them, and the recap doesn't reach them. If it's the Impostor, the game ends with no points. | | |
 | Text that can't be delivered † | Only if it happens: that player sits out this game and plays the next. The host says so. | | |
 | Play again (full only) | Second game: new words, new Impostor pick, and scores carry over. | | |

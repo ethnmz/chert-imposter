@@ -268,3 +268,19 @@ def test_the_discussion_tells_players_how_to_call_the_vote_and_the_cap():
 def test_the_host_says_whether_the_vote_was_called_or_time_ran_out():
     assert script.discussion_end(called=True).startswith("Vote called.")
     assert script.discussion_end().startswith("Time's up.")
+
+
+# ---- texted votes and who voted for whom (CHE-29) ----------------------------
+
+
+def test_the_vote_reveal_groups_voters_by_who_they_picked():
+    from types import SimpleNamespace
+
+    result = SimpleNamespace(votes={"Ana": "Cy", "Cy": "Ana", "Ben": "Cy"})
+    assert script.votes_reveal(result) == "Ana and Ben voted for Cy. Cy voted for Ana."
+    assert script.votes_reveal(SimpleNamespace(votes={})) == ""
+
+
+def test_with_texted_votes_the_host_does_not_promise_spoken_turns():
+    assert script.discussion_end(called=True, by_text=True) == "Vote called."
+    assert script.discussion_end(by_text=True) == "Time's up."
