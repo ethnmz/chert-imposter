@@ -88,6 +88,8 @@ def new_session(phase: Phase = Phase.WORDS) -> GameSession:
     if phase is Phase.DECISION:
         return session
     game.close_decision()
+    if phase is Phase.DISCUSSION:
+        return session
     game.end_discussion()
     if phase is Phase.VOTING:
         return session
@@ -724,3 +726,35 @@ def test_two_listed_phones_with_the_same_last_four_cannot_check_in():
     assert play.roster_phone(roster, "0001") is None
     assert play.roster_phone(roster, "01") is None
     assert play.roster_phone({"Ana": "+15551230001"}, "0001") == "+15551230001"
+
+
+# ---- calling the vote during discussion (CHE-26) ----------------------------
+
+
+@pytest.mark.parametrize("text", ["VOTE", "vote", " Vote! ", "let's vote", "Let\u2019s vote.", "vote now"])
+def test_texting_vote_during_discussion_starts_the_vote(text):
+    session = new_session(Phase.DISCUSSION)
+    reply = run(handle_text(session, last4("Ana"), text))
+    assert session.game.phase is Phase.VOTING
+    assert reply.startswith("Vote called")
+
+
+@pytest.mark.parametrize("text", ["I think Ben is the impostor", "don't vote yet", "vote Ben", "Ben"])
+def test_other_texts_during_discussion_do_not_start_the_vote(text):
+    session = new_session(Phase.DISCUSSION)
+    reply = run(handle_text(session, last4("Ana"), text))
+    assert session.game.phase is Phase.DISCUSSION
+    assert reply == "Text VOTE when you're ready to vote."
+
+
+def test_a_stranger_cannot_call_the_vote():
+    session = new_session(Phase.DISCUSSION)
+    assert run(handle_text(session, "9999", "VOTE")) is None
+    assert session.game.phase is Phase.DISCUSSION
+
+
+def test_a_late_vote_text_after_the_cap_is_read_as_a_ballot_not_a_trigger():
+    session = new_session(Phase.VOTING)
+    reply = run(handle_text(session, last4("Ana"), "VOTE"))
+    assert session.game.phase is Phase.VOTING and "Ana" not in session.game.votes
+    assert reply.startswith("Reply with one name")

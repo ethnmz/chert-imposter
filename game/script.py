@@ -272,15 +272,18 @@ def decision_result(another_round: bool) -> str:
 
 
 def discussion_start(seconds: int = DISCUSSION_SECONDS) -> str:
-    return f"You've got {seconds} seconds to talk it out. Go!"
+    return (f"Talk it out. When you're ready, say \"let's vote\" or text me VOTE. "
+            f"You've got up to {seconds} seconds. Go!")
 
 
 def discussion_warning(seconds_left: int = 10) -> str:
     return f"{seconds_left} seconds left."
 
 
-def discussion_end() -> str:
-    return "Time's up. I'll ask each of you for your vote. No reactions until everyone's in."
+def discussion_end(called: bool = False) -> str:
+    """`called`: a player called the vote before the cap ran out."""
+    opener = "Vote called." if called else "Time's up."
+    return f"{opener} I'll ask each of you for your vote. No reactions until everyone's in."
 
 
 def ask_vote(name: str) -> str:

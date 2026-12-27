@@ -31,6 +31,7 @@ POLL_SECONDS = 3.0
 _ACKS = {"ok", "okay", "k", "kk", "got it", "gotit", "yes", "yep", "yup", "y", "ready", "done", "👍"}
 _CONTINUE = ("another", "again", "round", "continue", "more")
 _VOTE = ("vote", "guess")
+_VOTE_CALLS = {"vote", "vote now", "let's vote", "lets vote"}
 
 CONFIRMED_REPLY = "Got it. Head back to the call. If you have to go, text LEAVE GAME."
 LEFT_REPLY = "You're out of the game. Thanks for playing!"
@@ -227,6 +228,12 @@ def is_leave(text: str) -> bool:
     return text.lower().strip(" \t\n.!").split() == ["leave", "game"]
 
 
+def is_vote_call(text: str) -> bool:
+    """Only the whole message VOTE (or LET'S VOTE): talk texted mid-discussion
+    that happens to mention voting must not start the vote (CHE-26)."""
+    return " ".join(text.lower().replace("\u2019", "'").strip(" \t\n.!").split()) in _VOTE_CALLS
+
+
 def parse_choice(text: str) -> Choice | None:
     """"Another round" or "Guess the Impostor". None when it is not clear."""
     lowered = text.lower()
@@ -290,6 +297,12 @@ async def handle_text(session: GameSession, sender_last4: str, text: str) -> str
                 return "Reply ROUND for another round, or VOTE to guess the Impostor."
             game.record_decision(player, choice)
             return "Counted."
+
+        if game.phase is Phase.DISCUSSION:
+            if not is_vote_call(text):
+                return "Text VOTE when you're ready to vote."
+            game.end_discussion()
+            return "Vote called. The host will ask for votes now."
 
         if game.phase is Phase.VOTING:
             target = parse_vote(text, game.players, player)
