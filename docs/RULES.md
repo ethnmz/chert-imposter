@@ -61,15 +61,15 @@ The sections below describe the full game. Quick differs only as shown in the ta
 ## Discussion and voting
 
 - Open discussion until any player calls the vote: say "let's vote" on the call, or text `VOTE`. If nobody does, voting starts after 60 seconds (`DISCUSSION_SECONDS`), with a spoken warning at 10 seconds left. The host says "Vote called" or "Time's up".
-- The host then asks each player in speaking order for their vote. You can't vote for yourself. You can change your vote until the last one is in. Missing votes when time runs out count as abstentions.
-- Nobody hears whether they were right until every vote is in.
+- Everyone then texts the host one name, all at the same time. The host gives one reminder after 15 seconds and closes the vote after 30, or as soon as every vote is in. (In a rehearsal with no texting, it asks each player out loud instead.) You can't vote for yourself. You can change your vote until the last one is in. Missing votes when time runs out count as abstentions.
+- Votes are secret until every vote is in. Before that the host only says who still has to vote.
 
 ## Reveal
 
 - **The group wins** only if the Impostor alone has the most votes.
 - **The Impostor wins** if someone else has the most votes, the top is a tie, or nobody voted.
 - If the Impostor leaves the call, or too few players are left, the game ends with no points.
-- The host tells a short story from the real clues (Claude, optional), then the facts: who the Impostor was, both words, and the result. The facts always come from code (`reveal_facts`), never from Claude.
+- The host tells a short story from the real clues (Claude, optional), then who voted for whom, then the facts: who the Impostor was, both words, and the result. The facts always come from code (`reveal_facts`), never from Claude.
 
 ## Scoring
 
@@ -86,13 +86,13 @@ The sections below describe the full game. Quick differs only as shown in the ta
 | Phase | Lines (`game/script.py`) |
 |---|---|
 | Lobby | `welcome`, `rules(format)`, `player_joined_mid_game`, `game_full`, `name_taken` |
-| Words | `words_sent`, `sat_out`, `redeal`, `waiting_for_confirmations` |
+| Words | `words_sent`, `sat_out`, `redeal` |
 | Clues | `round_start`, `your_turn`, `text_fallback_hint`, `clue_skipped` |
 | Interrogation | `interrogation_questions` |
 | Decision | `decision_prompt`, `decision_result`, or `last_round_done(max_rounds)` when the game skips it |
 | Discussion | `discussion_start`, `discussion_warning`, `discussion_end` |
-| Voting | `ask_vote`, `vote_unclear`, `no_self_vote`, `votes_in` |
-| Reveal | `reveal_story`, then `reveal_facts`, `scoreboard`, `winner_caption` (camera) |
+| Voting | `vote_by_text`, `waiting_for_votes`, `votes_in` (rehearsal: `ask_vote`, `vote_unclear`, `no_self_vote`) |
+| Reveal | `reveal_story`, `votes_reveal`, then `reveal_facts`, `scoreboard`, `winner_caption` (camera) |
 | After | `play_again_prompt`, `goodbye` (full); `call_back` (quick) |
 
 The group iMessage recap is built by `imessage/play.py` (CHE-18).
@@ -126,3 +126,8 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 ## Decided Dec 22 (Aditri, CHE-26)
 
 13. **Any player can call the vote, with a 60-second cap.** The playtest found 20 s of talk too short. Discussion now stays open until someone says "let's vote" (also "ready to vote", "time to vote", or just "vote"; "not ready to vote" doesn't count) or texts `VOTE` or `LET'S VOTE` as the whole message. Other texts during discussion get a reply saying how to call the vote. The cap keeps the reveal inside Chert's 5-minute call: about 1:00 to 2:05 is left for talk, depending on group size and check-in (CHE-26 comment, Dec 21). Voice can't tell who spoke, so the host listens to the whole call. A false trigger only starts the vote early. `facetime.host.discuss`, `facetime.answers.calls_vote`, `imessage.play.is_vote_call`.
+
+## Changed Dec 27 after the first playtest (CHE-29)
+
+14. **No "Reply OK" step.** The clues start 5 seconds after the word texts go out (`WORD_PAUSE`). An "ok" is still never taken as a clue.
+15. **Votes are texted, and secret until they're all in.** Going around the call out loud was awkward, and later voters heard the earlier votes. Text is the only way to vote on a real call: whoever doesn't text within 30 seconds (`VOTE_SECONDS`) abstains. The host then reads out who voted for whom, just before naming the Impostor. `facetime.host.collect_text_votes`, `game.script.votes_reveal`.

@@ -111,7 +111,7 @@ def name_taken(name: str) -> str:
 
 
 def words_sent() -> str:
-    return "I just texted everyone your secret word. Reply to my text once you've got it."
+    return "I just texted everyone your secret word. Take a look, and keep it to yourself."
 
 
 def sat_out(names: list[str]) -> str:
@@ -125,10 +125,6 @@ def redeal() -> str:
     """Said when a text failure ended the game before it started. Never reveal that game:
     nobody played it, and its result would name the player who couldn't be texted."""
     return "Let me deal that again."
-
-
-def waiting_for_confirmations(names: list[str]) -> str:
-    return f"Still waiting on {_join(names)} to reply to my text."
 
 
 # ---- clue rounds ------------------------------------------------------------
@@ -280,10 +276,23 @@ def discussion_warning(seconds_left: int = 10) -> str:
     return f"{seconds_left} seconds left."
 
 
-def discussion_end(called: bool = False) -> str:
-    """`called`: a player called the vote before the cap ran out."""
+def discussion_end(called: bool = False, by_text: bool = False) -> str:
+    """`called`: a player called the vote before the cap ran out.
+    `by_text`: votes are texted, so `vote_by_text` follows instead of spoken turns."""
     opener = "Vote called." if called else "Time's up."
+    if by_text:
+        return opener
     return f"{opener} I'll ask each of you for your vote. No reactions until everyone's in."
+
+
+def vote_by_text() -> str:
+    return ("Text me the name of who you think is the Impostor. Votes stay secret until "
+            "they're all in, so no hints out loud.")
+
+
+def waiting_for_votes(names: list[str]) -> str:
+    """Says who hasn't voted yet, never who anyone voted for."""
+    return f"Still waiting on a vote from {_join(names)}."
 
 
 def ask_vote(name: str) -> str:
@@ -303,6 +312,17 @@ def votes_in() -> str:
 
 
 # ---- reveal ----------------------------------------------------------------
+
+
+def votes_reveal(result: Result) -> str:
+    """Who voted for whom, said just before `reveal_facts`. "" when nobody voted.
+
+    Voters are grouped by who they picked, so it stays short with 8 players.
+    """
+    voters: dict[str, list[str]] = {}
+    for voter, target in result.votes.items():
+        voters.setdefault(target, []).append(voter)
+    return " ".join(f"{_join(names)} voted for {target}." for target, names in voters.items())
 
 
 def reveal_facts(result: Result) -> str:

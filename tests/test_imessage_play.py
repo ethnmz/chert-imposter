@@ -14,7 +14,6 @@ from imessage.play import (
     deal_words,
     deal_words_or_remove,
     handle_text,
-    CONFIRMED_REPLY,
     LEFT_REPLY,
     is_leave,
     load_roster,
@@ -116,7 +115,7 @@ def test_every_player_gets_a_word_in_the_same_format():
         assert lines[0] == "Impostor, game 1"
         assert lines[1] == "Category: Candy"
         assert lines[2].startswith("Your word: ")
-        assert lines[3] == "Keep it secret. Reply OK when you have it."
+        assert lines[3] == "Keep it secret. If you have to go, text LEAVE GAME."
         assert "impostor" not in "\n".join(lines[1:]).lower()
         words[name] = lines[2].removeprefix("Your word: ")
     impostor = session.game.impostor
@@ -161,22 +160,14 @@ def test_words_cannot_be_dealt_before_a_game_starts():
 # ---- incoming texts ------------------------------------------------------------
 
 
-def test_any_reply_confirms_the_word():
+def test_a_reply_to_the_word_text_is_not_needed_and_changes_nothing():
     session = new_session()
-
-    reply = run(handle_text(session, last4("Ana"), "ok"))
-
-    assert reply == CONFIRMED_REPLY
-    assert session.game.confirmed == {"Ana"}
-
-
-def test_the_last_confirmation_starts_the_clues():
-    session = new_session()
+    before = session.game.to_dict()
 
     for name in PHONES:
-        run(handle_text(session, last4(name), "👍"))
+        assert run(handle_text(session, last4(name), "ok")) is None
 
-    assert session.game.phase is Phase.CLUES
+    assert session.game.to_dict() == before
 
 
 def test_a_text_from_an_unknown_number_is_ignored():
@@ -207,8 +198,8 @@ def test_a_clue_from_someone_else_is_turned_away():
     assert session.game.clues == []
 
 
-@pytest.mark.parametrize("late", ["ok", "OK!", "Got it.", "👍", ""])
-def test_a_late_confirmation_is_not_taken_as_a_clue(late):
+@pytest.mark.parametrize("late", ["ok", "OK!", "Got it.", "👍", "Thanks!", ""])
+def test_an_ok_to_the_word_text_is_not_taken_as_a_clue(late):
     session = new_session(Phase.CLUES)
 
     reply = run(handle_text(session, last4(session.game.current_speaker), late))
@@ -303,34 +294,34 @@ def test_a_player_who_joined_mid_game_is_told_to_wait():
 
 
 def test_poll_once_applies_each_text_and_replies_to_the_sender():
-    session, messenger = new_session(), FakeMessenger()
+    session, messenger = new_session(Phase.VOTING), FakeMessenger()
     messenger.inbox = [
-        Inbound("m1", last4("Ana"), "ok", "2026-12-17T01:00:01Z"),
+        Inbound("m1", last4("Ana"), "Cy", "2026-12-17T01:00:01Z"),
         Inbound("m2", "9999", "who is this", "2026-12-17T01:00:02Z"),
-        Inbound("m3", last4("Ben"), "got it", "2026-12-17T01:00:03Z"),
+        Inbound("m3", last4("Ben"), "Cy", "2026-12-17T01:00:03Z"),
     ]
 
     count = run(poll_once(session, messenger))
 
     assert count == 3
-    assert session.game.confirmed == {"Ana", "Ben"}
+    assert session.game.votes == {"Ana": "Cy", "Ben": "Cy"}
     assert messenger.private == [
-        (PHONES["Ana"], CONFIRMED_REPLY),
-        (PHONES["Ben"], CONFIRMED_REPLY),
+        (PHONES["Ana"], "Vote received."),
+        (PHONES["Ben"], "Vote received."),
     ]
 
 
 def test_a_reply_that_fails_does_not_stop_the_other_texts():
-    session, messenger = new_session(), FakeMessenger()
+    session, messenger = new_session(Phase.VOTING), FakeMessenger()
     messenger.refuse_private[PHONES["Ana"]] = ChertError(429, "rate_limited", "Slow down.")
     messenger.inbox = [
-        Inbound("m1", last4("Ana"), "ok", "2026-12-17T01:00:01Z"),
-        Inbound("m2", last4("Ben"), "ok", "2026-12-17T01:00:02Z"),
+        Inbound("m1", last4("Ana"), "Cy", "2026-12-17T01:00:01Z"),
+        Inbound("m2", last4("Ben"), "Cy", "2026-12-17T01:00:02Z"),
     ]
 
     run(poll_once(session, messenger))
 
-    assert session.game.confirmed == {"Ana", "Ben"}
+    assert session.game.votes == {"Ana": "Cy", "Ben": "Cy"}
     assert [phone for phone, _ in messenger.private] == [PHONES["Ben"]]
 
 
@@ -736,7 +727,7 @@ def test_texting_vote_during_discussion_starts_the_vote(text):
     session = new_session(Phase.DISCUSSION)
     reply = run(handle_text(session, last4("Ana"), text))
     assert session.game.phase is Phase.VOTING
-    assert reply.startswith("Vote called")
+    assert reply == "Vote called. Now text me one name: Ben, Cy, Di."
 
 
 @pytest.mark.parametrize("text", ["I think Ben is the impostor", "don't vote yet", "vote Ben", "Ben"])

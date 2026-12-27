@@ -28,12 +28,12 @@ logger = logging.getLogger(__name__)
 POLL_SECONDS = 3.0
 
 # A late "ok" must not be taken as a clue.
-_ACKS = {"ok", "okay", "k", "kk", "got it", "gotit", "yes", "yep", "yup", "y", "ready", "done", "👍"}
+_ACKS = {"ok", "okay", "k", "kk", "got it", "gotit", "yes", "yep", "yup", "y", "ready", "done", "👍",
+         "thanks", "thx", "ty"}
 _CONTINUE = ("another", "again", "round", "continue", "more")
 _VOTE = ("vote", "guess")
 _VOTE_CALLS = {"vote", "vote now", "let's vote", "lets vote"}
 
-CONFIRMED_REPLY = "Got it. Head back to the call. If you have to go, text LEAVE GAME."
 LEFT_REPLY = "You're out of the game. Thanks for playing!"
 
 
@@ -46,7 +46,7 @@ def word_text(game_number: int, category: str, word: str) -> str:
         f"Impostor, game {game_number}\n"
         f"Category: {category}\n"
         f"Your word: {word}\n"
-        "Keep it secret. Reply OK when you have it."
+        "Keep it secret. If you have to go, text LEAVE GAME."
     )
 
 
@@ -260,6 +260,10 @@ def _spaced(name: str) -> str:
     return r"\s*".join(re.escape(part) for part in name.split())
 
 
+def _others(game: Game, player: str) -> str:
+    return ", ".join(name for name in game.players if name != player)
+
+
 async def handle_text(session: GameSession, sender_last4: str, text: str) -> str | None:
     """Apply one incoming text to the game. Returns the reply to send, if any.
 
@@ -278,10 +282,6 @@ async def handle_text(session: GameSession, sender_last4: str, text: str) -> str
     def apply(game: Game) -> str | None:
         if player not in game.players:
             return "You're in from the next game."
-
-        if game.phase is Phase.WORDS:
-            game.confirm_word(player)
-            return CONFIRMED_REPLY
 
         if game.phase is Phase.CLUES:
             if not text or text.lower().strip(".! ") in _ACKS:
@@ -302,13 +302,12 @@ async def handle_text(session: GameSession, sender_last4: str, text: str) -> str
             if not is_vote_call(text):
                 return "Text VOTE when you're ready to vote."
             game.end_discussion()
-            return "Vote called. The host will ask for votes now."
+            return f"Vote called. Now text me one name: {_others(game, player)}."
 
         if game.phase is Phase.VOTING:
             target = parse_vote(text, game.players, player)
             if target is None:
-                others = ", ".join(p for p in game.players if p != player)
-                return f"Reply with one name: {others}."
+                return f"Reply with one name: {_others(game, player)}."
             game.record_vote(player, target)
             return "Vote received."
 

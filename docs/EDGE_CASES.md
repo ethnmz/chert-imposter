@@ -25,7 +25,7 @@ else.
 | Two players with the same name | `add_player` raises. Host says `name_taken` and asks for a nickname. Names compare ignoring case and spaces. | game, host | Done |
 | Player texts `LEAVE GAME` | They're removed in any phase, get a goodbye text, and get no recap. Their score stays on the scoreboard. If it's their turn, the host may still wait up to 15 s. | iMessage | Done |
 | Player leaves while the words are going out | They're out for the session, not sitting out. The deal goes on. | iMessage | Done |
-| Player drops during word confirmations | They're removed. If everyone left has confirmed, clues start. | game | Done |
+| Player drops while players read their words | They're removed. The clues start after the pause. | game | Done |
 | Current speaker drops | Their turn passes to the next speaker. | game | Done |
 | Player drops after speaking | Their clue stays in the record. The turn doesn't move. | game | Done |
 | Last speaker of a round drops | The round ends and the interrogation starts. | game | Done |
@@ -44,8 +44,8 @@ else.
 |---|---|---|---|
 | A player's text can't be delivered | `deal_words` returns the players it couldn't reach and texts the rest. | iMessage | Done (#8) |
 | ...and what the host does next | The word can't be said on the call, since everyone would hear it. `deal_words_or_remove` takes that player out of this game (they keep their phone and score, and are dealt in next game), and the host says so out loud. If they were the Impostor, the game ends with nobody scoring and the host starts a new one. | iMessage, host | Host |
-| Someone never confirms | Host times out and calls `close_confirmations`. Clues start anyway. | host | Host |
-| A late confirmation arrives during clues | It is ignored, not taken as a clue. | iMessage | Done (#8) |
+| Nobody replies to the word text | No reply is needed (CHE-29). The clues start after a 5 s pause. | host | Done |
+| An "ok" arrives during clues | It is ignored, not taken as a clue. | iMessage | Done (#8) |
 | Claude is down or suggests a bad pair | `choose_pair` uses the curated list. | game | Done (#9) |
 | The same pair twice in one session | `choose_pair` avoids pairs already played until the list runs out. The host keeps the `used` set. | game, host | Done (#9) |
 | Only one phone number known per name | Chert shows only the last 4 digits of a sender, so full numbers come from `players.json` before the game. Two players sharing the last 4 digits can't be told apart by text. | iMessage | Done (#6, #8) |
@@ -82,14 +82,14 @@ else.
 
 | Case | What happens | Owner | Status |
 |---|---|---|---|
-| Self-vote | Rejected. Host says `no_self_vote`. | game, host | Done |
-| A name the game doesn't recognize | `record_vote` raises. Host says `vote_unclear` with the names to pick from. | game, host | Done |
+| Self-vote | Not recorded. The player gets the other names by text (rehearsal: the host says `no_self_vote`). | iMessage, host | Done |
+| A name the game doesn't recognize | Not recorded. The player gets the list of names by text (rehearsal: the host says `vote_unclear`). | iMessage, host | Done |
 | A text names several players or nobody | The player gets the list of names back. | iMessage | Done (#8) |
-| Votes by voice and by text from the same player | The latest one counts. | game | Done |
-| Some players never vote | The host times out and calls `close_voting`. Missing votes count as abstentions. | game, host | Done |
+| A player texts a second vote | The latest one counts, until the last vote is in. | game | Done |
+| Some players never vote | One spoken reminder at 15 s, then the host calls `close_voting` at 30 s. Missing votes count as abstentions. | game, host | Done |
 | Nobody votes | The Impostor wins. | game | Done |
 | A tie for the most votes | The Impostor wins. The reveal names who was tied. | game | Done |
-| Results leaking before every vote is in | Nothing is said until the last vote. The host only says `votes_in`. | game, host | Done |
+| Results leaking before every vote is in | Votes come by text, and nothing is said until voting closes except who still has to vote (`waiting_for_votes`). | game, host | Done |
 
 ## Reveal and after
 

@@ -681,3 +681,91 @@ async def test_a_broken_listener_falls_back_to_the_cap():
     said = [c.args[0] for c in call.say.await_args_list]
     assert ran_out == [50, 10]  # the talk ran its full length
     assert game.script.discussion_end(called=False) in said
+
+
+# ---- texted votes (CHE-29) ---------------------------------------------------
+
+
+def in_voting():
+    state = in_discussion()
+    state.end_discussion()
+    return state
+
+
+def said_by(call):
+    return [c.args[0] for c in call.say.await_args_list]
+
+
+def texting(state, at):
+    """A sleep that records votes at set moments, as the text poller would."""
+    clock = {"now": 0.0}
+
+    async def sleep(seconds):
+        clock["now"] += seconds
+        for moment, voter, target in list(at):
+            if moment <= clock["now"]:
+                at.remove((moment, voter, target))
+                state.record_vote(voter, target)
+    sleep.clock = clock
+    return sleep
+
+
+@needs_game
+async def test_texted_votes_are_never_asked_for_out_loud_and_end_when_all_are_in():
+    state, call = in_voting(), AsyncMock()
+    sleep = texting(state, [(2, "Ana", "Ben"), (3, "Ben", "Ana"), (4, "Cy", "Ben")])
+
+    result = await play(state, call, sleep=sleep, text_votes=True)
+
+    call.receive.assert_not_awaited()
+    said = said_by(call)
+    assert said[:2] == [game.script.vote_by_text(), game.script.votes_in()]
+    assert sleep.clock["now"] == 4  # no waiting once the last vote lands
+    assert result.votes == {"Ana": "Ben", "Ben": "Ana", "Cy": "Ben"}
+
+
+@needs_game
+async def test_a_missing_text_vote_gets_one_reminder_then_counts_as_an_abstention():
+    from facetime.host import VOTE_SECONDS
+
+    state, call = in_voting(), AsyncMock()
+    sleep = texting(state, [(2, "Ana", "Ben"), (3, "Ben", "Ana")])
+
+    result = await play(state, call, sleep=sleep, text_votes=True)
+
+    said = said_by(call)
+    assert said.count(game.script.waiting_for_votes(["Cy"])) == 1
+    assert sleep.clock["now"] == VOTE_SECONDS
+    assert result.votes == {"Ana": "Ben", "Ben": "Ana"}
+
+
+@needs_game
+async def test_nobody_hears_a_vote_until_voting_is_over():
+    state, call = in_voting(), AsyncMock()
+    sleep = texting(state, [(2, "Ana", "Ben"), (3, "Ben", "Ana"), (20, "Cy", "Ben")])
+
+    result = await play(state, call, sleep=sleep, text_votes=True)
+
+    said = said_by(call)
+    before = said[:said.index(game.script.votes_in())]
+    assert before and not any("voted for" in line or "Ben" in line for line in before)
+    who = said.index("Ana and Cy voted for Ben. Ben voted for Ana.")
+    assert said.index(game.script.votes_in()) < who
+    assert said[who + 1] == game.script.reveal_facts(result)
+
+
+@needs_game
+async def test_a_called_vote_moves_straight_to_texted_votes():
+    state, call = in_discussion(), AsyncMock()
+    call.receive.side_effect = talk(state, ["let's vote"])
+
+    async def sleep(seconds):
+        if state.phase == game.Phase.VOTING:
+            for voter, target in (("Ana", "Ben"), ("Ben", "Ana"), ("Cy", "Ana")):
+                state.record_vote(voter, target)
+        else:
+            await forever()
+    await asyncio.wait_for(play(state, call, sleep=sleep, text_votes=True), 5)
+    said = said_by(call)
+    assert said[said.index("Vote called.") + 1] == game.script.vote_by_text()
+    assert {c.args[1] for c in call.receive.await_args_list} == {"discussion"}
