@@ -1,6 +1,6 @@
 import pytest
 
-from facetime.answers import confirmed, decision, roster_name, spoken_name
+from facetime.answers import calls_vote, confirmed, decision, roster_name, spoken_name
 
 
 @pytest.mark.parametrize("text,ok", [
@@ -55,3 +55,37 @@ def test_player_count(text, count):
 def test_play_again(text, again):
     from facetime.answers import play_again
     assert play_again(text) is again
+
+
+# ---- calling the vote by voice (CHE-26) -------------------------------------
+
+
+@pytest.mark.parametrize("heard", ["Let's vote.", "lets vote", "Okay, I'm ready to vote", "Vote!",
+                                   "Time to vote", "can we start voting", "let's vote for Ben"])
+def test_these_call_the_vote(heard):
+    assert calls_vote(heard)
+
+
+@pytest.mark.parametrize("heard", [None, "", "I'm not ready to vote", "don't vote yet",
+                                   "I'd vote for Ben", "the vote is going to be close",
+                                   "Ben said sweet, that's weird", "no, let's vote later"])
+def test_these_do_not(heard):
+    assert not calls_vote(heard)
+
+
+@pytest.mark.parametrize("text", [
+    "No way! Let's vote.", "I don't think it's Ben. Okay, let's vote.", "I don't know, let's vote",
+    "Let\u2019s vote", "can we vote", "we should vote", "vote now please", "Okay, vote!",
+    "It isn't me. I'm ready to vote."])
+def test_a_no_about_something_else_does_not_hide_a_vote_call(text):
+    from facetime.answers import calls_vote
+    assert calls_vote(text)
+
+
+@pytest.mark.parametrize("text", [
+    "I'm not ready to vote", "let's vote after Cy talks", "I don't think we should vote", "don't start voting", "let's not vote yet",
+    "before we start voting, Ben, why red?", "wait until we're ready to vote", "I vote for Ben",
+    "No.", "", None])
+def test_talk_about_voting_does_not_call_the_vote(text):
+    from facetime.answers import calls_vote
+    assert not calls_vote(text)

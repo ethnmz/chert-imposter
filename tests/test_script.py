@@ -258,3 +258,13 @@ def test_the_last_round_line_fits_a_one_round_game():
 def test_the_quick_goodbye_asks_for_a_call_back():
     assert "call me back" in script.call_back()
     assert "recap" in script.call_back(recap=True) and "recap" not in script.call_back(recap=False)
+
+
+def test_the_discussion_tells_players_how_to_call_the_vote_and_the_cap():
+    line = script.discussion_start(60)
+    assert "let's vote" in line and "VOTE" in line and "60 seconds" in line
+
+
+def test_the_host_says_whether_the_vote_was_called_or_time_ran_out():
+    assert script.discussion_end(called=True).startswith("Vote called.")
+    assert script.discussion_end().startswith("Time's up.")

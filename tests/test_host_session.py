@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
@@ -202,7 +203,7 @@ async def test_resume_in_discussion_restarts_the_timer():
     call.receive.side_effect = script(restored)
     timer = AsyncMock()
     result = await play(restored, call, AsyncMock(return_value=[]), timer)
-    assert [c.args[0] for c in timer.await_args_list] == [20, 10]
+    assert [c.args[0] for c in timer.await_args_list] == [50, 10]
     assert result.votes
 
 
@@ -286,7 +287,7 @@ async def test_after_the_third_round_the_host_says_it_was_the_last_and_skips_the
 
 
 @needs_game
-async def test_a_quick_game_plays_one_round_then_20_seconds_of_talk():
+async def test_a_quick_game_plays_one_round_then_up_to_a_minute_of_talk():
     state = game.Game(format=game.QUICK)
     call = AsyncMock()
     call.receive.side_effect = script(state)
@@ -301,8 +302,8 @@ async def test_a_quick_game_plays_one_round_then_20_seconds_of_talk():
     assert game.script.rules(game.QUICK) in said and game.script.RULES not in said
     assert game.script.decision_prompt() not in said
     assert game.script.last_round_done(1) in said
-    assert game.script.discussion_start(20) in said
-    assert [c.args[0] for c in timer.await_args_list] == [10, 10]
+    assert game.script.discussion_start(60) in said
+    assert [c.args[0] for c in timer.await_args_list] == [50, 10]
     assert result.rounds == 1 and result.format == "quick" and result.votes
     assert game.script.play_again_prompt() not in said  # one game per call
     assert said[-1] == game.script.call_back(recap=False)
@@ -404,3 +405,315 @@ async def test_too_few_check_ins_ends_the_session_without_a_game():
     assert result is None and state.phase == game.Phase.ENDED
     pick.assert_not_awaited()
     assert call.say.await_args_list[-1].args[0] == game.script.too_few_checked_in(1, 3)
+
+
+# ---- shorter waits at the reveal and exit (CHE-26) ----------------------------------
+
+
+def timeline(state):
+    """A call whose say() yields to the event loop, like real speech, and logs it."""
+    events = []
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+
+    async def say(text):
+        events.append(("say", text))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        events.append(("said", text))
+    call.say.side_effect = say
+    return call, events
+
+
+async def quick_session(monkeypatch, *, story=None, recap=None, room=None, box=None):
+    import facetime.camera
+
+    state = game.Game(format=game.QUICK)
+    call, events = timeline(state)
+    if box is not None:
+        box[0] = events
+
+    async def card(room, result):
+        events.append(("card", "start"))
+        for _ in range(5):  # outlasts the goodbye, like the real 10 s card
+            await asyncio.sleep(0)
+        events.append(("card", "end"))
+    monkeypatch.setattr(facetime.camera, "show_winner", card)
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    pair = AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum"))
+    await host_session(state, call, pick_pair=pair, deliver_words=words, story=story,
+                       recap=recap, room=room, sleep=AsyncMock())
+    return state, events
+
+
+@needs_game
+async def test_the_story_is_written_while_the_host_says_votes_are_in(monkeypatch):
+    events_ref = {}
+
+    async def story(result):
+        events_ref["events"].append(("story", "start"))
+        await asyncio.sleep(0)
+        return "A story."
+
+    import facetime.camera
+    state = game.Game(format=game.QUICK)
+    call, events = timeline(state)
+    events_ref["events"] = events
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    await host_session(state, call, pick_pair=AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum")),
+                       deliver_words=words, story=story, sleep=AsyncMock())
+    votes_in = events.index(("say", game.script.votes_in()))
+    said = events.index(("said", game.script.votes_in()))
+    assert votes_in < events.index(("story", "start")) < said  # began during that line
+    assert events.index(("say", "A story.")) > said
+    assert [e for e in events if e[0] == "story"] == [("story", "start")]  # written once
+
+
+@needs_game
+async def test_the_recap_goes_out_after_the_reveal_while_the_scores_are_read(monkeypatch):
+    sent, sent_at = [], {}
+
+    async def recap():
+        sent_at["start"] = len(events_box[0])
+        sent.append("start")
+        await asyncio.sleep(0)
+        sent.append("done")
+
+    events_box = [[]]
+    state, events = await quick_session(monkeypatch, recap=recap, box=events_box)
+    said = [text for kind, text in events if kind == "say"]
+    facts = said.index(game.script.reveal_facts(state.result))
+    scores = said.index(game.script.scoreboard(state.result.scores))
+    assert scores == facts + 1
+    assert sent == ["start", "done"]
+    # Sent while the scores are read, not after.
+    assert sent_at["start"] <= events.index(("said", game.script.scoreboard(state.result.scores)))
+
+
+@needs_game
+async def test_the_recap_never_goes_out_before_the_impostor_is_named(monkeypatch):
+    order = []
+
+    async def recap():
+        order.append("recap")
+
+    state = game.Game(format=game.QUICK)
+    call, events = timeline(state)
+    original = call.say.side_effect
+
+    async def say(text):
+        order.append(text)
+        await original(text)
+    call.say.side_effect = say
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    await host_session(state, call, pick_pair=AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum")),
+                       deliver_words=words, recap=recap, sleep=AsyncMock())
+    assert order.index("recap") > order.index(game.script.reveal_facts(state.result))
+
+
+@needs_game
+async def test_the_winner_card_stays_up_during_the_goodbye(monkeypatch):
+    state, events = await quick_session(monkeypatch, recap=AsyncMock(), room=object())
+    line = game.script.call_back(recap=True)
+    # The card goes up as the goodbye starts, not 10 s before it.
+    assert events.index(("say", line)) < events.index(("card", "start")) < events.index(("said", line))
+    assert events[-1] == ("card", "end")  # the session still waits for the card
+
+
+@needs_game
+async def test_the_winner_card_is_shown_during_play_again_in_a_full_game(monkeypatch):
+    import facetime.camera
+
+    shown = []
+
+    async def card(room, result):
+        shown.append(result.game_number)
+    monkeypatch.setattr(facetime.camera, "show_winner", card)
+    state = game.Game()
+    call, events = timeline(state)
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    await host_session(state, call, pick_pair=AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum")),
+                       deliver_words=words, room=object(), sleep=AsyncMock())
+    assert shown == [1]
+    assert ("say", game.script.play_again_prompt()) in events
+
+
+# ---- discussion: any player can call the vote, 60 s cap (CHE-26) -----------
+
+
+def in_discussion():
+    state = lobby("Ana", "Ben", "Cy")
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    for name in list(state.order):
+        state.record_clue(name, "sweet")
+    state.end_interrogation()
+    state.close_decision()
+    assert state.phase == game.Phase.DISCUSSION
+    return state
+
+
+async def forever(*_):
+    await asyncio.Event().wait()
+
+
+def talk(state, heard):
+    """A call where discussion speech is `heard` in order, then silence."""
+    base, lines = script(state), iter(heard)
+
+    async def reply(p, k, s):
+        if k != "discussion":
+            return base(p, k, s)
+        line = next(lines, None)
+        if line is None:
+            await forever()
+        return line
+    return reply
+
+
+@needs_game
+async def test_saying_lets_vote_starts_the_vote_before_the_cap():
+    state = in_discussion()
+    call = AsyncMock()
+    call.receive.side_effect = talk(state, ["I think it's Ben", "hmm", "okay let's vote"])
+
+    result = await asyncio.wait_for(  # the cap never runs out: only the voice can end it
+        play(state, call, AsyncMock(return_value=[]), forever), 5)
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert game.script.discussion_end(called=True) in said
+    assert game.script.discussion_warning(10) not in said
+    assert result.votes
+    heard = [c.args for c in call.receive.await_args_list if c.args[1] == "discussion"]
+    assert heard[0] == (None, "discussion", "voice")  # anyone may call it, by voice
+    assert len(heard) == 3
+
+
+@needs_game
+async def test_a_texted_vote_ends_the_discussion():
+    state = in_discussion()
+    call = AsyncMock()
+    call.receive.side_effect = talk(state, [])
+
+    async def texted_vote():
+        await asyncio.sleep(0)
+        state.end_discussion()  # imessage.play.handle_text on a VOTE text
+
+    host = asyncio.ensure_future(play(state, call, AsyncMock(return_value=[]), forever))
+    await texted_vote()
+    result = await asyncio.wait_for(host, 5)
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert game.script.discussion_end(called=True) in said
+    assert said.count(game.script.discussion_end(called=True)) == 1
+    assert result.votes
+
+
+@needs_game
+async def test_talk_without_a_vote_call_runs_to_the_cap():
+    state = in_discussion()
+    call = AsyncMock()
+    call.receive.side_effect = talk(state, ["it's Ben", "no way, Cy", "I'm not ready to vote"])
+    timer = AsyncMock()
+
+    result = await play(state, call, AsyncMock(return_value=[]), timer)
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert [c.args[0] for c in timer.await_args_list] == [50, 10]
+    start = said.index(game.script.discussion_start(60))
+    assert said[start + 1:start + 3] == [game.script.discussion_warning(10),
+                                         game.script.discussion_end(called=False)]
+    assert result.votes
+
+
+@needs_game
+async def test_a_vote_called_in_the_last_ten_seconds_still_counts():
+    state = in_discussion()
+    call = AsyncMock()
+    timer_calls = []
+
+    async def timer(seconds):
+        timer_calls.append(seconds)
+        if seconds == 50:
+            return  # the first stretch runs out with no call
+        await forever()
+
+    async def reply(p, k, s):
+        if k != "discussion":
+            return script(state)(p, k, s)
+        if game.script.discussion_warning(10) in [c.args[0] for c in call.say.await_args_list]:
+            return "let's vote"
+        return await forever()
+    call.receive.side_effect = reply
+
+    await asyncio.wait_for(play(state, call, AsyncMock(return_value=[]), timer), 5)
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert timer_calls == [50, 10]
+    start = said.index(game.script.discussion_start(60))
+    assert said[start + 1:start + 3] == [game.script.discussion_warning(10),
+                                         game.script.discussion_end(called=True)]
+
+
+@needs_game
+async def test_a_broken_listener_falls_back_to_the_cap():
+    state = in_discussion()
+    call = AsyncMock()
+    base = script(state)
+
+    def reply(p, k, s):
+        if k == "discussion":
+            raise RuntimeError("Another turn is already active")
+        return base(p, k, s)
+    call.receive.side_effect = reply
+    ran_out = []
+
+    async def timer(seconds):
+        for _ in range(5):  # outlast the failing listener
+            await asyncio.sleep(0)
+        ran_out.append(seconds)
+
+    await play(state, call, AsyncMock(return_value=[]), timer)
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert ran_out == [50, 10]  # the talk ran its full length
+    assert game.script.discussion_end(called=False) in said
+
+
+@needs_game
+async def test_a_hang_up_during_the_goodbye_does_not_wait_for_the_winner_card(monkeypatch):
+    import facetime.camera
+
+    goodbye, card = asyncio.Event(), []
+
+    async def show(room, result):
+        try:
+            await forever()
+        finally:
+            card.append("stopped")
+    monkeypatch.setattr(facetime.camera, "show_winner", show)
+    state = game.Game(format=game.QUICK)
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+
+    async def say(text):
+        if text == game.script.call_back(recap=False):
+            await asyncio.sleep(0)
+            goodbye.set()
+            await forever()
+    call.say.side_effect = say
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    host = asyncio.ensure_future(host_session(
+        state, call, pick_pair=AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum")),
+        deliver_words=words, room=object(), sleep=AsyncMock()))
+    await asyncio.wait_for(goodbye.wait(), 5)
+    host.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(host, 1)
+    await asyncio.sleep(0)
+    assert card == ["stopped"]

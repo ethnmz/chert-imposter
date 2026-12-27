@@ -53,7 +53,7 @@ async def test_two_rounds():
     timer = AsyncMock()
     choose = AsyncMock(return_value=[{"player": "Ana", "question": "Ana, why cool?"}])
     result = await play(state, call, choose, sleep=timer, story=AsyncMock(return_value=""))
-    assert [c.args[0] for c in timer.await_args_list] == [20, 10]
+    assert [c.args[0] for c in timer.await_args_list] == [50, 10]
     assert state.order == first[1:] + first[:1]
     assert len(result.votes) == 3 and len(result.interrogations) == 2
     assert len(result.clues) == 6
