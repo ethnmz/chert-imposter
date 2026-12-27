@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from game import MAX_PLAYERS, MAX_ROUNDS, Choice, Game, GameError, Outcome, Phase, WordPair
+from game import FULL, MAX_PLAYERS, MAX_ROUNDS, QUICK, Choice, Game, GameError, Outcome, Phase, WordPair
 
 PAIR = WordPair(category="Candy", common="Sour Patch Kids", odd="Swedish Fish")
 NAMES = ["Ana", "Ben", "Cy", "Di"]
@@ -711,3 +711,85 @@ def test_the_kept_number_survives_save_and_restore():
     restored.start_game(PAIR)
 
     assert restored.game_number == 1
+
+
+# ---- quick game (fits Chert's 5-minute call) ----------------------------------
+
+
+def quick_at_clues(names=NAMES, seed=1) -> Game:
+    game = Game(random.Random(seed), QUICK)
+    for name in names:
+        game.add_player(name)
+    game.start_game(PAIR)
+    game.close_confirmations()
+    return game
+
+
+def test_a_new_game_is_the_full_game_by_default():
+    assert Game().format == FULL
+    game = at_decision()
+    assert game.phase is Phase.DECISION
+
+
+def test_a_quick_game_goes_from_its_one_round_straight_to_discussion():
+    game = quick_at_clues()
+    play_round(game)
+
+    game.end_interrogation()
+
+    assert game.phase is Phase.DISCUSSION and game.round == 1
+    with pytest.raises(GameError):
+        game.record_decision("Ana", Choice.CONTINUE)
+
+
+def test_a_quick_game_plays_through_to_a_result_that_names_its_format():
+    game = quick_at_clues()
+    play_round(game)
+    game.end_interrogation()
+    game.end_discussion()
+    vote_all_for(game, game.impostor, crew(game)[0])
+
+    assert game.phase is Phase.REVEAL
+    assert game.result.outcome is Outcome.CREW_WINS
+    assert game.result.format == "quick" and game.result.rounds == 1
+
+
+def test_play_again_keeps_the_quick_format():
+    game = quick_at_clues()
+    play_round(game)
+    game.end_interrogation()
+    game.end_discussion()
+    game.close_voting()
+
+    game.start_game(PAIR)
+    game.close_confirmations()
+    play_round(game)
+    game.end_interrogation()
+
+    assert game.phase is Phase.DISCUSSION and game.game_number == 2
+
+
+def test_the_format_survives_save_and_restore():
+    game = quick_at_clues()
+    play_round(game)
+    restored = Game.from_dict(json.loads(json.dumps(game.to_dict())))
+
+    restored.end_interrogation()
+
+    assert restored.format == QUICK and restored.phase is Phase.DISCUSSION
+
+
+def test_a_save_from_before_formats_restores_as_the_full_game():
+    game = at_voting()
+    vote_all_for(game, game.impostor, crew(game)[0])
+    data = json.loads(json.dumps(game.to_dict()))
+    del data["format"]
+    del data["result"]["format"]
+
+    restored = Game.from_dict(data)
+
+    assert restored.format == FULL and restored.result.format == "full"
+
+
+def test_only_the_full_game_offers_play_again_in_the_same_call():
+    assert FULL.play_again and not QUICK.play_again

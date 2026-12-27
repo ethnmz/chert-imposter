@@ -237,7 +237,7 @@ async def main():
                 spoke_at = await speak(key)
                 print("  caller:", key, flush=True)
         await asyncio.sleep(3)
-        print("winner video track seen:", video.is_set())
+        print("host video track seen:", video.is_set())  # the tile, up all call
         if gaps:
             gaps.sort()
             print("answer end -> next host line complete, s: median",

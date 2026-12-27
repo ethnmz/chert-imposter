@@ -8,12 +8,16 @@ import pytest
 
 from app.session import GameSession
 from game import Choice, Game, GameError, Outcome, Phase, Result, WordPair
+from imessage import play
 from imessage.client import ChertError, Inbound
 from imessage.play import (
     MAX_QUOTE,
     deal_words,
     deal_words_or_remove,
     handle_text,
+    CONFIRMED_REPLY,
+    LEFT_REPLY,
+    is_leave,
     load_roster,
     parse_choice,
     parse_vote,
@@ -161,7 +165,7 @@ def test_any_reply_confirms_the_word():
 
     reply = run(handle_text(session, last4("Ana"), "ok"))
 
-    assert reply == "Got it. Head back to the call."
+    assert reply == CONFIRMED_REPLY
     assert session.game.confirmed == {"Ana"}
 
 
@@ -310,8 +314,8 @@ def test_poll_once_applies_each_text_and_replies_to_the_sender():
     assert count == 3
     assert session.game.confirmed == {"Ana", "Ben"}
     assert messenger.private == [
-        (PHONES["Ana"], "Got it. Head back to the call."),
-        (PHONES["Ben"], "Got it. Head back to the call."),
+        (PHONES["Ana"], CONFIRMED_REPLY),
+        (PHONES["Ben"], CONFIRMED_REPLY),
     ]
 
 
@@ -327,6 +331,118 @@ def test_a_reply_that_fails_does_not_stop_the_other_texts():
 
     assert session.game.confirmed == {"Ana", "Ben"}
     assert [phone for phone, _ in messenger.private] == [PHONES["Ben"]]
+
+
+# ---- leaving by text (CHE-22) ---------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["LEAVE GAME", "leave game", "  Leave   game. ", "Leave game!\n"])
+def test_leave_game_is_recognized(text):
+    assert is_leave(text)
+
+
+@pytest.mark.parametrize("text", ["leave", "game", "I had to leave", "don't leave game", "leave game now", ""])
+def test_other_texts_are_not_a_leave(text):
+    assert not is_leave(text)
+
+
+def test_leave_on_its_own_is_still_a_clue():
+    session = new_session(Phase.CLUES)
+    speaker = session.game.current_speaker
+
+    assert run(handle_text(session, last4(speaker), "leave")) == "Clue received."
+    assert speaker in session.game.players
+
+
+@pytest.mark.parametrize(
+    "phase", [Phase.WORDS, Phase.CLUES, Phase.DECISION, Phase.VOTING, Phase.REVEAL]
+)
+def test_a_player_can_leave_in_any_phase(phase):
+    session = new_session(phase)
+    leaver = next(p for p in session.game.players if p != session.game.impostor)
+
+    assert run(handle_text(session, last4(leaver), "LEAVE GAME")) == LEFT_REPLY
+
+    assert leaver not in session.game.players
+    assert session.phone_of(leaver) is None
+    assert session.game.phase is phase
+
+
+def test_the_current_speaker_leaving_passes_the_turn():
+    session = new_session(Phase.CLUES)
+    game = session.game
+    while game.current_speaker == game.impostor:
+        game.record_clue(game.current_speaker, "soft")
+    speaker = game.current_speaker
+
+    run(handle_text(session, last4(speaker), "leave game"))
+
+    assert game.phase is Phase.CLUES and game.current_speaker != speaker
+
+
+def test_the_impostor_leaving_ends_the_game():
+    session = new_session(Phase.CLUES)
+
+    run(handle_text(session, last4(session.game.impostor), "leave game"))
+
+    assert session.game.result.outcome is Outcome.IMPOSTOR_LEFT
+
+
+def test_leaving_with_three_players_ends_the_game():
+    session = new_session(Phase.CLUES)
+    others = [p for p in session.game.players if p != session.game.impostor]
+
+    run(handle_text(session, last4(others[0]), "leave game"))
+    run(handle_text(session, last4(others[1]), "leave game"))
+
+    assert session.game.result.outcome is Outcome.NOT_ENOUGH_PLAYERS
+
+
+def test_a_player_waiting_for_the_next_game_can_leave():
+    session = new_session(Phase.CLUES)
+    run(session.join("Eve", "+15551230005"))
+
+    assert run(handle_text(session, "0005", "leave game")) == LEFT_REPLY
+    assert session.game.waiting == []
+
+
+def test_leave_game_from_an_unknown_number_is_ignored():
+    session = new_session(Phase.CLUES)
+
+    assert run(handle_text(session, "9999", "LEAVE GAME")) is None
+    assert session.game.players == list(PHONES)
+
+
+def test_someone_who_leaves_gets_a_goodbye_then_no_recap():
+    session, messenger = new_session(Phase.REVEAL), FakeMessenger()
+    messenger.inbox = [
+        Inbound("m1", last4("Ana"), "LEAVE GAME", "2026-12-20T01:00:01Z"),
+        Inbound("m2", last4("Ana"), "hello?", "2026-12-20T01:00:02Z"),
+    ]
+
+    run(poll_once(session, messenger))
+    run(send_recap(session, messenger))
+
+    assert messenger.private == [(PHONES["Ana"], LEFT_REPLY)]
+    [(phones, _)] = messenger.group
+    assert PHONES["Ana"] not in phones and len(phones) == 3
+
+
+def test_leaving_while_the_words_go_out_does_not_break_the_deal():
+    session = new_session()
+    leaver = [p for p in session.game.players if p != session.game.impostor][-1]
+
+    class LeavesMidDeal(FakeMessenger):
+        async def send_private(self, phone: str, text: str) -> None:
+            if session.phone_of(leaver):
+                await handle_text(session, last4(leaver), "LEAVE GAME")
+            await super().send_private(phone, text)
+
+    sitting_out = run(deal_words_or_remove(session, LeavesMidDeal()))
+
+    assert sitting_out == []  # they left, so the host must not say they'll play the next one
+    assert leaver not in session.game.players + session.game.waiting
+    assert session.game.phase is Phase.WORDS
 
 
 # ---- recap ---------------------------------------------------------------------
@@ -590,3 +706,94 @@ def test_removing_too_many_players_ends_the_game():
 
     assert removed == crew[:2]
     assert session.game.result.outcome is Outcome.NOT_ENOUGH_PLAYERS
+
+
+# ---- check-in by text ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Ana", "Ana"),
+        ("  ana. ", "Ana"),
+        ("I'm Ana", "Ana"),
+        ("my name is mary jo!", "Mary Jo"),
+        ("it's DJ", "DJ"),
+        ("McKay", "McKay"),
+    ],
+)
+def test_a_name_is_read_from_a_check_in_text(text, name):
+    assert play.texted_name(text) == name
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "ok", "join ABC123", "JOIN", "leave game", "12345", "👍",
+     "hello there how are you", "a" * 21],
+)
+def test_texts_that_are_not_a_name(text):
+    assert play.texted_name(text) is None
+
+
+def lobby_session() -> GameSession:
+    return GameSession(Game(random.Random(7)))
+
+
+def test_players_join_by_texting_their_name_before_the_first_game():
+    session, messenger = lobby_session(), FakeMessenger()
+    messenger.inbox = [
+        Inbound("m1", last4("Ana"), "Annie", "2026-12-20T01:00:01Z"),
+        Inbound("m2", last4("Ben"), "i'm ben", "2026-12-20T01:00:02Z"),
+        Inbound("m3", "9999", "Mallory", "2026-12-20T01:00:03Z"),
+    ]
+
+    run(poll_once(session, messenger, PHONES))
+
+    assert session.game.players == ["Annie", "Ben"]  # the texted name wins over the file's
+    assert session.phone_of("Annie") == PHONES["Ana"]
+    assert messenger.private == [
+        (PHONES["Ana"], "You're in, Annie. Head back to the call."),
+        (PHONES["Ben"], "You're in, Ben. Head back to the call."),
+    ]
+
+
+def test_an_unclear_check_in_text_gets_instructions():
+    session, messenger = lobby_session(), FakeMessenger()
+    messenger.inbox = [Inbound("m1", last4("Ana"), "join ABC123", "2026-12-20T01:00:01Z")]
+
+    run(poll_once(session, messenger, PHONES))
+
+    assert session.game.players == []
+    assert messenger.private == [(PHONES["Ana"], play.NAME_HELP)]
+
+
+def test_a_name_already_taken_is_turned_away_and_can_be_retried():
+    session, messenger = lobby_session(), FakeMessenger()
+    messenger.inbox = [
+        Inbound("m1", last4("Ana"), "Sam", "2026-12-20T01:00:01Z"),
+        Inbound("m2", last4("Ben"), "sam", "2026-12-20T01:00:02Z"),
+        Inbound("m3", last4("Ben"), "Sam B", "2026-12-20T01:00:03Z"),
+    ]
+
+    run(poll_once(session, messenger, PHONES))
+
+    assert session.game.players == ["Sam", "Sam B"]
+    assert "different name" in messenger.private[1][1]
+
+
+def test_nobody_joins_by_text_once_a_game_is_running():
+    session, messenger = new_session(Phase.CLUES), FakeMessenger()
+    run(session.leave("Di"))
+    messenger.inbox = [Inbound("m1", last4("Di"), "Di", "2026-12-20T01:00:01Z")]
+
+    run(poll_once(session, messenger, PHONES))
+
+    assert "Di" not in session.game.players
+    assert messenger.private == []
+
+
+def test_two_listed_phones_with_the_same_last_four_cannot_check_in():
+    roster = {"Ana": "+15551230001", "Twin": "+15559990001"}
+    assert play.roster_phone(roster, "0001") is None
+    assert play.roster_phone(roster, "01") is None
+    assert play.roster_phone({"Ana": "+15551230001"}, "0001") == "+15551230001"

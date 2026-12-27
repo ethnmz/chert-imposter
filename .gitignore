@@ -10,3 +10,7 @@ __pycache__/
 # Local game data: holds players' phone numbers
 players.json
 game.json
+
+# Word pairs already played (CHE-31)
+played_pairs.json
+played_pairs.json.tmp

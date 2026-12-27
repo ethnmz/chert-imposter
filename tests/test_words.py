@@ -5,7 +5,18 @@ import random
 import pytest
 
 from game import Game, WordPair
-from game.words import WORD_BANK, _PairAnswer, choose_pair, generate_pair, is_valid_pair, pick_from_bank
+from game.words import (
+    CATEGORIES,
+    HISTORY_SIZE,
+    WORD_BANK,
+    PlayedPairs,
+    _PairAnswer,
+    choose_pair,
+    generate_pair,
+    is_valid_pair,
+    pick_category,
+    pick_from_bank,
+)
 from tests.fake_claude import FakeClaude, api_down
 
 
@@ -94,3 +105,113 @@ def test_choose_pair_falls_back_to_the_bank(claude):
 
 def test_choose_pair_without_a_client_uses_the_bank():
     assert choose_pair(random.Random(5)) == pick_from_bank(random.Random(5))
+
+
+# ---- fresh pairs across calls (CHE-31) -------------------------------------------
+
+
+def swapped(pair):
+    return WordPair(pair.category, pair.odd, pair.common)
+
+
+def test_played_pairs_are_remembered_by_the_next_call(tmp_path):
+    path = tmp_path / "played_pairs.json"
+    first = PlayedPairs(path)
+    first.add(WORD_BANK[0])
+    first.add(WORD_BANK[5])
+    assert PlayedPairs(path).pairs == [WORD_BANK[0], WORD_BANK[5]]
+
+
+def test_a_new_call_does_not_repeat_the_last_calls_pair(tmp_path):
+    """The playtest bug: one game per call, and the pair came back each call."""
+    path = tmp_path / "played_pairs.json"
+    seen = []
+    for call in range(len(WORD_BANK)):
+        played = PlayedPairs(path)  # a new call: only the file carries over
+        pair = choose_pair(random.Random(0), used=played.pairs,
+                           avoid_categories=played.recent_categories())
+        played.add(pair)
+        seen.append(frozenset((pair.common, pair.odd)))
+    assert len(set(seen)) == len(WORD_BANK)
+
+
+def test_replaying_a_pair_moves_it_to_the_end_in_either_order():
+    played = PlayedPairs()
+    played.add(WORD_BANK[0]); played.add(WORD_BANK[1]); played.add(swapped(WORD_BANK[0]))
+    assert played.pairs == [WORD_BANK[1], swapped(WORD_BANK[0])]
+
+
+def test_the_history_keeps_only_the_latest_pairs(tmp_path):
+    path = tmp_path / "played_pairs.json"
+    played = PlayedPairs(path, size=3)
+    for pair in WORD_BANK[:5]:
+        played.add(pair)
+    assert played.pairs == list(WORD_BANK[2:5])
+    assert PlayedPairs(path, size=3).pairs == list(WORD_BANK[2:5])
+    assert HISTORY_SIZE >= len(WORD_BANK)
+
+
+@pytest.mark.parametrize("text", ["not json", '{"a": 1}', '[{"category": "Candy"}]', "[1, 2]"])
+def test_an_unreadable_history_file_starts_empty(tmp_path, text):
+    path = tmp_path / "played_pairs.json"
+    path.write_text(text)
+    played = PlayedPairs(path)
+    assert played.pairs == []
+    played.add(WORD_BANK[0])  # and is overwritten with a good one
+    assert PlayedPairs(path).pairs == [WORD_BANK[0]]
+
+
+def test_a_history_that_cannot_be_saved_still_works_for_this_call(tmp_path):
+    played = PlayedPairs(tmp_path / "missing-folder" / "played_pairs.json")
+    played.add(WORD_BANK[0])
+    assert played.pairs == [WORD_BANK[0]]
+
+
+def test_recent_categories_are_newest_first():
+    played = PlayedPairs()
+    for pair in (WORD_BANK[0], WORD_BANK[4], WORD_BANK[10], WORD_BANK[13]):
+        played.add(pair)
+    assert played.recent_categories() == ["Places", "Animals", "Drinks"]
+
+
+def test_the_category_for_claude_avoids_recent_ones_ignoring_case():
+    avoid = [c.upper() for c in CATEGORIES[:-1]]
+    assert pick_category(random.Random(4), avoid) == CATEGORIES[-1]
+    assert pick_category(random.Random(4), CATEGORIES) in CATEGORIES  # all used: any
+
+
+def test_claude_is_asked_for_a_category_away_from_the_last_ones():
+    claude = FakeClaude(_PairAnswer(category="Snacks", common="Doritos", odd="Cheetos"))
+    choose_pair(random.Random(1), claude, avoid_categories=["Candy", "Fast food"])
+    asked = claude.prompt.split("The category is: ")[1].split("\n")[0]
+    assert asked in CATEGORIES and asked not in ("Candy", "Fast food")
+
+
+def test_claude_gets_different_prompts_across_calls():
+    """With no category, a fixed prompt let Claude answer the same pair every call."""
+    prompts = set()
+    for seed in range(6):
+        claude = FakeClaude(_PairAnswer(category="Snacks", common="Doritos", odd="Cheetos"))
+        choose_pair(random.Random(seed), claude)
+        prompts.add(claude.prompt)
+    assert len(prompts) > 1
+
+
+def test_a_given_category_is_kept():
+    claude = FakeClaude(_PairAnswer(category="Snacks", common="Doritos", odd="Cheetos"))
+    choose_pair(random.Random(1), claude, category="Snacks", avoid_categories=["Snacks"])
+    assert "The category is: Snacks" in claude.prompt
+
+
+def test_the_bank_avoids_recent_categories_while_it_can():
+    recent = ["Candy", "Apps", "Animals"]
+    picks = {pick_from_bank(random.Random(s), avoid_categories=recent).category for s in range(30)}
+    assert picks and not picks & set(recent)
+    only_candy_left = [p for p in WORD_BANK if p.category != "Candy"]
+    assert pick_from_bank(random.Random(0), only_candy_left, ["Candy"]).category == "Candy"
+
+
+def test_the_bank_treats_a_played_pair_as_played_ignoring_case_and_order():
+    used = [WordPair(p.category, p.odd.upper(), p.common.lower()) for p in WORD_BANK[1:]]
+    pick = pick_from_bank(random.Random(0), used)
+    assert frozenset((pick.common, pick.odd)) == frozenset((WORD_BANK[0].common, WORD_BANK[0].odd))
