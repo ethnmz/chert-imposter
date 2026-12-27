@@ -426,6 +426,7 @@ def test_the_host_speaks_with_elevenlabs_flash_by_default(monkeypatch):
     from facetime import host_agent
 
     monkeypatch.delenv("HOST_VOICE", raising=False)
+    monkeypatch.setenv("ELEVEN_API_KEY", "test-key")  # no real key in CI; nothing is sent
     tts = host_agent.host_tts()
     assert type(tts).__name__ == "TTS"
     assert tts._opts.model == "eleven_flash_v2_5"
