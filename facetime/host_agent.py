@@ -41,11 +41,12 @@ from dotenv import load_dotenv
 from livekit.agents import (Agent, AgentServer, AgentSession, AutoSubscribe, JobContext, cli,
                             inference, room_io)
 
-from facetime import visualizer
+from facetime import sounds, visualizer
 from facetime.bridge import RoomClosed, wait_for_bridge
+from facetime.delivery import direct, takes_directions
 from facetime.diagnostics import observe
 from facetime.greet import greet_on_bridge_ready
-from facetime.host import WORD_PAUSE, host_session, texted
+from facetime.host import WORD_PAUSE, effect, host_session, texted
 from facetime.voice import VoiceCall
 
 load_dotenv()
@@ -53,13 +54,19 @@ load_dotenv()
 log = logging.getLogger("facetime.host_agent")
 
 AGENT_NAME = os.environ.get("AGENT_NAME") or "chert-imposter-host"
-STT_MODEL = "deepgram/nova-3"
+# What the host hears with. Default: ElevenLabs' live model, on the same key as the
+# voice. STT_MODEL=deepgram/nova-3 switches back to LiveKit's gateway, whose free
+# credits ran out on Dec 27 (every call then failed before the first line).
+STT_MODEL = os.environ.get("STT_MODEL") or "scribe_v2_realtime"
 TTS_MODEL = "cartesia/sonic-3"
-# The host's voice. Default: ElevenLabs Flash v2.5 with Lauren (ElevenLabs'
-# library voice DODLEQrClDo8wCz460ld). HOST_VOICE=cartesia switches back to
-# sonic-3. ELEVEN_API_KEY must be in .env for the default.
-ELEVEN_MODEL = "eleven_flash_v2_5"
-ELEVEN_VOICE_ID = "DODLEQrClDo8wCz460ld"
+# The host's voice. Default: ElevenLabs v4 Turbo, the expressive model made for
+# live calls, which follows the directions in `facetime.delivery`, with Allison
+# (library voice xctasy8XvGp2cVO9HL9k; Lauren was DODLEQrClDo8wCz460ld). ELEVEN_VOICE_ID and ELEVEN_MODEL change
+# them (eleven_flash_v2_5 is flatter but about 20% shorter). HOST_VOICE=cartesia
+# switches to sonic-3. ELEVEN_API_KEY must be in .env for the default.
+ELEVEN_MODEL = os.environ.get("ELEVEN_MODEL") or "eleven_v4_turbo"
+ELEVEN_VOICE_ID = os.environ.get("ELEVEN_VOICE_ID") or "xctasy8XvGp2cVO9HL9k"
+STABILITY, SIMILARITY = 0.0, 0.75  # v4: least steady, so the most range in the voice
 # "full" is up to 3 rounds; "quick" is one (docs/RULES.md). Calls last up to 15
 # minutes since Dec 27, so the full game fits (CHE-32).
 GAME_FORMAT = os.environ.get("GAME_FORMAT") or "full"
@@ -172,17 +179,30 @@ def texted_words(session, messenger, pause=WORD_PAUSE, sleep=asyncio.sleep):
             await call.say(script.sat_out(sitting_out))
         if game.phase == Phase.REVEAL:
             return
+        await effect(call, "words_out")
         await call.say(script.words_sent())
         await sleep(pause)
         await act(lambda g: g.close_confirmations() if g.phase == Phase.WORDS else None)
     return deliver
 
 
+def host_stt():
+    """Speech-to-text for the call (see STT_MODEL)."""
+    if not STT_MODEL.startswith("scribe"):
+        return inference.STT.from_model_string(STT_MODEL)
+    from livekit.plugins import elevenlabs
+
+    # A piece of speech is final after 0.4 s of silence, and a one-word clue counts.
+    return elevenlabs.STT(model=STT_MODEL, language_code="en", server_vad={
+        "vad_silence_threshold_secs": 0.4,
+        "min_silence_duration_ms": 100, "min_speech_duration_ms": 100})
+
+
 def hint_names(stt, game, act):
     """Wrap `act` so speech-to-text is told the players' names.
 
     Whenever the roster changes (names said by voice, players.json, a player
-    sitting out), the names go to Deepgram as keyterms, so "Max" is less often
+    sitting out), the names go to it as keyterms, so "Max" is less often
     heard as "Matt". Recognition only: votes still go through `roster_name`, so
     the matching rules in docs/RULES.md are unchanged. A failed update is
     logged and the game goes on.
@@ -194,7 +214,10 @@ def hint_names(stt, game, act):
         if not names or names == sent:
             return
         try:
-            stt.update_options(extra={"keyterm": names})
+            if STT_MODEL.startswith("scribe"):  # reconnects, so only when the names change
+                stt.update_options(keyterms=[n[:20] for n in names[:50]])
+            else:
+                stt.update_options(extra={"keyterm": names})
         except Exception:
             log.warning("could not give the player names to speech-to-text", exc_info=True)
             return
@@ -255,8 +278,18 @@ def host_tts():
     from livekit.plugins import elevenlabs
 
     # Text normalization on, so scores and round numbers are read as words.
+    options = {}
+    if takes_directions(ELEVEN_MODEL):
+        options["voice_settings"] = elevenlabs.VoiceSettings(stability=STABILITY,
+                                                             similarity_boost=SIMILARITY)
     return elevenlabs.TTS(voice_id=ELEVEN_VOICE_ID, model=ELEVEN_MODEL,
-                          apply_text_normalization="on")
+                          apply_text_normalization="on", **options)
+
+
+def line_direction():
+    """What `VoiceCall` does to a line before it is spoken: None unless the voice acts."""
+    cartesia = os.environ.get("HOST_VOICE", "elevenlabs").lower() == "cartesia"
+    return direct if not cartesia and takes_directions(ELEVEN_MODEL) else None
 
 
 @server.rtc_session(agent_name=AGENT_NAME)
@@ -269,7 +302,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
 async def run_call(ctx: JobContext) -> None:
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
-    stt = inference.STT.from_model_string(STT_MODEL)  # what AgentSession builds from the string
+    stt = host_stt()
     voice_session = AgentSession(stt=stt, tts=host_tts())  # no LLM: scripted host
     ctx.add_shutdown_callback(observe(ctx.room, voice_session))
 
@@ -292,7 +325,7 @@ async def run_call(ctx: JobContext) -> None:
     ready = asyncio.Event()
     stop_waiting = greet_on_bridge_ready(ctx.room, ready.set)
 
-    # The host's FaceTime tile: bars that follow its voice. Decoration only, so
+    # The host's FaceTime tile: a mascot that floats and talks with its voice. Decoration only, so
     # a failure is logged inside `visualizer.start` and the call goes on.
     stage = await visualizer.start(ctx.room, voice_session)
     if stage is not None:
@@ -327,7 +360,17 @@ async def run_call(ctx: JobContext) -> None:
     await ready.wait()  # the host's first line is the greeting, inside Chert's 10 s
 
     game = session.game
-    voice = VoiceCall(voice_session, text=texted(game) if messenger else None)
+    if sounds.missing():
+        log.warning("no sound effect files for: %s", ", ".join(sounds.missing()))
+    voice = VoiceCall(voice_session, text=texted(game) if messenger else None,
+                      direct=line_direction())
+    call = voice.call
+    if stage is not None:  # the tile follows the game: names, icons, the countdown
+        from facetime.scenes import Director
+
+        director = Director(game)
+        stage.follow(director.scene)
+        call = director.watch(call)
     pick_pair, questions, story = claude_helpers(claude(), random.Random(), played_pairs())
     recap = None
     if messenger:
@@ -338,7 +381,7 @@ async def run_call(ctx: JobContext) -> None:
 
     try:
         result = await until_closed(voice_session, host_session(
-            game, voice.call,
+            game, call,
             pick_pair=pick_pair,
             deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
             questions=questions, story=story, recap=recap,
