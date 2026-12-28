@@ -306,7 +306,9 @@ async def collect_text_decisions(game: "Game", call: Call, sleep=asyncio.sleep, 
     so nobody hears the others' answers first and the host doesn't go round the call.
 
     Returns when the last answer is in (the game then decides by itself) or after
-    DECISION_SECONDS. The caller closes the decision: missing answers don't count.
+    DECISION_SECONDS. It never stops early on a clear majority: a late VOTE would then
+    end the discussion, and a late ROUND could be taken as a clue (CHE-41).
+    The caller closes the decision: missing answers don't count.
     """
     from game import Phase
 
@@ -366,7 +368,15 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                 await effect(call, "clue_in")
         if game.phase != Phase.INTERROGATION:
             break
-        for item in await questions(game):
+        # Claude writes the questions while the host reacts, so nobody waits in silence (CHE-41).
+        drafting = asyncio.ensure_future(questions(game))
+        try:
+            await call.say(script.clues_heard(game.round))
+            asked = await drafting
+        finally:
+            drafting.cancel()
+        answered = False
+        for item in asked:
             target, question = item["player"], item["question"]
             if game.phase != Phase.INTERROGATION:
                 break
@@ -374,9 +384,12 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                 continue  # dropped while waiting: skip to the next question
             await effect(call, "question")
             answer, _ = await ask(call, target, "explanation", question)
+            answered = bool(answer)
             if answer:
                 await act(when(Phase.INTERROGATION, player=target)(
                     lambda g, p=target, q=question, a=answer: g.record_interrogation(p, q, a)))
+        if answered and game.phase == Phase.INTERROGATION:
+            await call.say(script.comeback(game.round))
         await act(when(Phase.INTERROGATION)(lambda g: g.end_interrogation()))
         if game.phase == Phase.DISCUSSION:  # round cap: nobody is asked "round or guess?"
             await call.say(script.last_round_done(game.format.max_rounds))
@@ -406,6 +419,9 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
 
     telling = None
     if game.phase == Phase.VOTING:
+        # Claude needs 6 to 8 s for the story and it doesn't use the votes, so it is
+        # written while players vote (CHE-41).
+        telling = asyncio.ensure_future(story(story_so_far(game)))
         if text_votes:
             await collect_text_votes(game, call, sleep)
         for player in [p for p in game.order if p in game.players and not text_votes]:
@@ -431,15 +447,18 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                     prompt = script.vote_unclear(player, others)
         await act(when(Phase.VOTING)(lambda g: g.close_voting()))
         if game.phase == Phase.REVEAL:
-            # CHE-26: Claude writes the story while the host says "votes are in".
-            telling = asyncio.ensure_future(story(game.result))
             await effect(call, "votes_done")
             await call.say(script.votes_in())
 
     if game.phase != Phase.REVEAL:
         raise ValueError("Expected confirmed words or a resumed game")
     result = game.result
-    told = await (telling if telling is not None else story(result))
+    if result.outcome in (Outcome.IMPOSTOR_LEFT, Outcome.NOT_ENOUGH_PLAYERS):
+        told = ""  # a game that stopped gets no story, even one written during the vote
+        if telling is not None:
+            telling.cancel()
+    else:
+        told = await (telling if telling is not None else story(result))
     if told:
         await call.say(told)
     if who := script.votes_reveal(result):
@@ -468,6 +487,15 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
     if room is not None:
         await show_card(room, result)
     return result
+
+
+def story_so_far(game):
+    """The result this game would have if voting closed now, from a copy, for the story."""
+    from game import Game
+
+    copy = Game.from_dict(game.to_dict())
+    copy.close_voting()
+    return copy.result
 
 
 async def show_card(room, result):

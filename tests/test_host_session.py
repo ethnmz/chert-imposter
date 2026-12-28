@@ -449,7 +449,7 @@ async def quick_session(monkeypatch, *, story=None, recap=None, room=None, box=N
 
 
 @needs_game
-async def test_the_story_is_written_while_the_host_says_votes_are_in(monkeypatch):
+async def test_the_story_is_written_once_while_players_vote(monkeypatch):
     events_ref = {}
 
     async def story(result):
@@ -468,7 +468,7 @@ async def test_the_story_is_written_while_the_host_says_votes_are_in(monkeypatch
                        deliver_words=words, story=story, sleep=AsyncMock())
     votes_in = events.index(("say", game.script.votes_in()))
     said = events.index(("said", game.script.votes_in()))
-    assert votes_in < events.index(("story", "start")) < said  # began during that line
+    assert events.index(("story", "start")) < votes_in  # CHE-41: ready by the last vote
     assert events.index(("say", "A story.")) > said
     assert [e for e in events if e[0] == "story"] == [("story", "start")]  # written once
 
@@ -1018,3 +1018,97 @@ async def test_without_a_call_limit_the_host_always_offers_another_game():
     await host_session(state, call, pick_pair=pair, deliver_words=words, recap=AsyncMock(),
                        sleep=AsyncMock(), clock=clock)
     assert game.script.play_again_prompt() in [c.args[0] for c in call.say.await_args_list]
+
+
+# ---- pacing (CHE-41) -----------------------------------------------------------
+
+
+@needs_game
+async def test_the_host_talks_while_the_questions_are_written_and_answers_back_once():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    order, events = list(state.order), []
+
+    async def questions(g):
+        events.append("drafting")
+        await asyncio.sleep(0.01)
+        events.append("drafted")
+        return [{"player": p, "question": f"{p}, why?"} for p in order[:2]]
+
+    async def say(text):
+        events.append(text)
+        await asyncio.sleep(0)
+    call = AsyncMock()
+    call.say.side_effect = say
+    call.receive.side_effect = script(state)
+    await play(state, call, questions, AsyncMock())
+
+    reaction = events.index(game.script.clues_heard(1))
+    assert events[reaction - 1] == "drafting" or events[reaction + 1] == "drafting"
+    assert reaction < events.index("drafted") < events.index(f"{order[0]}, why?")
+    assert events.count(game.script.comeback(1)) == 1
+    assert events.index(game.script.comeback(1)) > events.index(f"{order[1]}, why?")
+
+
+@needs_game
+async def test_no_comeback_for_a_player_the_host_did_not_hear():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    heard = script(state)
+
+    async def receive(player, kind, source):
+        return None if kind == "explanation" else heard(player, kind, source)
+    call = AsyncMock()
+    call.receive.side_effect = receive
+    ask_first = AsyncMock(side_effect=lambda g: [{"player": g.order[0], "question": "Why?"}])
+    await play(state, call, ask_first, AsyncMock())
+    assert game.script.comeback(1) not in [c.args[0] for c in call.say.await_args_list]
+
+
+@needs_game
+async def test_the_early_story_does_not_close_the_voting_or_count_as_a_result():
+    from facetime.host import story_so_far
+
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    while state.current_speaker:
+        state.record_clue(state.current_speaker, "sweet")
+    state.end_interrogation()
+    state.close_decision()
+    state.end_discussion()
+    before = state.to_dict()
+
+    early = story_so_far(state)
+
+    assert early.impostor == state.impostor and len(early.clues) == 3
+    assert state.to_dict() == before and state.phase == game.Phase.VOTING
+
+
+@needs_game
+async def test_no_story_when_the_impostor_leaves_during_the_vote():
+    state = game.Game()
+    for name in ("Ana", "Ben", "Cy", "Di"):
+        state.add_player(name)
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+
+    async def sleep(seconds):
+        await asyncio.sleep(0)
+        if state.phase == game.Phase.VOTING:
+            state.remove_player(state.impostor)
+    result = await play(state, call, AsyncMock(return_value=[]), sleep,
+                        story=AsyncMock(return_value="A story."), text_votes=True)
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert result.outcome == game.Outcome.IMPOSTOR_LEFT
+    assert "A story." not in said and any("left the call" in line for line in said)

@@ -4,7 +4,7 @@ Every line the host speaks has a plain-code version here, so a game runs end
 to end with no AI at all. Claude is used for exactly two things, both optional
 and both with a fallback:
 
-- `interrogation_questions`: a neutral follow-up question about a vague clue.
+- `interrogation_questions`: a roast of a vague clue, ending in a question (CHE-41).
   Claude is shown the category and the clues only, never the secret words or
   who the Impostor is, so it cannot give anything away. Questions are still
   checked in code and dropped if they contain either word.
@@ -108,7 +108,7 @@ def name_taken(name: str) -> str:
 
 
 def words_sent() -> str:
-    return "I just texted everyone your secret word. Take a look, and keep it to yourself."
+    return "I just texted you your secret word. Take a look, and keep it to yourself."
 
 
 def sat_out(names: list[str]) -> str:
@@ -128,11 +128,11 @@ def redeal() -> str:
 
 
 def round_start(round_number: int, order: list[str]) -> str:
+    """`your_turn` follows at once and names the first speaker, so this doesn't.
+    Later rounds skip the order too: each player is called by name (CHE-41)."""
     if round_number == 1:
-        lead = "Everyone's got their word. Let's start."
-    else:
-        lead = f"Round {round_number}. Same words, new order."
-    return f"{lead} The order is {_join(order)}. {order[0]}, you're first."
+        return f"Everyone's got their word. The order is {_join(order)}."
+    return f"Round {round_number}. Same words, new clues."
 
 
 def your_turn(name: str) -> str:
@@ -178,11 +178,48 @@ def interrogation_targets(game: Game, limit: int | None = None) -> list[dict]:
     return [clue for _, clue in ranked[:limit]]
 
 
-def fallback_question(clue: dict) -> str:
-    """A neutral question that works for any clue."""
-    if clue["text"] is None:
-        return f"{clue['player']}, we didn't get a clue from you. Want to give us one word now?"
-    return f"{clue['player']}, you said \"{clue['text']}\". What made you think of that?"
+# Said while Claude writes the questions, so the call isn't silent (CHE-41).
+# These and the lines below are picked by round, so a game repeats none of them
+# and a saved game picks the same ones. They roast the clues, never one suspect.
+CLUES_HEARD = (
+    "Okay. I have notes.",
+    "Wow. Somehow that round was worse.",
+    "Three rounds, and I still have questions.",
+)
+COMEBACKS = (
+    "Sure. That cleared up nothing.",
+    "I've heard better alibis from toddlers.",
+    "Noted. Judged, but noted.",
+)
+ROASTS = (
+    "{player}, you said \"{clue}\". Out loud. To your friends. Why?",
+    "{player}, of all the words you know, you picked \"{clue}\". Care to explain?",
+    "{player}, \"{clue}\"? My toaster gives better clues. What did you mean?",
+    "{player}, \"{clue}\". Did you panic, or was that the plan?",
+    "{player}, \"{clue}\" is doing a lot of nothing for me. What's the connection?",
+    "{player}, I heard \"{clue}\" and I have concerns. Want to defend it?",
+)
+SILENT_ROASTS = (
+    "{player}, your clue was silence. Want to try an actual word?",
+    "{player}, I got nothing from you. Can we have one word now?",
+)
+MAX_QUESTION_WORDS = 30  # a longer draft from Claude is dropped: it stalls the round
+
+
+def clues_heard(round_number: int) -> str:
+    return CLUES_HEARD[(round_number - 1) % len(CLUES_HEARD)]
+
+
+def comeback(round_number: int) -> str:
+    """After the round's last answer. The same whoever answered, so it hints at nobody."""
+    return COMEBACKS[(round_number - 1) % len(COMEBACKS)]
+
+
+def fallback_question(clue: dict, index: int = 0) -> str:
+    """A roast that works for any clue. `index`: which question of the round it is."""
+    lines = SILENT_ROASTS if clue["text"] is None else ROASTS
+    line = lines[((clue["round"] - 1) * FULL.questions_per_round + index) % len(lines)]
+    return line.format(player=clue["player"], clue=clue["text"])
 
 
 def interrogation_questions(
@@ -194,11 +231,12 @@ def interrogation_questions(
     a secret word, falls back to `fallback_question` for that clue.
     """
     targets = interrogation_targets(game, limit)
-    questions = [fallback_question(c) for c in targets]
+    questions = [fallback_question(c, i) for i, c in enumerate(targets)]
     if client is not None and targets and game.pair is not None:
         drafted = _draft_questions(client, game, targets)
         for i, draft in enumerate(drafted[: len(targets)]):
-            if draft and _safe(draft, game.pair) and name_key(targets[i]["player"]) in name_key(draft):
+            if draft and len(draft.split()) <= MAX_QUESTION_WORDS \
+                    and _safe(draft, game.pair) and name_key(targets[i]["player"]) in name_key(draft):
                 questions[i] = draft
     return [{"player": c["player"], "question": q} for c, q in zip(targets, questions, strict=True)]
 
@@ -212,14 +250,20 @@ def _draft_questions(client: anthropic.Anthropic, game: Game, targets: list[dict
     )
     asks = "\n".join(f"{i + 1}. {c['player']}" for i, c in enumerate(targets))
     prompt = (
-        "You're the host of Impostor, a party game on a group FaceTime call. Everyone has the same "
-        "secret word except one Impostor, who has a related word. You don't know the words or who "
-        "the Impostor is.\n\n"
+        "You're the host of Impostor, a party game on a group FaceTime call with friends: quick, dry "
+        "and merciless about bad clues. Everyone has the same secret word except one Impostor, who "
+        "has a related word. You don't know the words or who the Impostor is.\n\n"
         f"The category is {game.pair.category}. This round's clues:\n{round_clues}\n\n"
-        "Write one short, playful, neutral question for each of these players about their clue, "
-        "to get the group talking. Address the player by name at the start. Don't accuse or hint "
-        "that anyone is or isn't the Impostor, and don't guess the secret word. One sentence each, "
-        f"easy to say out loud. In this order:\n{asks}"
+        "For each of these players, write one line: a sharp, funny roast of the clue they gave, then "
+        "a short question that makes them defend it. If they gave no clue, roast the silence and ask "
+        "for one word now.\n"
+        "- Start with the player's name and end with the question. 20 words at most, easy to say out loud.\n"
+        "- Be specific to that exact clue. No generic jokes.\n"
+        "- Roast the clue, never the person: nothing about looks, family, identity or background. "
+        "Never flirty or suggestive.\n"
+        "- Go equally hard on everyone. Don't accuse anyone or hint that they are or aren't the "
+        "Impostor, and don't guess the secret word.\n\n"
+        f"In this order:\n{asks}"
     )
     try:
         response = client.messages.parse(
@@ -252,7 +296,7 @@ def decision_prompt() -> str:
 
 def decision_by_text() -> str:
     """After a round when players can text (CHE-29): everyone answers at once, unheard."""
-    return "Another round, or guess the Impostor? Text me ROUND or VOTE. Most texts win; a tie means we guess."
+    return "Another round, or guess the Impostor? Text me ROUND or VOTE. A tie means we guess."
 
 
 def last_round_done(max_rounds: int = FULL.max_rounds) -> str:
@@ -270,8 +314,8 @@ def decision_result(another_round: bool) -> str:
 
 
 def discussion_start(seconds: int = DISCUSSION_SECONDS) -> str:
-    return (f"Talk it out. When you're ready, say \"let's vote\" or text me VOTE. "
-            f"You've got up to {seconds} seconds. Go!")
+    return (f"Talk it out, then say \"let's vote\" or text me VOTE. "
+            f"You've got {seconds} seconds. Go!")
 
 
 def discussion_warning(seconds_left: int = 10) -> str:
@@ -288,8 +332,7 @@ def discussion_end(called: bool = False, by_text: bool = False) -> str:
 
 
 def vote_by_text() -> str:
-    return ("Text me the name of who you think is the Impostor. Votes stay secret until "
-            "they're all in, so no hints out loud.")
+    return "Text me the name of the Impostor. Votes are secret until they're all in, so no hints."
 
 
 def waiting_for_votes(names: list[str]) -> str:
@@ -337,13 +380,13 @@ def reveal_facts(result: Result) -> str:
 
     lines = [_vote_summary(result), f"The Impostor was... {result.impostor}!", words]
     if result.outcome is Outcome.CREW_WINS:
-        lines.append("You caught them. The group wins!")
+        lines.append(f"{result.impostor}, work on that poker face. The group wins!")
     elif not result.votes:
-        lines.append("Nobody voted, so the Impostor wins!")
+        lines.append("Zero votes. Incredible detective work. The Impostor wins!")
     elif len(result.accused) > 1:
         lines.append("It was a tie, and a tie means the Impostor gets away. The Impostor wins!")
     else:
-        lines.append(f"You voted out the wrong person. {result.impostor} wins!")
+        lines.append(f"You all turned on {result.accused[0]}, who did nothing. {result.impostor} wins!")
     return " ".join(lines)
 
 
@@ -383,7 +426,7 @@ def winner_caption(result: Result) -> str:
 
 def fallback_story(result: Result) -> str:
     rounds = "one round" if result.rounds == 1 else f"{result.rounds} rounds"
-    return f"{rounds.capitalize()} of clues, a lot of side-eye, and one secret. Let's see who was hiding something."
+    return f"{rounds.capitalize()} of clues, some of them criminal, and one terrible liar. Let's see who."
 
 
 def reveal_story(result: Result, client: anthropic.Anthropic | None = None) -> str:
@@ -406,7 +449,10 @@ def reveal_story(result: Result, client: anthropic.Anthropic | None = None) -> s
     prompt = (
         "You're the host of Impostor, a party game on a group FaceTime call with friends. "
         f"The game just ended. Tell a short, funny story ({sentences} spoken sentences, under {words} words) "
-        "that recaps the game using the real clues below, building suspense.\n\n"
+        "that recaps the game using the real clues below. Roast the worst clues and answers by name, "
+        "dry and sharp, like a friend who never lets anything go, while the suspense builds. Roast "
+        "what people said, never the people: nothing about looks, family, identity or background, "
+        "and never flirty or suggestive. Spread it around, so it doesn't point to one player.\n\n"
         f"Category: {result.category}. Everyone's word: {result.common_word}. "
         f"The Impostor's word: {result.odd_word}. The Impostor was {result.impostor}.\n\n"
         f"Clues:\n{clues}\n"
