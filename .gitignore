@@ -15,3 +15,6 @@ game.json
 # Word pairs already played (CHE-31)
 played_pairs.json
 played_pairs.json.tmp
+
+# Sound effects: ElevenLabs does not allow publishing them as loose files
+facetime/effects/

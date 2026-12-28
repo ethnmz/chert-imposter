@@ -227,9 +227,10 @@ class SlowSession(FakeSession):
         return NS(wait_for_playout=self.played.wait)
 
 
-async def over_the_prompt(kind="clue", prompt="Ana, your clue?", speaking_first=False):
+async def over_the_prompt(kind="clue", prompt="Ana, your clue?", speaking_first=False,
+                          direct=None):
     s = SlowSession()
-    voice = VoiceCall(s, settle=0.01)
+    voice = VoiceCall(s, settle=0.01, direct=direct)
     if speaking_first:
         s.start_speech()
     task = asyncio.create_task(ask(voice.call, "Ana", kind, prompt))
@@ -329,3 +330,92 @@ async def test_a_texted_clue_still_ends_the_text_wait():
     s = FakeSession()
     voice = VoiceCall(s, text=settled, settle=0.01)
     assert await asyncio.wait_for(voice.call.receive("Ana", "clue", "text"), 1) is None
+
+
+# ---- sound effects, stage directions and laughs ---------------------------------
+
+
+class SoundSession(FakeSession):
+    """Lets a test start or stop speech while an effect is playing."""
+    def __init__(self, during_effect):
+        super().__init__()
+        self.during_effect = during_effect
+
+    def say(self, text, allow_interruptions, add_to_chat_ctx, audio=None):
+        self.said.append(text)
+
+        async def played():
+            if audio is not None:
+                self.during_effect(self)
+        return NS(wait_for_playout=played)
+
+
+async def after_effect(monkeypatch, during_effect):
+    from facetime import sounds
+    monkeypatch.setattr(sounds, "frames", lambda name: ["frame"])
+    s = SoundSession(during_effect)
+    voice = VoiceCall(s, settle=0.01)
+    await voice.call.effect("clue_in")
+    task = asyncio.create_task(ask(voice.call, "Ana", "vote", "Ana, who's the Impostor?"))
+    await opened()
+    return s, task
+
+
+async def test_speech_that_began_over_an_effect_is_not_an_answer(monkeypatch):
+    s, task = await after_effect(monkeypatch, lambda s: s.start_speech())
+    s.final("Ben")
+    s.end_speech()
+    await asyncio.sleep(0.03)
+    assert not task.done()
+    s.start_speech()
+    s.final("Cy")
+    s.end_speech()
+    assert await asyncio.wait_for(task, 1) == ("Cy", "voice")
+
+
+async def test_an_effects_echo_that_ended_leaves_the_turn_as_usual(monkeypatch):
+    s, task = await after_effect(monkeypatch, lambda s: (s.start_speech(), s.end_speech()))
+    s.start_speech()
+    s.final("Ben")
+    s.end_speech()
+    assert await asyncio.wait_for(task, 1) == ("Ben", "voice")
+
+
+async def test_the_stage_direction_goes_to_the_voice():
+    s = FakeSession()
+    voice = VoiceCall(s, settle=0.01, direct=lambda text: "[playful] " + text)
+    await voice.call.say("Ana, your clue?")
+    assert s.said == ["[playful] Ana, your clue?"]
+
+
+async def test_a_laugh_written_down_as_a_sound_is_not_an_answer():
+    s = FakeSession()
+    voice = VoiceCall(s, settle=0.01)
+    task = asyncio.create_task(voice.call.receive("Ana", "clue", "voice"))
+    await opened()
+    s.start_speech()
+    s.final("(laughs)")
+    s.final("Sour [music]")
+    s.end_speech()
+    assert await task == "Sour"
+
+
+async def test_a_stage_direction_does_not_hide_the_prompts_echo():
+    s, task = await over_the_prompt(direct=lambda text: "[playful] " + text)
+    assert s.said == ["[playful] Ana, your clue?"]
+    s.final("Ana, your clue? White.")
+    s.end_speech()
+    assert await asyncio.wait_for(task, 1) == ("White.", "voice")
+
+
+@pytest.mark.parametrize("noise", ["(laughs)", "...", "[music] ."])
+async def test_a_sound_voice_activity_missed_is_not_a_clue(noise):
+    s = FakeSession()
+    voice = VoiceCall(s, settle=0.01)
+    task = asyncio.create_task(ask(voice.call, "Ana", "clue", "Ana, your clue?"))
+    await opened()
+    s.final(noise)
+    await asyncio.sleep(0.03)
+    assert not task.done()
+    s.final("White.")
+    assert await asyncio.wait_for(task, 1) == ("White.", "voice")

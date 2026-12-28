@@ -22,7 +22,7 @@ the v1 game flow in [PRD.md](PRD.md). Mark each step pass or fail and note what 
 | 3 | Host announces a speaking order and hears each verbal clue | | |
 | 3 | A clue sent by iMessage is accepted when audio fails | | |
 | 4 | Host questions a vague clue without exposing the Impostor | | |
-| 5 | "Another round" and "Guess the Impostor" are both understood | | |
+| 5 | After a round, everyone texts ROUND or VOTE at once. Nobody is asked out loud, and the host decides as soon as the last text lands (15 s at most) | | |
 | 5 | Speaking order rotates in the second round | | |
 | 6 | Discussion stays open until someone says "let's vote" or texts VOTE (60 s at most), then everyone is asked to text a name | | |
 | 6 | Every texted vote is counted, and nobody hears a vote before they are all in | | |
@@ -36,13 +36,13 @@ the v1 game flow in [PRD.md](PRD.md). Mark each step pass or fail and note what 
 
 These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](EDGE_CASES.md). Most need someone to play badly on purpose, so pick who does what before the call. Rows marked † need #13 merged (it includes the #17 host update).
 
-**Calls use the quick game** while Chert's 5-minute limit applies ([RULES.md](RULES.md#two-formats-quick-and-full)): one clue round, then straight to discussion. Rows marked "full only" need the host set to the full game, and a call of up to 5 minutes won't reach them. Keep a quick-game call to 5 players or fewer.
+**Calls use the full game** now that Chert allows 15 minutes ([RULES.md](RULES.md#two-formats-quick-and-full), decision 17). Rows marked "quick" need `GAME_FORMAT=quick`.
 
 | Step | How to trigger it | Pass? | Notes |
 |------|-------------------|-------|-------|
-| Round cap † (full only) | Choose "another round" after rounds 1 and 2. After round 3 the host says it was the last round and starts the timer without asking. | | |
-| Majority on a split (full only) | 2 say "another round", 2 say "guess". The group votes (a tie means vote). | | |
-| Quick game length | Time the call from answer to "play again" with 4–5 players. It must stay under Chert's 5:00 even when the talk runs the full 60 s; note when the vote starts. After the clues the host says "Clues are in", asks one question, and opens the discussion. The group recap text arrives while the host reads the scores (never before the Impostor is named). The winner card goes up as the host says goodbye, and the host ends with "Just call me back" instead of asking to play again. | | |
+| Round cap † (full only) | Text ROUND after rounds 1 and 2. After round 3 the host says it was the last round and starts the timer without asking. | | |
+| Majority on a split (full only) | 2 text ROUND, 2 text VOTE. The group votes (a tie means vote). Also try 1 ROUND and nobody else answering: after 15 s, another round starts. | | |
+| Quick game length (quick) | Time the call from answer to "play again" with 4–5 players. It must stay under Chert's 5:00 even when the talk runs the full 60 s; note when the vote starts. After the clues the host says "Clues are in", asks one question, and opens the discussion. The group recap text arrives while the host reads the scores (never before the Impostor is named). The winner card goes up as the host says goodbye, and the host ends with "Just call me back" instead of asking to play again. | | |
 | Returning player | Someone already in `players.json` texts "hi" at the start. They join under their saved name. | | |
 | New player | Someone not in the file texts their name and number. They join, and on the next call "hi" is enough. | | |
 | Calling the vote | Talk for a bit, then one player says "okay, let's vote". The host says "Vote called" within about a second and asks everyone to text a name. On another game, have someone text VOTE instead. Also say "I'm not ready to vote" first: it must not start the vote. | | |
@@ -50,6 +50,7 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 | Short, quick clue (CHE-30) | One player says a one-word clue ("white") the instant the host finishes "your clue?". The host moves on without "I'm having trouble hearing you". | | |
 | Talking over the host (CHE-30) | On one player's turn, someone else starts talking while the host is saying "your clue?" and carries on past it. The player then gives their clue. Note whose words the recap shows as the clue. Known risk: the host hears one mixed feed, so the other person's words may be taken as the clue. Fail if that happens in normal play, not just when forced. | | |
 | Missed clue (CHE-30) | One player stays quiet until the host offers text, then says the clue out loud. It counts. In another game they stay quiet throughout: the host still questions someone else about their clue. | | |
+| Another game only if it fits | Play a 3-round game, then say "play again". With time for another game, a second one starts. Near the end of the call (after about 7 minutes with 3 players, or about 5 with 8), the host says "call me back" and doesn't ask. No game is cut off by Chert's 15:00. Note the call time at each reveal. | | |
 | Self-vote | One player texts their own name. They get a text back listing the other players, and can vote again. | | |
 | Tied vote | Split the votes 2 and 2. The reveal names the tie, and the Impostor wins. | | |
 | No interrogation leaks | Over the whole game, no question from the host says either secret word. | | |
