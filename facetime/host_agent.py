@@ -66,7 +66,8 @@ TTS_MODEL = "cartesia/sonic-3"
 # switches to sonic-3. ELEVEN_API_KEY must be in .env for the default.
 ELEVEN_MODEL = os.environ.get("ELEVEN_MODEL") or "eleven_v4_turbo"
 ELEVEN_VOICE_ID = os.environ.get("ELEVEN_VOICE_ID") or "xctasy8XvGp2cVO9HL9k"
-STABILITY, SIMILARITY = 0.0, 0.75  # v4: least steady, so the most range in the voice
+# 0.5: as lively as 0.0 in tests, with less room for an odd reading of a line (CHE-44).
+STABILITY, SIMILARITY = 0.5, 0.75
 # "full" is up to 3 rounds; "quick" is one (docs/RULES.md). Calls last up to 15
 # minutes since Dec 27, so the full game fits (CHE-32).
 GAME_FORMAT = os.environ.get("GAME_FORMAT") or "full"
