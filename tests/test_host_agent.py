@@ -440,7 +440,7 @@ def test_the_host_speaks_with_the_expressive_elevenlabs_voice_by_default(monkeyp
     assert type(tts).__name__ == "TTS"
     assert tts._opts.model == "eleven_v4_turbo"
     assert tts._opts.voice_id == "xctasy8XvGp2cVO9HL9k"
-    assert tts._opts.voice_settings.stability == 0.0
+    assert tts._opts.voice_settings.stability == 0.5
     assert host_agent.line_direction()("Ben!").startswith("[")
 
 
