@@ -232,6 +232,7 @@ async def test_turn_time_claude_calls_do_not_retry(monkeypatch):
     assert seen["pair"].max_retries == host_agent.CLAUDE_RETRIES
     assert seen["questions"].max_retries == 0 and seen["story"].max_retries == 0
     assert seen["questions"].timeout == host_agent.CLAUDE_TIMEOUT
+    assert seen["story"].timeout == host_agent.STORY_TIMEOUT
 
 
 # ---- the call ends from the room side (Chert ends the call) -----------------

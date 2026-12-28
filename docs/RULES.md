@@ -57,9 +57,10 @@ The sections below describe the full game. Quick differs only as shown in the ta
 
 ## Mini-round interrogation
 
-- After each clue round, the host asks up to **2** neutral questions.
+- After each clue round, the host asks up to **2** questions. Each roasts the clue, never the person, and goes equally hard on everyone, so a roast means nothing by itself (decision 19).
 - Who gets asked is decided in code, vaguest clue first: a skipped clue, then a clue someone else also gave, then the shortest. Anyone can be asked, the Impostor included, so being questioned means nothing by itself.
-- Claude may phrase the questions, but it is never told the words or who the Impostor is. A question that names either word, or doesn't address the right player, is replaced by a plain question.
+- Claude may phrase the questions, but it is never told the words or who the Impostor is. A question that names either word, or doesn't address the right player, or runs past 30 words, is replaced by a ready-made one.
+- The host reacts to the round (`clues_heard`) while Claude writes the questions, and answers the round's last explanation with a `comeback`.
 
 ## Another round or vote
 
@@ -99,7 +100,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 | Lobby | `welcome`, `rules(format)`, `player_joined_mid_game`, `game_full`, `name_taken` |
 | Words | `words_sent`, `sat_out`, `redeal` |
 | Clues | `round_start`, `your_turn`, `text_fallback_hint`, `clue_skipped` |
-| Interrogation | `interrogation_questions` |
+| Interrogation | `clues_heard`, `interrogation_questions`, `comeback` |
 | Decision | `decision_by_text` (spoken `decision_prompt` without texting), `decision_result`, or `last_round_done(max_rounds)` when the game skips it |
 | Discussion | `discussion_start`, `discussion_warning`, `discussion_end` |
 | Voting | `vote_by_text`, `waiting_for_votes`, `votes_in` (rehearsal: `ask_vote`, `vote_unclear`, `no_self_vote`) |
@@ -152,3 +153,6 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 
 18. **Everyone texts "round or guess?" at once.** Going round the call asking each player had the same problems as spoken votes (decision 15): it was slow, and later players heard the earlier answers. Now the host asks once ("Text me ROUND or VOTE. Most texts win; a tie means we guess.") and waits up to 15 seconds (`DECISION_SECONDS`), stopping early once everyone has answered. Missing answers aren't counted, and a tie or no answers means guess, as before. `facetime.host.collect_text_decisions`, `game.script.decision_by_text`. This takes a fixed 15 s at most instead of a few seconds per player, so another game's worst case is now about 7:26 with 3 players and 9:26 with 8 (it was 7:23 and 10:23).
 
+## Changed Dec 28 after the second playtest (CHE-41)
+
+19. **The host roasts, and wastes less time between phases.** The playtest wanted faster transitions and sharper jokes. Questions, comebacks and the reveal now roast the clues. They never accuse anyone or hint at who the Impostor is, and Claude still isn't told the words or the Impostor when it writes questions. Round 1 reads the order once and goes straight to the first clue; later rounds skip the order, since each player is called by name. The reveal story is written while players vote, instead of after the last vote. The time players get to answer is unchanged.

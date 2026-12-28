@@ -79,6 +79,7 @@ server = AgentServer()
 # helpers catch the timeout and use their plain-code fallback.
 CLAUDE_TIMEOUT = 8.0
 CLAUDE_RETRIES = 1
+STORY_TIMEOUT = 12.0  # written while players vote, so it can take longer (CHE-41)
 
 
 def claude() -> anthropic.Anthropic | None:
@@ -135,6 +136,8 @@ def claude_helpers(client, rng, played=None):
     # worst case is one timeout, then the plain-code line. pick_pair runs
     # before anyone is waiting on a turn, so it keeps the retry.
     live = client.with_options(max_retries=0) if client is not None else None
+    unhurried = (client.with_options(max_retries=0, timeout=STORY_TIMEOUT)
+                 if client is not None else None)
 
     async def pick_pair():
         pair = await asyncio.to_thread(
@@ -148,7 +151,7 @@ def claude_helpers(client, rng, played=None):
         return await asyncio.to_thread(script.interrogation_questions, snapshot, live)
 
     async def story(result):
-        return await asyncio.to_thread(script.reveal_story, result, live)
+        return await asyncio.to_thread(script.reveal_story, result, unhurried)
 
     return pick_pair, questions, story
 
