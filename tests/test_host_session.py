@@ -207,6 +207,83 @@ async def test_resume_in_discussion_restarts_the_timer():
     assert result.votes
 
 
+
+def restored_after_clues():
+    """A first round with every clue in, saved and reloaded as after a host restart."""
+    state = lobby("Ana", "Ben", "Cy")
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    for name in list(state.order):
+        state.record_clue(name, "sweet")
+    assert state.phase == game.Phase.INTERROGATION
+    return state
+
+
+@needs_game
+async def test_resume_in_interrogation_asks_only_who_hasnt_answered_then_carries_on():
+    state = restored_after_clues()
+    state.record_interrogation("Ana", "Why sweet?", "it's sugary")  # restart after Ana
+    restored = game.Game.from_dict(state.to_dict())
+    call = AsyncMock()
+    call.receive.side_effect = script(restored)
+    questions = AsyncMock(return_value=[{"player": "Ana", "question": "Why sweet?"},
+                                        {"player": "Ben", "question": "And you, Ben?"}])
+
+    result = await host_session(restored, call, pick_pair=AsyncMock(), deliver_words=AsyncMock(),
+                                questions=questions, sleep=AsyncMock())
+
+    asked = [c.args[0] for c in call.receive.await_args_list if c.args[1] == "explanation"]
+    assert asked == ["Ben"]
+    assert [(i["player"], i["round"]) for i in result.interrogations] == [("Ana", 1), ("Ben", 1)]
+    assert game.script.decision_prompt() in said_by(call)
+    assert result.votes and restored.phase == game.Phase.ENDED
+
+
+@needs_game
+async def test_resume_in_decision_asks_round_or_guess_again_and_keeps_earlier_answers():
+    state = restored_after_clues()
+    state.end_interrogation()
+    state.record_decision("Ana", game.Choice.CONTINUE)  # texted before the restart
+    restored = game.Game.from_dict(state.to_dict())
+    call = AsyncMock()
+    call.receive.side_effect = script(restored)
+
+    result = await host_session(restored, call, pick_pair=AsyncMock(), deliver_words=AsyncMock(),
+                                questions=AsyncMock(return_value=[]), sleep=AsyncMock())
+
+    asked = [c.args[0] for c in call.receive.await_args_list if c.args[1] == "decision"]
+    assert asked == ["Ben", "Cy"]  # Ana's answer was saved
+    said = said_by(call)
+    assert said.index(game.script.decision_prompt()) < said.index(game.script.decision_result(False))
+    assert result.rounds == 1 and result.votes
+
+
+@needs_game
+async def test_resume_in_decision_with_texting_waits_for_texts_again():
+    from facetime.host import DECISION_SECONDS
+
+    state = restored_after_clues()
+    state.end_interrogation()
+    restored = game.Game.from_dict(state.to_dict())
+    call = AsyncMock()
+    spent = []
+
+    async def sleep(seconds):
+        spent.append(seconds)
+        if restored.phase == game.Phase.DECISION and sum(spent) >= 3:
+            for name in restored.players:
+                restored.record_decision(name, game.Choice.CONTINUE)
+
+    async def say(text):
+        if text == game.script.decision_result(True):
+            raise Decided
+    call.say.side_effect = say
+    with pytest.raises(Decided):
+        await play(restored, call, AsyncMock(return_value=[]), sleep, text_votes=True)
+    assert game.script.decision_by_text() in said_by(call)
+    assert restored.phase == game.Phase.CLUES and restored.round == 2
+    assert sum(spent) < DECISION_SECONDS
+
 def lobby(*names):
     state = game.Game()
     for name in names:
