@@ -232,6 +232,7 @@ async def test_turn_time_claude_calls_do_not_retry(monkeypatch):
     assert seen["pair"].max_retries == host_agent.CLAUDE_RETRIES
     assert seen["questions"].max_retries == 0 and seen["story"].max_retries == 0
     assert seen["questions"].timeout == host_agent.CLAUDE_TIMEOUT
+    assert seen["story"].timeout == host_agent.STORY_TIMEOUT
 
 
 # ---- the call ends from the room side (Chert ends the call) -----------------
@@ -324,10 +325,10 @@ class FakeSTT:
         self.updates = []
         self.fail = fail
 
-    def update_options(self, *, extra):
+    def update_options(self, *, extra=None, keyterms=None):
         if self.fail:
             raise RuntimeError("gateway refused")
-        self.updates.append(extra)
+        self.updates.append(extra or {"keyterm": keyterms})
 
 
 async def test_names_said_by_voice_become_keyterms_as_they_are_added():
@@ -428,15 +429,30 @@ def host_agent_direct(state):
     return direct(state)
 
 
-def test_the_host_speaks_with_elevenlabs_flash_by_default(monkeypatch):
+def test_the_host_speaks_with_the_expressive_elevenlabs_voice_by_default(monkeypatch):
     from facetime import host_agent
 
     monkeypatch.delenv("HOST_VOICE", raising=False)
+    monkeypatch.setattr(host_agent, "ELEVEN_MODEL", "eleven_v4_turbo")
+    monkeypatch.setattr(host_agent, "ELEVEN_VOICE_ID", "xctasy8XvGp2cVO9HL9k")
     monkeypatch.setenv("ELEVEN_API_KEY", "test-key")  # no real key in CI; nothing is sent
     tts = host_agent.host_tts()
     assert type(tts).__name__ == "TTS"
-    assert tts._opts.model == "eleven_flash_v2_5"
-    assert tts._opts.voice_id == "DODLEQrClDo8wCz460ld"
+    assert tts._opts.model == "eleven_v4_turbo"
+    assert tts._opts.voice_id == "xctasy8XvGp2cVO9HL9k"
+    assert tts._opts.voice_settings.stability == 0.5
+    assert host_agent.line_direction()("Ben!").startswith("[")
+
+
+def test_a_voice_that_cannot_act_gets_no_directions(monkeypatch):
+    from facetime import host_agent
+
+    monkeypatch.delenv("HOST_VOICE", raising=False)
+    monkeypatch.setattr(host_agent, "ELEVEN_MODEL", "eleven_flash_v2_5")
+    assert host_agent.line_direction() is None
+    monkeypatch.setattr(host_agent, "ELEVEN_MODEL", "eleven_v4_turbo")
+    monkeypatch.setenv("HOST_VOICE", "cartesia")
+    assert host_agent.line_direction() is None
 
 
 def test_host_voice_cartesia_switches_back(monkeypatch):
@@ -444,3 +460,28 @@ def test_host_voice_cartesia_switches_back(monkeypatch):
 
     monkeypatch.setenv("HOST_VOICE", "Cartesia")
     assert host_agent.host_tts() == "cartesia/sonic-3"
+
+
+def test_the_host_listens_with_elevenlabs_by_default(monkeypatch):
+    from facetime import host_agent
+
+    monkeypatch.setattr(host_agent, "STT_MODEL", "scribe_v2_realtime")
+    monkeypatch.setenv("ELEVEN_API_KEY", "test-key")  # no real key in CI; nothing is sent
+    stt = host_agent.host_stt()
+    assert "elevenlabs" in type(stt).__module__ and stt.capabilities.streaming
+    assert stt._opts.server_vad["vad_silence_threshold_secs"] == 0.4
+
+
+def test_names_reach_livekits_gateway_when_it_does_the_listening(monkeypatch):
+    from facetime import host_agent
+
+    monkeypatch.setattr(host_agent, "STT_MODEL", "deepgram/nova-3")
+    seen = []
+
+    class Gateway:
+        def update_options(self, *, extra):
+            seen.append(extra)
+    state = game.Game()
+    state.add_player("Ana")
+    host_agent.hint_names(Gateway(), state, host_agent_direct(state))
+    assert seen == [{"keyterm": ["Ana"]}]
