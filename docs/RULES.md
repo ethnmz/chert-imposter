@@ -16,7 +16,7 @@ the game. `Game()` defaults to `FULL`. The format is saved with the game, so a r
 | Clue rounds | 1, no "another round or guess?" step | up to 3 |
 | Interrogation questions per round | 1 | 2 |
 | Discussion | until a player calls the vote, at most 60 s | same |
-| Said about the game at the start | `rules(QUICK)`: just the premise, 13 words | `RULES`, 102 words |
+| Said about the game at the start | `rules(QUICK)`: just the premise, 13 words | `RULES`: the premise and the choice after each round, 27 words |
 | Reveal story | 2 sentences, under 40 words | 3 to 4 sentences, under 80 words |
 | After the reveal | Goodbye: "call me back" for a rematch (`call_back`) | "Play again?" in the same call, if another game still fits (otherwise `call_back`) |
 
@@ -26,9 +26,9 @@ text vote when typical, and the full 60 s and 30 s in the worst case.
 
 | Players | First full game, 1 round | First full game, 3 rounds | Worst first game (3 rounds, 45 s check-in) | Worst for another game |
 |---|---|---|---|---|
-| 3 | 5:43 | 8:08 | 9:20 | 7:23 |
-| 5 | 6:14 | 9:20 | 10:32 | 8:34 |
-| 8 | 7:02 | 11:09 | 12:21 | 10:22 |
+| 3 | 5:14 | 7:39 | 8:51 | 7:23 |
+| 5 | 5:45 | 8:51 | 10:04 | 8:34 |
+| 8 | 6:33 | 10:40 | 11:52 | 10:22 |
 
 So one full game always fits in 15:00. A second one fits only after a short first game, which is why
 "play again?" depends on the time left (decision 17).
@@ -144,4 +144,4 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 
 ## Changed Dec 27: calls last 15 minutes (CHE-32)
 
-17. **The full game is the default, and "play again?" depends on the time left.** Chert raised its call limit from 5 to 15 minutes, which replaces decision 10. One full game always fits, even in the worst case (8 players, 3 rounds, slow check-in: about 12:20). A second game would sometimes be cut off, so the host offers one only when the time left covers another game's worst case plus 30 seconds (`facetime.host.host_session`, `call_limit`). That's about 7:50 with 3 players and 10:50 with 8, from when the host joins. `CALL_LIMIT` (default 900 seconds) and `GAME_FORMAT` (default `full`) can be changed in `.env`. The 60-second discussion cap (decision 13) stays as it is.
+17. **The full game is the default, and "play again?" depends on the time left.** Chert raised its call limit from 5 to 15 minutes, which replaces decision 10. One full game always fits, even in the worst case (8 players, 3 rounds, slow check-in: about 11:50). A second game would sometimes be cut off, so the host offers one only when the time left covers another game's worst case plus 30 seconds (`facetime.host.host_session`, `call_limit`). That's about 7:50 with 3 players and 10:50 with 8, from when the host joins. `CALL_LIMIT` (default 900 seconds) and `GAME_FORMAT` (default `full`) can be changed in `.env`. The 60-second discussion cap (decision 13) stays as it is. The full game also drops its spoken rules walkthrough, as the quick game did in decision 11: it now opens with the premise and the choice after each round, 27 words. The old walkthrough still promised 30 seconds of talk and spoken votes.

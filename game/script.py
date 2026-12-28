@@ -46,16 +46,12 @@ MAX_QUESTIONS_PER_ROUND = FULL.questions_per_round  # full game; a Game's format
 
 # ---- start and join ---------------------------------------------------------
 
-RULES = (
-    "Here's how Impostor works. I'll text each of you a secret word. "
-    "Everyone has the same word, except one person: the Impostor. "
-    "The Impostor gets a different word, and they don't know they're the Impostor. "
-    "We'll go around and each give one clue about your word. "
-    "Not too obvious, or the Impostor catches on. Not too vague, or you look suspicious. "
-    "After each round, I'll ask a couple of questions. Then you decide: another round, "
-    "or guess the Impostor. If you vote, you get thirty seconds to talk, then everyone votes. "
-    "Catch the Impostor and the group wins. Otherwise, the Impostor wins."
-)
+# CHE-32: the full game is the default now that calls last 15 minutes, so it
+# gets the same treatment as the quick game below (decision 11). The old
+# walkthrough also promised 30 s of talk and spoken votes, both out of date.
+# The only thing no step's own line sets up is that there can be more rounds.
+RULES = ("One of you is the Impostor, with a different secret word. After each round of "
+         "clues, you choose: another round, or guess the Impostor. Let's find them.")
 
 # CHE-31: the playtest found the spoken rules redundant. Each step's own line
 # says what to do (your word is texted, "Ana, your clue?", "who's the

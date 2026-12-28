@@ -220,6 +220,16 @@ def test_a_quick_game_opens_with_just_the_premise():
     assert "another round" not in quick and "seconds" not in quick
 
 
+def test_a_full_game_opens_with_the_premise_and_the_choice_after_each_round():
+    """CHE-32: the full game is the default, so it drops the walkthrough too."""
+    full = script.rules(FULL)
+    assert full.startswith(script.rules(QUICK).removesuffix(" Let's find them."))
+    assert "another round" in full and "guess the Impostor" in full
+    assert len(full.split()) <= 30
+    # Nothing that has since changed: the talk length, or how votes are given.
+    assert "seconds" not in full and "thirty" not in full and "vote" not in full
+
+
 def test_a_quick_game_asks_one_question_about_the_vaguest_clue():
     game = quick_after_clues({"Ana": "chewy and sour", "Ben": "red", "Cy": "sweet treat", "Di": "gummy"})
 

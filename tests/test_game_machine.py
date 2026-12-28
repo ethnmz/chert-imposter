@@ -805,7 +805,7 @@ def test_another_full_game_takes_longer_with_more_players():
 
 
 def test_one_full_game_always_fits_in_a_15_minute_call():
-    """The worst first game (8 players, slow check-in, 3 rounds) is about 12:21 in
+    """The worst first game (8 players, slow check-in, 3 rounds) is about 11:52 in
     the time model; another game's worst case plus a first game's setup stays under 15:00."""
     setup = 2 * 60  # check-in, rules and the word texts, worst case
     assert FULL.worst_case_seconds(MAX_PLAYERS) + setup < 15 * 60
