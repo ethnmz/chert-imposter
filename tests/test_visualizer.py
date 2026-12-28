@@ -1,5 +1,5 @@
 import asyncio
-from collections import deque
+import math
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
 
@@ -7,9 +7,10 @@ import numpy as np
 import pytest
 from livekit import rtc
 from livekit.agents.voice import io
+from PIL import Image, ImageChops, ImageDraw
 
 from facetime import camera, visualizer
-from facetime.visualizer import BARS, HEIGHT, WIDTH, LevelTap, Meter, Stage
+from facetime.visualizer import HEIGHT, WIDTH, LevelTap, Meter, Stage
 
 RATE = 24000
 
@@ -125,15 +126,6 @@ async def test_the_tap_still_plays_audio_when_measuring_fails():
     assert sink.frames == [frame]
 
 
-def test_bars_peak_in_the_middle_and_never_vanish_when_quiet():
-    speaking = visualizer.heights(deque([1.0] * (BARS // 2 + 1)), 0.0)
-    quiet = visualizer.heights(deque([0.0] * (BARS // 2 + 1)), 0.0)
-    assert len(speaking) == len(quiet) == BARS
-    assert speaking[BARS // 2] == max(speaking) == 1.0
-    assert speaking[0] < speaking[BARS // 2] and speaking[-1] < speaking[BARS // 2]
-    assert all(0.0 < bar < 0.1 for bar in quiet)
-
-
 def test_a_frame_is_the_size_of_the_winner_card_and_changes_with_the_voice():
     clock = Clock()
     meter = Meter(clock)
@@ -169,25 +161,51 @@ async def test_the_stage_publishes_one_camera_track_and_cleans_up(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_winner_card_is_shown_on_the_stage_then_the_bars_come_back(monkeypatch):
+async def test_the_winner_card_is_shown_on_the_stage_then_the_mascot_comes_back(monkeypatch):
+    import game
     source = MagicMock()
     source.aclose = AsyncMock()
     monkeypatch.setattr(visualizer.rtc, "VideoSource", MagicMock(return_value=source))
     monkeypatch.setattr(visualizer.rtc.LocalVideoTrack, "create_video_track", MagicMock())
-    monkeypatch.setattr(camera, "WINNER_SECONDS", 0.25)
-    monkeypatch.setattr(camera, "card", lambda result: "the card")
+    monkeypatch.setattr(camera, "WINNER_SECONDS", 0.6)  # long enough to fade in
+    red = Image.new("RGB", (WIDTH, HEIGHT), "#ff0000")
+    monkeypatch.setattr(camera, "card_image", lambda result, foot=0: red)
     place = room()
     stage = Stage(place, Meter())
     await stage.open()
+
+    def corner_pixel():
+        frame = source.capture_frame.call_args.args[0]
+        return Image.frombytes("RGBA", (WIDTH, HEIGHT), bytes(frame.data)).getpixel((5, 5))[:3]
     try:
-        await camera.show_winner(place, NS())
-        shown = [call.args[0] for call in source.capture_frame.call_args_list]
-        assert "the card" in shown
+        await camera.show_winner(place, NS(outcome=game.Outcome.CREW_WINS))
+        assert corner_pixel() == (255, 0, 0)  # the card was on screen to the end
+        assert stage._scene.face == "happy" and stage._tuck > 0  # mascot small beside it
         assert place.local_participant.publish_track.await_count == 1  # no second track
         await asyncio.sleep(0.2)
-        assert source.capture_frame.call_args.args[0] != "the card"
+        assert corner_pixel() != (255, 0, 0)
     finally:
         await stage.aclose()
+
+
+def test_the_mascot_is_sad_on_a_winner_card_with_no_winner():
+    import game
+
+    async def run():
+        stage = MagicMock()
+        stage.hold_card = AsyncMock()
+        visualizer._stages[1] = stage
+        try:
+            place = NS()
+            visualizer._stages[id(place)] = stage
+            await camera.show_winner(place, NS(outcome=game.Outcome.IMPOSTOR_LEFT, impostor="Ben",
+                                               common_word="Mint", odd_word="Gum", scores={},
+                                               accused=[]))
+            return stage.hold_card.await_args.args[2]
+        finally:
+            visualizer._stages.pop(1, None)
+            visualizer._stages.pop(id(place), None)
+    assert asyncio.run(run()).face == "sad"
 
 
 @pytest.mark.asyncio
@@ -288,3 +306,259 @@ async def test_a_tile_that_keeps_failing_steps_aside_for_the_winner_card(monkeyp
         await asyncio.sleep(0.05)
     assert visualizer.stage_of(place) is None  # show_winner now publishes its own track
     await stage.aclose()
+
+
+# ---- what the painter draws ---------------------------------------------------
+
+SIDE = (WIDTH - HEIGHT) // 2
+
+
+def picture(painter=None, scene=None, **kwargs):
+    """The tile with the mascot in the middle; `kwargs` are a Mascot's or the painter's."""
+    names = visualizer.Mascot.__dataclass_fields__
+    mascot = visualizer.Mascot(**{"x": WIDTH / 2, "y": HEIGHT / 2,
+                                  **{k: v for k, v in kwargs.items() if k in names}})
+    data = (painter or visualizer.Painter()).picture(
+        mascot, scene=scene, **{k: v for k, v in kwargs.items() if k not in names})
+    return Image.frombytes("RGBA", (WIDTH, HEIGHT), data).convert("RGB")
+
+
+def changed(image):
+    return ImageChops.difference(image, visualizer.backdrop()).getbbox()
+
+
+def test_the_name_card_fills_the_top_and_the_mascot_fits_under_it():
+    corner = dict(x=visualizer.CORNER[0], y=visualizer.CORNER[1], size=visualizer.SMALL)
+    tucked = picture(card=("Aditri", "Your clue"), tuck=1.0, **corner)
+    left, top, right, bottom = changed(tucked)
+    assert SIDE <= left and right <= WIDTH - SIDE and bottom <= HEIGHT
+    below = ImageChops.difference(tucked, visualizer.backdrop()).crop(
+        (0, 400, WIDTH, HEIGHT)).getbbox()
+    assert below and below[0] > WIDTH / 2 and below[2] - below[0] < visualizer.RADIUS
+
+
+def test_names_of_any_length_fit_on_the_card():
+    draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    for name in ("Al", "Aditri", "Bartholomew-Maximilian the Third of Somewhere"):
+        box = visualizer.name_card(name, "Round or guess?").getbbox()
+        assert box and box[0] >= 36 and box[2] <= HEIGHT - 35
+        text, font = visualizer._fit(draw, name, 132, 410, 44)
+        assert draw.textlength(text, font=font) <= 410
+
+
+def test_dots_show_how_many_are_in_and_the_countdown_how_long_is_left():
+    Scene = visualizer.Scene
+    tiles = [picture(), picture(scene=Scene(dots=(1, 4))), picture(scene=Scene(dots=(3, 4))),
+             picture(scene=Scene(left=0.9, seconds=18), halo=1.0),
+             picture(scene=Scene(left=0.1, seconds=2), halo=1.0)]
+    assert len({tile.tobytes() for tile in tiles}) == len(tiles)
+    for tile in tiles:
+        left, top, right, bottom = changed(tile)
+        assert SIDE <= left and right <= WIDTH - SIDE and top >= 0
+    # The top left of the ring is the last to go: white early on, not late.
+    spot = (round(WIDTH / 2 - 130), round(HEIGHT / 2 - 130))
+    assert min(tiles[3].getpixel(spot)) > 200 and tiles[4].getpixel(spot)[0] < 100
+
+
+# ---- the stage: what she does, frame by frame -----------------------------------
+
+def played(scenes, seconds, energy=None, fps=visualizer.FPS):
+    """Run a stage on a pretend clock. `scenes(t)` is the scene at t seconds.
+    Returns what the painter was asked to draw for each frame."""
+    clock = Clock()
+    stage = Stage(room(), Meter(clock), clock)
+    start, calls = clock.now, []
+    stage.follow(lambda: scenes(clock.now - start))
+    stage._painter.picture = lambda mascot, **kwargs: calls.append(
+        {"mascot": mascot, **kwargs}) or bytes(WIDTH * HEIGHT * 4)
+    for _ in range(int(seconds * fps)):
+        clock.now += 1 / fps
+        if energy:
+            stage._level = energy(clock.now - start)
+        stage.frame()
+    return calls
+
+
+def icons_seen(calls):
+    seen = []
+    for call in calls:
+        mascot = call["mascot"]
+        if mascot.icon and mascot.rest > 0.9 and (not seen or seen[-1] != mascot.icon):
+            seen.append(mascot.icon)
+    return seen
+
+
+def test_a_frame_changes_with_the_voice():
+    quiet, loud = picture(), picture(voice=1.0)
+    assert quiet.tobytes() != loud.tobytes()
+    assert changed(loud)[2] > changed(quiet)[2]  # she swells a little
+
+
+def test_she_grows_in_and_comes_round_to_face_us():
+    mascots = [call["mascot"] for call in played(lambda t: None, 2.0)]
+    sizes = [mascot.size for mascot in mascots]
+    assert sizes[0] < 0.2 and sizes == sorted(sizes) and max(sizes) <= 1.0
+    assert sizes[-1] == pytest.approx(1.0, abs=0.01)
+    assert mascots[0].turn > 90 and mascots[-1].turn == pytest.approx(0.0, abs=0.1)
+
+
+@pytest.mark.parametrize("mood", [lambda: "spaceship", lambda: 1 / 0, lambda: 7])
+def test_a_wrong_or_failing_mood_leaves_the_mascot_herself(mood):
+    calls = played(lambda t: mood(), 3.0)
+    assert icons_seen(calls) == [] and calls[-1]["mascot"].icon is None
+
+
+def test_an_icon_is_only_a_moment_then_she_is_herself_again_however_long_the_scene():
+    calls = played(lambda t: visualizer.Scene(icon="question", dots=(1, 4)), 20.0)
+    shown = sum(call["mascot"].rest > 0.95 for call in calls) / visualizer.FPS
+    away = sum(call["mascot"].icon is not None for call in calls) / visualizer.FPS
+    assert 0.9 < shown < 1.4 and away < 2.4
+    last = calls[-1]["mascot"]
+    assert last.icon is None and last.core == pytest.approx((0, 0, 1), abs=0.001)
+    assert calls[-1]["marks"] == 1.0 and calls[-1]["scene"].dots[0] == pytest.approx(1)
+
+
+def test_she_says_hello_as_herself_before_any_icon():
+    calls = played(lambda t: visualizer.Scene(icon="phone"), 4.0)
+    hello = calls[:int(visualizer.HELLO_SECONDS * visualizer.FPS) - 1]
+    assert all(call["mascot"].icon is None for call in hello)
+    assert icons_seen(calls) == ["phone"]
+
+
+def test_an_icon_that_is_held_stays_until_the_scene_changes():
+    scene = visualizer.Scene(icon="waiting", hold=True)
+    calls = played(lambda t: scene if t < 8 else visualizer.Scene(), 11.0)
+    assert calls[int(7.9 * visualizer.FPS)]["mascot"].rest > 0.95
+    assert calls[-1]["mascot"].icon is None
+
+
+def test_every_icon_in_turn_gets_its_moment():
+    order = list(visualizer.ICONS)
+    for icon in order:
+        if icon != "ring":
+            assert icons_seen(played(lambda t: visualizer.Scene(icon=icon), 5.0)) == [icon]
+    calls = played(lambda t: visualizer.Scene(icon="question" if t < 5 else "tick"), 10.0)
+    assert icons_seen(calls) == ["question", "tick"]
+
+
+def test_the_waiting_dot_becomes_the_dot_of_the_exclamation_mark():
+    calls = played(lambda t: visualizer.Scene(icon="waiting", hold=True) if t < 4
+                   else visualizer.Scene(icon="exclamation"), 6.0)
+    assert icons_seen(calls) == ["waiting", "exclamation"]
+    between = calls[4 * visualizer.FPS:int(4.6 * visualizer.FPS)]
+    assert max(call["mascot"].core[2] for call in between) < 0.3  # she never swells back
+
+
+def test_an_icon_called_off_early_turns_back():
+    calls = played(lambda t: visualizer.Scene(icon="tick" if 2 < t < 2.15 else None), 5.0)
+    assert min(call["mascot"].core[2] for call in calls) < 0.95
+    last = calls[-1]["mascot"]
+    assert last.icon is None and last.core[2] == pytest.approx(1.0, abs=0.001)
+
+
+def test_her_face_is_out_of_sight_while_she_is_an_icon():
+    for call in played(lambda t: visualizer.Scene(icon="question"), 5.0):
+        if call["mascot"].rest > 0.95:
+            assert abs(call["mascot"].turn) > 150
+
+
+def test_the_countdown_is_on_her_back_then_round_her():
+    def scene(t):
+        left = max(0.0, 20 - t)
+        return visualizer.Scene(icon="ring", left=left / 20, seconds=int(left + 0.999))
+    calls = played(scene, 10.0)
+    backs = [call for call in calls if call["mascot"].turn < -170]
+    assert backs and all(call["mascot"].seconds is not None for call in backs)
+    assert calls[-1]["halo"] == 1.0 and calls[-1]["scene"].seconds == 10
+    assert calls[-1]["mascot"].turn == pytest.approx(0.0, abs=0.5)
+    assert calls[-1]["mascot"].seconds is None
+
+
+def test_she_rolls_to_the_corner_for_a_name_and_back_after_it():
+    card = visualizer.Scene(name="Ana", label="Your clue", face="listening")
+    calls = played(lambda t: card if 2 < t < 5 else None, 8.0)
+    there, back = calls[int(4.9 * visualizer.FPS)], calls[-1]
+    assert there["card"] == ("Ana", "Your clue") and there["tuck"] == 1.0
+    assert there["mascot"].size == pytest.approx(visualizer.SMALL, abs=0.01)
+    assert there["mascot"].x == pytest.approx(visualizer.CORNER[0], abs=3)
+    assert there["mascot"].look.yaw < -15 and there["mascot"].look.pitch < -10  # at the name
+    assert back["card"] is None and back["mascot"].x == pytest.approx(WIDTH / 2, abs=6)
+    turns = [call["mascot"].turn for call in calls[2 * visualizer.FPS:3 * visualizer.FPS]]
+    assert min(turns) < -250 and turns == sorted(turns)  # one full roll
+
+
+def test_a_new_name_takes_over_in_place():
+    calls = played(lambda t: visualizer.Scene(name="Ana" if t < 3 else "Ben"), 4.0)
+    at = 3 * visualizer.FPS
+    assert calls[at + 1]["card"][0] == "Ben" and calls[at + 1]["old_card"][0] == "Ana"
+    assert all(call["tuck"] == 1.0 for call in calls[at:]) and calls[-1]["swap"] == 1.0
+
+
+def test_someone_joining_makes_her_look_at_their_dot_as_it_fills():
+    calls = played(lambda t: visualizer.Scene(dots=(1 if t < 4 else 2, 4)), 7.0)
+    at = 4 * visualizer.FPS
+    assert calls[at + 20]["mascot"].look.pitch > 12
+    done = [call["scene"].dots[0] for call in calls]
+    assert done == sorted(done) and done[-1] == pytest.approx(2, abs=0.01)
+
+
+def test_winning_is_a_tumble_with_ribbons_then_she_is_still_again():
+    win = visualizer.Scene(face="happy", hop=True)
+    mascots = [call["mascot"] for call in played(lambda t: win if t > 1 else None, 8.0)]
+    assert max(mascot.party for mascot in mascots) == 1.0
+    assert max(abs(mascot.tumble) for mascot in mascots) > 600
+    last = mascots[-1]
+    assert last.party == 0.0 and abs(last.tumble) < 0.5
+
+
+def test_she_hangs_almost_still_and_only_her_eyes_move():
+    mascots = [call["mascot"] for call in played(lambda t: None, 30.0)][2 * visualizer.FPS:]
+    for value in ("x", "y"):
+        places = [getattr(mascot, value) for mascot in mascots]
+        assert 2 < max(places) - min(places) < 14
+    yaws = [mascot.look.yaw for mascot in mascots]
+    assert max(yaws) > 15 and min(yaws) < -15
+    assert sum(abs(yaw) < 5 for yaw in yaws) > 0.4 * len(yaws)  # mostly straight at us
+
+
+def test_she_blinks_whenever_she_looks_somewhere_new():
+    mascots = [call["mascot"] for call in played(lambda t: None, 30.0)][2 * visualizer.FPS:]
+    for index in range(1, len(mascots) - 12):
+        if abs(mascots[index + 8].look.yaw - mascots[index].look.yaw) > 12:
+            assert min(mascot.open for mascot in mascots[index - 8 if index > 8 else 0:index + 8]) < 0.2
+    shut = sum(mascot.open < 0.5 for mascot in mascots) / len(mascots)
+    assert 0.02 < shut < 0.2
+
+
+def test_a_change_of_expression_melts_and_never_jumps():
+    order = ["plain", "suspicious", "happy", "sad", "surprised", "listening"]
+    calls = played(lambda t: visualizer.Scene(face=order[int(t) % 6]), 12.0)
+    for before, after in zip(calls, calls[1:]):
+        a, b = before["mascot"].look, after["mascot"].look
+        assert abs(a.tall - b.tall) < 0.06 and abs(a.yaw - b.yaw) < 9 and abs(a.arch - b.arch) < 0.2
+
+
+def test_the_same_journey_at_any_frame_rate_and_no_fling_after_a_stall():
+    scene = lambda t: visualizer.Scene(name="Ana", face="listening") if 1.5 < t < 3 else None
+    slow, fast = played(scene, 5.0, fps=30), played(scene, 5.0, fps=60)
+    for index in (20, 40, 60, 100, 140):
+        a, b = slow[index]["mascot"], fast[index * 2 + 1]["mascot"]
+        assert math.hypot(a.x - b.x, a.y - b.y) < 12 and abs(a.size - b.size) < 0.06
+    clock = Clock()
+    stage = Stage(room(), Meter(clock), clock)
+    for gap in [1 / 30] * 30 + [8.0] + [1 / 30] * 30:
+        clock.now += gap
+        stage.frame()
+        assert abs(stage._x.value - WIDTH / 2) < 1 and stage._size.value <= 1.0
+
+
+def test_she_never_leaves_the_square_through_a_whole_games_scenes():
+    Scene = visualizer.Scene
+    order = [Scene(icon="phone", dots=(0, 4)), Scene(name="Ana", face="listening"), Scene(),
+             Scene(icon="ring", left=0.5, seconds=10), Scene(icon="waiting", hold=True),
+             Scene(icon="exclamation"), Scene(face="happy", hop=True)]
+    for call in played(lambda t: order[min(6, int(t / 2.5))], 20.0,
+                       energy=lambda t: 0.8 if t % 1.1 < 0.6 else 0.0):
+        mascot, reach = call["mascot"], visualizer.RADIUS * call["mascot"].size * 1.04
+        assert SIDE <= mascot.x - reach and mascot.x + reach <= WIDTH - SIDE
+        assert 0 <= mascot.y - reach and mascot.y + reach <= HEIGHT

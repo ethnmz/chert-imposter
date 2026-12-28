@@ -287,7 +287,7 @@ async def test_after_the_third_round_the_host_says_it_was_the_last_and_skips_the
 
 
 @needs_game
-async def test_a_quick_game_plays_one_round_then_up_to_a_minute_of_talk():
+async def test_a_quick_game_plays_one_round_then_up_to_sixty_seconds_of_talk():
     state = game.Game(format=game.QUICK)
     call = AsyncMock()
     call.receive.side_effect = script(state)
@@ -486,7 +486,7 @@ async def test_the_recap_goes_out_after_the_reveal_while_the_scores_are_read(mon
     events_box = [[]]
     state, events = await quick_session(monkeypatch, recap=recap, box=events_box)
     said = [text for kind, text in events if kind == "say"]
-    facts = said.index(game.script.reveal_facts(state.result))
+    facts = said.index(game.script.reveal_parts(state.result)[-1])
     scores = said.index(game.script.scoreboard(state.result.scores))
     assert scores == facts + 1
     assert sent == ["start", "done"]
@@ -514,7 +514,7 @@ async def test_the_recap_never_goes_out_before_the_impostor_is_named(monkeypatch
         await a(lambda x: x.close_confirmations())
     await host_session(state, call, pick_pair=AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum")),
                        deliver_words=words, recap=recap, sleep=AsyncMock())
-    assert order.index("recap") > order.index(game.script.reveal_facts(state.result))
+    assert order.index("recap") > order.index(game.script.reveal_parts(state.result)[-1])
 
 
 @needs_game
@@ -751,7 +751,7 @@ async def test_nobody_hears_a_vote_until_voting_is_over():
     assert before and not any("voted for" in line or "Ben" in line for line in before)
     who = said.index("Ana and Cy voted for Ben. Ben voted for Ana.")
     assert said.index(game.script.votes_in()) < who
-    assert said[who + 1] == game.script.reveal_facts(result)
+    assert tuple(said[who + 1:who + 4]) == game.script.reveal_parts(result)
 
 
 @needs_game

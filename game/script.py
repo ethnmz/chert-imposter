@@ -347,6 +347,17 @@ def reveal_facts(result: Result) -> str:
     return " ".join(lines)
 
 
+def reveal_parts(result: Result) -> tuple[str, str, str] | None:
+    """`reveal_facts` in three pieces, so the host can put a drum roll before the
+    name and a hit after it: (up to the name, the name, the rest).
+    None for a game that ended early, which is told in one go."""
+    if result.outcome in (Outcome.IMPOSTOR_LEFT, Outcome.NOT_ENOUGH_PLAYERS):
+        return None
+    start = f"{_vote_summary(result)} The Impostor was..."
+    name = f"{result.impostor}!"
+    return start, name, reveal_facts(result)[len(start) + len(name) + 2:]
+
+
 def _vote_summary(result: Result) -> str:
     if not result.votes:
         return "Nobody voted."

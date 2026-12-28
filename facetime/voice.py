@@ -16,14 +16,22 @@ replies on its own (livekit-agents skips the reply when `llm is None`), and
 all speech comes from the deterministic host script.
 """
 import asyncio
+import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from facetime import sounds
 from facetime.turns import Turn, TurnCall
 
 # Wait this long after the last final transcript, with the user silent, before
 # treating the answer as complete. STT can split one answer into several finals.
 SETTLE_SECONDS = 0.8
+
+# Sounds some speech-to-text writes down: "(laughs)", "[music]".
+SOUND_TAG = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+
+log = logging.getLogger(__name__)
 
 TextListener = Callable[[Turn, TurnCall], Awaitable[bool]]
 
@@ -32,10 +40,12 @@ class VoiceCall:
     """`call` is the TurnCall to hand to facetime.host.welcome/play."""
 
     def __init__(self, session: Any, text: TextListener | None = None,
-                 settle: float = SETTLE_SECONDS):
+                 settle: float = SETTLE_SECONDS,
+                 direct: Callable[[str], str] | None = None):
         self._session = session
         self._text = text
         self._settle = settle
+        self._direct = direct  # adds a stage direction to a line, for voices that act
         self._open: Turn | None = None      # turn currently accepting voice
         self._speech: Turn | None = None    # turn open when current speech began
         self._pending_turn: Turn | None = None  # opens once crosstalk ends
@@ -45,7 +55,7 @@ class VoiceCall:
         self._discussion: Turn | None = None  # passing on everything that is said
         self._heard: list[str] = []         # said while the host was between two receives
         self._skip = False                  # the next piece began before the discussion opened
-        self.call = TurnCall(self.say, self._listen)
+        self.call = TurnCall(self.say, self._listen, self.effect)
         session.on("user_state_changed", self._on_state)
         session.on("user_input_transcribed", self._on_transcript)
 
@@ -58,8 +68,32 @@ class VoiceCall:
         # Close voice input first so the host's own prompt can't open a turn.
         self._open = self._discussion = None
         self._heard = []
+        if self._direct is not None:
+            text = self._direct(text)
         handle = self._session.say(text, allow_interruptions=False, add_to_chat_ctx=False)
         await handle.wait_for_playout()
+
+    async def effect(self, name: str) -> None:
+        """Play a sound effect on the host's own audio track, and return once it has played.
+
+        Like a line, it closes voice input, so it is never taken for an answer.
+        A missing file or a failure means silence: the game goes on.
+        """
+        frames = sounds.frames(name)
+        if not frames:
+            return
+        self._open = self._discussion = None
+        self._heard = []
+
+        async def audio():
+            for frame in frames:
+                yield frame
+        try:
+            handle = self._session.say("", audio=audio(), allow_interruptions=False,
+                                       add_to_chat_ctx=False)
+            await handle.wait_for_playout()
+        except Exception:
+            log.warning("could not play the %s sound", name, exc_info=True)
 
     async def _listen(self, turn: Turn) -> bool:
         if turn.source == "text":
@@ -110,17 +144,20 @@ class VoiceCall:
                 self._schedule()
 
     def _on_transcript(self, ev: Any) -> None:
-        if not ev.is_final or not ev.transcript.strip():
+        if not ev.is_final:
+            return
+        words = SOUND_TAG.sub("", ev.transcript).strip()  # "(laughs)" isn't an answer
+        if not words:
             return
         if self._discussion is not None:
             if self._skip:
                 self._skip = False
-            elif not self.call.submit(self._discussion, None, ev.transcript):
-                self._heard.append(ev.transcript)
+            elif not self.call.submit(self._discussion, None, words):
+                self._heard.append(words)
             return
         if self._speech is None:
             return
-        self._parts.append(ev.transcript.strip())
+        self._parts.append(words)
         if not self._speaking:
             self._schedule()
 

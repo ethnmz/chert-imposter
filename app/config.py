@@ -20,6 +20,7 @@ class Settings(BaseModel):
     livekit_api_key: str = ""
     livekit_api_secret: str = ""
     agent_name: str = ""
+    eleven_api_key: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
