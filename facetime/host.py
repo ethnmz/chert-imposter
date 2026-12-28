@@ -1,8 +1,8 @@
 """The FaceTime game host (CHE-20): when to say which line, and what to record.
 
 What the host says comes from `game.script` (CHE-11). The only extra lines are
-the ones a single mixed audio feed forces: per-player decision and vote turns,
-and collecting names by voice when there is no players.json (rehearsals).
+the ones a single mixed audio feed forces: per-player decision and vote turns
+when players can't text, and collecting names by voice when there is no players.json (rehearsals).
 
 Every change to the game goes through `act(fn)`, which applies `fn(game)`.
 Pass `GameSession.run` so the host and iMessage (`imessage.play.handle_text`)
@@ -31,6 +31,7 @@ ONE_AT_A_TIME = "I hear everyone through one line, so please talk one at a time.
 TEXT_WAIT = 14  # seconds to wait for a texted answer after offering it (inside ask's 15 s)
 WORD_PAUSE = 5  # seconds to read the word text before the clues start (CHE-29)
 VOTE_SECONDS = 30  # how long players have to text their vote (CHE-29)
+DECISION_SECONDS = 15  # how long players have to text ROUND or VOTE after a round
 VOTE_REMINDER = 15  # one spoken reminder if a vote is still missing by then
 CHECKIN_SECONDS = 45  # how long players have to text their name at the start of a call
 CHECKIN_REMINDER = 20  # one spoken reminder if there are too few players by then
@@ -280,12 +281,28 @@ async def collect_text_votes(game: "Game", call: Call, sleep=asyncio.sleep, poll
         waited += poll
 
 
+async def collect_text_decisions(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
+    """Everyone texts ROUND or VOTE at once (`imessage.play.handle_text` records it),
+    so nobody hears the others' answers first and the host doesn't go round the call.
+
+    Returns when the last answer is in (the game then decides by itself) or after
+    DECISION_SECONDS. The caller closes the decision: missing answers don't count.
+    """
+    from game import Phase
+
+    await call.say(script.decision_by_text())
+    waited = 0.0
+    while game.phase == Phase.DECISION and waited < DECISION_SECONDS:
+        await sleep(poll)
+        waited += poll
+
+
 async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *, room=None,
                act=None, story=None, recap=None, text_votes=False):
     """Run one game from the clue rounds through the reveal. Returns the Result.
 
-    `text_votes`: players text their votes (CHE-29). Without it (rehearsals, no
-    texting) the host asks each player out loud.
+    `text_votes`: players text their votes (CHE-29) and their "round or guess?"
+    answers. Without it (rehearsals, no texting) the host asks each player out loud.
 
     `recap()` (optional) is sent right after the spoken reveal, while the host
     reads the scores and before the 10 s winner card, so a call cut off by
@@ -340,9 +357,12 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
             await call.say(script.last_round_done(game.format.max_rounds))
         if game.phase != Phase.DECISION:
             break
-        await call.say(script.decision_prompt())
+        if text_votes:
+            await collect_text_decisions(game, call, sleep)
+        else:
+            await call.say(script.decision_prompt())
         choice = {"continue": Choice.CONTINUE, "vote": Choice.VOTE}
-        for player in list(game.players):
+        for player in [p for p in game.players if not text_votes]:
             if game.phase != Phase.DECISION:
                 break
             if player in game.decisions:

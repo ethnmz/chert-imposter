@@ -58,8 +58,18 @@ def test_round_start_names_the_order_and_first_speaker():
 
 def test_no_line_without_a_game_gives_away_a_word():
     lines = [script.RULES, script.welcome(NAMES), script.words_sent(), script.decision_prompt(),
+             script.decision_by_text(),
              script.discussion_start(), script.discussion_end(), script.play_again_prompt(), script.goodbye()]
     assert all(script._safe(line, PAIR) for line in lines)
+
+
+def test_the_texted_round_or_guess_names_both_replies_and_the_tie_rule():
+    from imessage.play import parse_choice
+    from game import Choice
+
+    line = script.decision_by_text()
+    assert "ROUND" in line and "VOTE" in line and "tie means we guess" in line
+    assert parse_choice("ROUND") is Choice.CONTINUE and parse_choice("VOTE") is Choice.VOTE
 
 
 # ---- interrogation ----------------------------------------------------------

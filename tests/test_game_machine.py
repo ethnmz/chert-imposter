@@ -799,13 +799,13 @@ def test_only_the_full_game_offers_play_again_in_the_same_call():
 
 
 def test_another_full_game_takes_longer_with_more_players():
-    assert FULL.worst_case_seconds(3) == 443  # 7:23, from the time model
-    assert FULL.worst_case_seconds(8) == 623  # 10:23
+    assert FULL.worst_case_seconds(3) == 446  # 7:26, from the time model
+    assert FULL.worst_case_seconds(8) == 566  # 9:26
     assert QUICK.worst_case_seconds(5) < FULL.worst_case_seconds(3)
 
 
 def test_one_full_game_always_fits_in_a_15_minute_call():
-    """The worst first game (8 players, slow check-in, 3 rounds) is about 11:52 in
+    """The worst first game (8 players, slow check-in, 3 rounds) is about 10:55 in
     the time model; another game's worst case plus a first game's setup stays under 15:00."""
     setup = 2 * 60  # check-in, rules and the word texts, worst case
     assert FULL.worst_case_seconds(MAX_PLAYERS) + setup < 15 * 60

@@ -22,13 +22,14 @@ the game. `Game()` defaults to `FULL`. The format is saved with the game, so a r
 
 **Estimated length on a real call** (CHE-32), from a time model of the host script that matched Akshi's
 measured first game to within 3 s, scaled up 15% to real-call speed. It assumes 40 s of talk and a 15 s
-text vote when typical, and the full 60 s and 30 s in the worst case.
+text vote when typical, and the full 60 s and 30 s in the worst case. "Round or guess?" is texted
+(decision 18): 8 s when typical, the full 15 s in the worst case.
 
 | Players | First full game, 1 round | First full game, 3 rounds | Worst first game (3 rounds, 45 s check-in) | Worst for another game |
 |---|---|---|---|---|
-| 3 | 5:14 | 7:39 | 8:51 | 7:23 |
-| 5 | 5:45 | 8:51 | 10:04 | 8:34 |
-| 8 | 6:33 | 10:40 | 11:52 | 10:22 |
+| 3 | 5:07 | 7:26 | 8:54 | 7:26 |
+| 5 | 5:27 | 8:14 | 9:43 | 8:13 |
+| 8 | 5:56 | 9:27 | 10:55 | 9:25 |
 
 So one full game always fits in 15:00. A second one fits only after a short first game, which is why
 "play again?" depends on the time left (decision 17).
@@ -62,7 +63,8 @@ The sections below describe the full game. Quick differs only as shown in the ta
 
 ## Another round or vote
 
-- Everyone answers "another round" or "guess the Impostor". The majority decides.
+- Everyone texts ROUND or VOTE at the same time, within 15 seconds (decision 18). The majority decides. Without texting (rehearsals), the host asks each player out loud instead.
+- Nobody hears anyone else's answer, and a player who doesn't answer isn't counted.
 - A tie, or nobody answering, means **vote**, so the game can't loop forever on a split group.
 - There are at most **3** clue rounds. After the third, the host skips this question and the game goes straight to discussion.
 
@@ -98,7 +100,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 | Words | `words_sent`, `sat_out`, `redeal` |
 | Clues | `round_start`, `your_turn`, `text_fallback_hint`, `clue_skipped` |
 | Interrogation | `interrogation_questions` |
-| Decision | `decision_prompt`, `decision_result`, or `last_round_done(max_rounds)` when the game skips it |
+| Decision | `decision_by_text` (spoken `decision_prompt` without texting), `decision_result`, or `last_round_done(max_rounds)` when the game skips it |
 | Discussion | `discussion_start`, `discussion_warning`, `discussion_end` |
 | Voting | `vote_by_text`, `waiting_for_votes`, `votes_in` (rehearsal: `ask_vote`, `vote_unclear`, `no_self_vote`) |
 | Reveal | `reveal_story`, `votes_reveal`, then `reveal_facts`, `scoreboard`, `winner_caption` (camera) |
@@ -144,4 +146,9 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 
 ## Changed Dec 27: calls last 15 minutes (CHE-32)
 
-17. **The full game is the default, and "play again?" depends on the time left.** Chert raised its call limit from 5 to 15 minutes, which replaces decision 10. One full game always fits, even in the worst case (8 players, 3 rounds, slow check-in: about 11:50). A second game would sometimes be cut off, so the host offers one only when the time left covers another game's worst case plus 30 seconds (`facetime.host.host_session`, `call_limit`). That's about 7:50 with 3 players and 10:50 with 8, from when the host joins. `CALL_LIMIT` (default 900 seconds) and `GAME_FORMAT` (default `full`) can be changed in `.env`. The 60-second discussion cap (decision 13) stays as it is. The full game also drops its spoken rules walkthrough, as the quick game did in decision 11: it now opens with the premise and the choice after each round, 27 words. The old walkthrough still promised 30 seconds of talk and spoken votes.
+17. **The full game is the default, and "play again?" depends on the time left.** Chert raised its call limit from 5 to 15 minutes, which replaces decision 10. One full game always fits, even in the worst case (8 players, 3 rounds, slow check-in: about 10:55). A second game would sometimes be cut off, so the host offers one only when the time left covers another game's worst case plus 30 seconds (`facetime.host.host_session`, `call_limit`). That's about 7:55 with 3 players and 9:55 with 8, from when the host joins. `CALL_LIMIT` (default 900 seconds) and `GAME_FORMAT` (default `full`) can be changed in `.env`. The 60-second discussion cap (decision 13) stays as it is. The full game also drops its spoken rules walkthrough, as the quick game did in decision 11: it now opens with the premise and the choice after each round, 27 words. The old walkthrough still promised 30 seconds of talk and spoken votes.
+
+## Decided Dec 27 (Aditri): "round or guess?" is texted
+
+18. **Everyone texts "round or guess?" at once.** Going round the call asking each player had the same problems as spoken votes (decision 15): it was slow, and later players heard the earlier answers. Now the host asks once ("Text me ROUND or VOTE. Most texts win; a tie means we guess.") and waits up to 15 seconds (`DECISION_SECONDS`), stopping early once everyone has answered. Missing answers aren't counted, and a tie or no answers means guess, as before. `facetime.host.collect_text_decisions`, `game.script.decision_by_text`. This takes a fixed 15 s at most instead of a few seconds per player, so another game's worst case is now about 7:26 with 3 players and 9:26 with 8 (it was 7:23 and 10:23).
+

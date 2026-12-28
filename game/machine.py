@@ -94,7 +94,7 @@ class Format:
 # Calls last up to 15 minutes (Dec 27): the full game is the default, and a
 # second one is offered only if it still fits (CHE-32).
 FULL = Format("full", MAX_ROUNDS, DISCUSSION_SECONDS, questions_per_round=2, story_words=80,
-              game_seconds=(335, 36))
+              game_seconds=(374, 24))
 # One clue round, one game per call. Made for Chert's old 5-minute limit (CHE-7,
 # Dec 18); still available with GAME_FORMAT=quick.
 QUICK = Format("quick", max_rounds=1, discussion_seconds=DISCUSSION_SECONDS, questions_per_round=1,

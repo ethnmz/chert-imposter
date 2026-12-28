@@ -771,6 +771,116 @@ async def test_a_called_vote_moves_straight_to_texted_votes():
     assert {c.args[1] for c in call.receive.await_args_list} == {"discussion"}
 
 
+# ---- "round or guess?" by text --------------------------------------------------
+
+
+class Decided(Exception):
+    pass
+
+
+def in_decision(*names):
+    """A first round waiting on its last clue, so `play` reaches the decision next."""
+    state = lobby(*(names or ("Ana", "Ben", "Cy")))
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    for name in list(state.order)[:-1]:
+        state.record_clue(name, "sweet")
+    return state
+
+
+async def decide_by_text(state, at, early=()):
+    """Play from the last clue until the host announces the decision.
+
+    `at`: (second into the wait, player, text). `early`: (player, text) that
+    arrive while the host is still asking.
+    """
+    from imessage.play import parse_choice
+
+    clock = {"now": 0.0}
+
+    async def sleep(seconds):
+        clock["now"] += seconds
+        for item in sorted(at):
+            moment, player, text = item
+            if moment <= clock["now"] and state.phase == game.Phase.DECISION:
+                at.remove(item)
+                state.record_decision(player, parse_choice(text))
+
+    async def say(text):
+        if text == game.script.decision_by_text():
+            for player, choice in early:
+                state.record_decision(player, parse_choice(choice))
+        if text in (game.script.decision_result(True), game.script.decision_result(False)):
+            raise Decided
+    call = AsyncMock()
+    call.say.side_effect = say
+    call.receive.side_effect = lambda p, k, s: "sweet" if k == "clue" else None
+    with pytest.raises(Decided):
+        await play(state, call, AsyncMock(return_value=[]), sleep=sleep, text_votes=True)
+    return call, clock["now"]
+
+
+@needs_game
+async def test_round_or_guess_is_texted_by_everyone_at_once_and_never_asked_out_loud():
+    state = in_decision()
+    call, waited = await decide_by_text(
+        state, [(2, "Ana", "ROUND"), (3, "Ben", "another round"), (4, "Cy", "VOTE")])
+
+    assert {c.args[1] for c in call.receive.await_args_list} == {"clue"}
+    said = said_by(call)
+    assert game.script.decision_by_text() in said
+    assert game.script.decision_prompt() not in said
+    assert not any("round or guess?" in line for line in said)
+    assert said[-1] == game.script.decision_result(True)
+    assert waited == 4  # no waiting once the last answer lands
+    assert state.phase == game.Phase.CLUES and state.round == 2
+
+
+@needs_game
+async def test_nobody_texting_round_or_guess_means_guess_after_the_wait():
+    from facetime.host import DECISION_SECONDS
+
+    state = in_decision()
+    call, waited = await decide_by_text(state, [])
+
+    assert waited == DECISION_SECONDS
+    assert said_by(call)[-1] == game.script.decision_result(False)
+    assert state.phase == game.Phase.DISCUSSION
+
+
+@needs_game
+async def test_a_texted_round_or_guess_tie_means_guess():
+    state = in_decision("Ana", "Ben", "Cy", "Di")
+    call, waited = await decide_by_text(state, [
+        (1, "Ana", "ROUND"), (2, "Ben", "VOTE"), (3, "Cy", "round"), (4, "Di", "guess")])
+
+    assert waited == 4
+    assert said_by(call)[-1] == game.script.decision_result(False)
+    assert state.phase == game.Phase.DISCUSSION
+
+
+@needs_game
+async def test_missing_texts_dont_count_against_the_answers_that_came_in():
+    from facetime.host import DECISION_SECONDS
+
+    state = in_decision()
+    call, waited = await decide_by_text(state, [(2, "Ana", "ROUND"), (5, "Ben", "round")])
+
+    assert waited == DECISION_SECONDS  # Cy never answered
+    assert said_by(call)[-1] == game.script.decision_result(True)
+    assert state.phase == game.Phase.CLUES
+
+
+@needs_game
+async def test_an_answer_texted_while_the_host_is_asking_still_counts():
+    state = in_decision()
+    call, waited = await decide_by_text(
+        state, [(1, "Ben", "ROUND"), (2, "Cy", "VOTE")], early=[("Ana", "ROUND")])
+
+    assert waited == 2
+    assert said_by(call)[-1] == game.script.decision_result(True)
+
+
 # ---- how long check-in lasts (CHE-27) ----------------------------------------
 
 

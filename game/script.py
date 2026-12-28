@@ -250,6 +250,11 @@ def decision_prompt() -> str:
     return "Okay, what do you want to do: another round, or guess the Impostor?"
 
 
+def decision_by_text() -> str:
+    """After a round when players can text (CHE-29): everyone answers at once, unheard."""
+    return "Another round, or guess the Impostor? Text me ROUND or VOTE. Most texts win; a tie means we guess."
+
+
 def last_round_done(max_rounds: int = FULL.max_rounds) -> str:
     """Said instead of decision_prompt after the format's last round, when the game skips the question."""
     if max_rounds == 1:  # quick game: there was only ever one round
