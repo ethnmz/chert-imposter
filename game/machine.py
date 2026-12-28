@@ -80,13 +80,25 @@ class Format:
     questions_per_round: int  # interrogation questions after each clue round
     story_words: int  # upper bound for Claude's reveal story
     play_again: bool = True  # False: one game per call, then "call me back"
+    # Worst case for one more game in the same call, in seconds: base + per player
+    # (CHE-32). From the host-script time model in docs/RULES.md, already scaled to
+    # real-call speed: every round played, the full discussion, a 30 s text vote.
+    game_seconds: tuple[int, int] = (0, 0)
+
+    def worst_case_seconds(self, players: int) -> int:
+        """How long another game could take with this many players."""
+        base, per_player = self.game_seconds
+        return base + per_player * players
 
 
-FULL = Format("full", MAX_ROUNDS, DISCUSSION_SECONDS, questions_per_round=2, story_words=80)
-# Fits Chert's 5-minute call limit with up to about 5 players (CHE-7, Dec 18). A
-# second game would be cut off, so the host asks the group to call back instead.
+# Calls last up to 15 minutes (Dec 27): the full game is the default, and a
+# second one is offered only if it still fits (CHE-32).
+FULL = Format("full", MAX_ROUNDS, DISCUSSION_SECONDS, questions_per_round=2, story_words=80,
+              game_seconds=(335, 36))
+# One clue round, one game per call. Made for Chert's old 5-minute limit (CHE-7,
+# Dec 18); still available with GAME_FORMAT=quick.
 QUICK = Format("quick", max_rounds=1, discussion_seconds=DISCUSSION_SECONDS, questions_per_round=1,
-               story_words=40, play_again=False)
+               story_words=40, play_again=False, game_seconds=(212, 10))
 FORMATS = {f.name: f for f in (FULL, QUICK)}
 
 

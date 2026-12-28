@@ -6,9 +6,10 @@ Word pairs are in `game/words.py`.
 
 ## Two formats: quick and full
 
-Chert ends every FaceTime call at 5 minutes, and a full game doesn't fit (CHE-7, Dec 18). So the
-session runs one of two formats, `QUICK` or `FULL` in `game/machine.py`. The host picks one when it
-creates the game. `Game()` defaults to `FULL`. The format is saved with the game, so a restart keeps it.
+Chert ends every FaceTime call at **15 minutes** (since Dec 27; it was 5). Calls use the **full game**
+by default (`GAME_FORMAT=full`, decision 17). The quick game, made for the old 5-minute limit, is still
+available with `GAME_FORMAT=quick`. Both are in `game/machine.py`. The host picks one when it creates
+the game. `Game()` defaults to `FULL`. The format is saved with the game, so a restart keeps it.
 
 | | Quick | Full |
 |---|---|---|
@@ -17,15 +18,20 @@ creates the game. `Game()` defaults to `FULL`. The format is saved with the game
 | Discussion | until a player calls the vote, at most 60 s | same |
 | Said about the game at the start | `rules(QUICK)`: just the premise, 13 words | `RULES`, 102 words |
 | Reveal story | 2 sentences, under 40 words | 3 to 4 sentences, under 80 words |
-| After the reveal | Goodbye: "call me back" for a rematch (`call_back`) | "Play again?" in the same call |
+| After the reveal | Goodbye: "call me back" for a rematch (`call_back`) | "Play again?" in the same call, if another game still fits (otherwise `call_back`) |
 
-**Estimated length of a first game on a real call**, including setup and word texts, at today's measured
-speeds: quick about 3:50 for 3 players, 4:15 for 4, 4:35 for 5 and 5:00 for 6. The full game takes
-about 5:10 for 3 players and one round, and longer with each round or player. So **use quick with up
-to 5 players** while the 5-minute limit applies. The estimate comes from a time model of the host
-script. It matched Akshi's measured first game to within 3 s, with real calls running about 15% slower.
-These lengths assume 20 seconds of talk. Discussion can now run to 60 (decision 13), which adds up to
-40 seconds. With 5 players and someone who never checks in, that leaves nothing to spare.
+**Estimated length on a real call** (CHE-32), from a time model of the host script that matched Akshi's
+measured first game to within 3 s, scaled up 15% to real-call speed. It assumes 40 s of talk and a 15 s
+text vote when typical, and the full 60 s and 30 s in the worst case.
+
+| Players | First full game, 1 round | First full game, 3 rounds | Worst first game (3 rounds, 45 s check-in) | Worst for another game |
+|---|---|---|---|---|
+| 3 | 5:43 | 8:08 | 9:20 | 7:23 |
+| 5 | 6:14 | 9:20 | 10:32 | 8:34 |
+| 8 | 7:02 | 11:09 | 12:21 | 10:22 |
+
+So one full game always fits in 15:00. A second one fits only after a short first game, which is why
+"play again?" depends on the time left (decision 17).
 
 The sections below describe the full game. Quick differs only as shown in the table.
 
@@ -80,8 +86,9 @@ The sections below describe the full game. Quick differs only as shown in the ta
 ## Play again
 
 - After the reveal, players can start a new game in the same call or end the session. The host leaves without ending the FaceTime call.
-- Quick game: one game per call. A second game would be cut off by the 5-minute limit, so the host says goodbye and asks the group to call back for a rematch. A new call starts with new names and scores from zero.
-- The iMessage recap is sent right after the spoken reveal, before the 10 s winner card, so a call that hits the limit still gets it.
+- The host asks "play again?" only if another game still fits before Chert ends the call: the time left must cover the worst case for another game with this many players (`Format.worst_case_seconds`) plus 30 seconds. Otherwise it says goodbye and asks the group to call back for a rematch (`call_back`). A new call starts with scores from zero.
+- Quick game: always one game per call.
+- The iMessage recap is sent right after the spoken reveal, before the 10 s winner card, so a call that ends early still gets it.
 
 ## Host script order
 
@@ -118,7 +125,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 
 ## Decided Dec 19 (Aditri)
 
-10. **The quick game is the format for calls while Chert's 5-minute limit applies.** One clue round with no "another round or guess?" step, 1 interrogation question, a short discussion (now up to 60 s, decision 13), shorter rules and a shorter story. The full game stays in code for when a longer call limit is available.
+10. **(Replaced by decision 17, Dec 27.) The quick game is the format for calls while Chert's 5-minute limit applies.** One clue round with no "another round or guess?" step, 1 interrogation question, a short discussion (now up to 60 s, decision 13), shorter rules and a shorter story. The full game stays in code for when a longer call limit is available.
 
 ## Changed Dec 21 after the first playtest (CHE-31)
 
@@ -134,3 +141,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 14. **No "Reply OK" step.** The clues start 5 seconds after the word texts go out (`WORD_PAUSE`). An "ok" is still never taken as a clue.
 15. **Votes are texted, and secret until they're all in.** Going around the call out loud was awkward, and later voters heard the earlier votes. Text is the only way to vote on a real call: whoever doesn't text within 30 seconds (`VOTE_SECONDS`) abstains. The host then reads out who voted for whom, just before naming the Impostor. `facetime.host.collect_text_votes`, `game.script.votes_reveal`.
 16. **Players are remembered between calls (CHE-27).** `players.json` holds each player's name and number. Someone in it texts anything to join under that name. A new player texts their name and full number once, because Chert shows only a sender's last 4 digits, and is saved. Everyone still sends one text per call: the host can't see who is on it. Check-in ends once at least 3 players are in and nobody new has joined for 10 seconds, after 20 seconds at the earliest and 45 at the latest.
+
+## Changed Dec 27: calls last 15 minutes (CHE-32)
+
+17. **The full game is the default, and "play again?" depends on the time left.** Chert raised its call limit from 5 to 15 minutes, which replaces decision 10. One full game always fits, even in the worst case (8 players, 3 rounds, slow check-in: about 12:20). A second game would sometimes be cut off, so the host offers one only when the time left covers another game's worst case plus 30 seconds (`facetime.host.host_session`, `call_limit`). That's about 7:50 with 3 players and 10:50 with 8, from when the host joins. `CALL_LIMIT` (default 900 seconds) and `GAME_FORMAT` (default `full`) can be changed in `.env`. The 60-second discussion cap (decision 13) stays as it is.

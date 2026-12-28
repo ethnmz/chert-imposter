@@ -84,16 +84,27 @@ async def test_a_saved_game_in_progress_is_resumed(tmp_path):
     assert session.game.phase == game.Phase.WORDS and session.phone_of("Ana")
 
 
-def test_a_new_session_uses_the_quick_game_by_default(tmp_path, monkeypatch):
+def test_a_new_session_uses_the_chosen_format(tmp_path, monkeypatch):
     monkeypatch.setattr(host_agent, "GAME_FORMAT", "quick")
     assert host_agent.open_session(None).game.format == game.QUICK
     assert host_agent.open_session(tmp_path / "game.json").game.format == game.QUICK
 
 
-def test_game_format_picks_full_and_falls_back_to_quick():
+def test_calls_use_the_full_game_and_a_15_minute_limit_by_default():
+    """CHE-32: Chert calls last up to 15 minutes since Dec 27."""
+    import os
+
+    if not os.environ.get("GAME_FORMAT"):
+        assert host_agent.GAME_FORMAT == "full"
+        assert host_agent.game_format() == game.FULL
+    if not os.environ.get("CALL_LIMIT"):
+        assert host_agent.CALL_LIMIT == 900
+
+
+def test_game_format_picks_quick_and_falls_back_to_full():
     assert host_agent.game_format("full") == game.FULL
     assert host_agent.game_format(" Quick ") == game.QUICK
-    assert host_agent.game_format("marathon") == game.QUICK
+    assert host_agent.game_format("marathon") == game.FULL
 
 
 async def test_a_finished_saved_game_starts_fresh_in_the_chosen_format(tmp_path):

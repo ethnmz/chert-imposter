@@ -15,6 +15,7 @@ fallbacks in `game.script`: `questions(game)` and `story(result)`.
 """
 import asyncio
 import logging
+import time
 from typing import TYPE_CHECKING, Protocol
 
 from facetime.answers import (calls_vote, confirmed, decision, play_again, player_count,
@@ -35,6 +36,7 @@ CHECKIN_SECONDS = 45  # how long players have to text their name at the start of
 CHECKIN_REMINDER = 20  # one spoken reminder if there are too few players by then
 CHECKIN_MIN = 20  # the shortest check-in: a new player needs time to type a number
 CHECKIN_QUIET = 10  # start once nobody new has joined for this long
+CALL_MARGIN = 30  # seconds kept spare when deciding if another game fits in the call
 MAX_REDEALS = 2  # deals in a row that a failed word text may end before the host gives up
 CANNOT_TEXT = ("I can't text enough of you to play right now. Check that everyone has "
                "texted me, then call me back.")
@@ -417,7 +419,8 @@ async def show_card(room, result):
 
 async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, questions=None,
                        story=None, recap=None, act=None, room=None, sleep=asyncio.sleep,
-                       max_games=10, checkin=False, text_votes=False):
+                       max_games=10, checkin=False, text_votes=False, call_limit=None,
+                       clock=time.monotonic):
     """A whole call: settle the roster, then games until players stop.
 
     `pick_pair()` returns a WordPair (`game.words.choose_pair`).
@@ -426,12 +429,23 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
     `recap()` sends the group recap (`imessage.play.send_recap`), or None.
     `checkin`: players join by text (see `check_in`).
     `text_votes`: votes are texted instead of spoken (see `play`).
+    `call_limit`: seconds until Chert ends the call, counted from now (CHE-32).
+    "Play again?" is asked only if another game still fits; otherwise the host
+    says goodbye and asks the group to call back. None: no limit.
     A game saved mid-play resumes at its phase, restarting that phase's timer.
     Returns the last Result, or None if the group never got going.
     """
     from game import GameError, Phase
 
     act = act or direct(game)
+    started = clock()
+
+    def another_fits():
+        if call_limit is None:
+            return True
+        left = call_limit - (clock() - started)
+        return left >= game.format.worst_case_seconds(len(game.players)) + CALL_MARGIN
+
     if game.phase == Phase.ENDED:
         return game.result
     start = game.phase in (Phase.LOBBY, Phase.REVEAL)
@@ -476,7 +490,7 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
         # "play again?") instead of holding everything for its 10 s.
         card = asyncio.ensure_future(show_card(room, result)) if room is not None else None
         try:
-            if not game.format.play_again:  # quick: a second game wouldn't fit in the call
+            if not game.format.play_again or not another_fits():  # it would be cut off
                 await act(lambda g: g.end_session() if g.phase != Phase.ENDED else None)
                 await call.say(script.call_back(recap is not None))
                 return result
