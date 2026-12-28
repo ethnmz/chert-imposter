@@ -771,6 +771,116 @@ async def test_a_called_vote_moves_straight_to_texted_votes():
     assert {c.args[1] for c in call.receive.await_args_list} == {"discussion"}
 
 
+# ---- "round or guess?" by text --------------------------------------------------
+
+
+class Decided(Exception):
+    pass
+
+
+def in_decision(*names):
+    """A first round waiting on its last clue, so `play` reaches the decision next."""
+    state = lobby(*(names or ("Ana", "Ben", "Cy")))
+    state.start_game(game.WordPair("Candy", "Mint", "Gum"))
+    state.close_confirmations()
+    for name in list(state.order)[:-1]:
+        state.record_clue(name, "sweet")
+    return state
+
+
+async def decide_by_text(state, at, early=()):
+    """Play from the last clue until the host announces the decision.
+
+    `at`: (second into the wait, player, text). `early`: (player, text) that
+    arrive while the host is still asking.
+    """
+    from imessage.play import parse_choice
+
+    clock = {"now": 0.0}
+
+    async def sleep(seconds):
+        clock["now"] += seconds
+        for item in sorted(at):
+            moment, player, text = item
+            if moment <= clock["now"] and state.phase == game.Phase.DECISION:
+                at.remove(item)
+                state.record_decision(player, parse_choice(text))
+
+    async def say(text):
+        if text == game.script.decision_by_text():
+            for player, choice in early:
+                state.record_decision(player, parse_choice(choice))
+        if text in (game.script.decision_result(True), game.script.decision_result(False)):
+            raise Decided
+    call = AsyncMock()
+    call.say.side_effect = say
+    call.receive.side_effect = lambda p, k, s: "sweet" if k == "clue" else None
+    with pytest.raises(Decided):
+        await play(state, call, AsyncMock(return_value=[]), sleep=sleep, text_votes=True)
+    return call, clock["now"]
+
+
+@needs_game
+async def test_round_or_guess_is_texted_by_everyone_at_once_and_never_asked_out_loud():
+    state = in_decision()
+    call, waited = await decide_by_text(
+        state, [(2, "Ana", "ROUND"), (3, "Ben", "another round"), (4, "Cy", "VOTE")])
+
+    assert {c.args[1] for c in call.receive.await_args_list} == {"clue"}
+    said = said_by(call)
+    assert game.script.decision_by_text() in said
+    assert game.script.decision_prompt() not in said
+    assert not any("round or guess?" in line for line in said)
+    assert said[-1] == game.script.decision_result(True)
+    assert waited == 4  # no waiting once the last answer lands
+    assert state.phase == game.Phase.CLUES and state.round == 2
+
+
+@needs_game
+async def test_nobody_texting_round_or_guess_means_guess_after_the_wait():
+    from facetime.host import DECISION_SECONDS
+
+    state = in_decision()
+    call, waited = await decide_by_text(state, [])
+
+    assert waited == DECISION_SECONDS
+    assert said_by(call)[-1] == game.script.decision_result(False)
+    assert state.phase == game.Phase.DISCUSSION
+
+
+@needs_game
+async def test_a_texted_round_or_guess_tie_means_guess():
+    state = in_decision("Ana", "Ben", "Cy", "Di")
+    call, waited = await decide_by_text(state, [
+        (1, "Ana", "ROUND"), (2, "Ben", "VOTE"), (3, "Cy", "round"), (4, "Di", "guess")])
+
+    assert waited == 4
+    assert said_by(call)[-1] == game.script.decision_result(False)
+    assert state.phase == game.Phase.DISCUSSION
+
+
+@needs_game
+async def test_missing_texts_dont_count_against_the_answers_that_came_in():
+    from facetime.host import DECISION_SECONDS
+
+    state = in_decision()
+    call, waited = await decide_by_text(state, [(2, "Ana", "ROUND"), (5, "Ben", "round")])
+
+    assert waited == DECISION_SECONDS  # Cy never answered
+    assert said_by(call)[-1] == game.script.decision_result(True)
+    assert state.phase == game.Phase.CLUES
+
+
+@needs_game
+async def test_an_answer_texted_while_the_host_is_asking_still_counts():
+    state = in_decision()
+    call, waited = await decide_by_text(
+        state, [(1, "Ben", "ROUND"), (2, "Cy", "VOTE")], early=[("Ana", "ROUND")])
+
+    assert waited == 2
+    assert said_by(call)[-1] == game.script.decision_result(True)
+
+
 # ---- how long check-in lasts (CHE-27) ----------------------------------------
 
 
@@ -827,3 +937,84 @@ async def test_a_hang_up_during_the_goodbye_does_not_wait_for_the_winner_card(mo
         await asyncio.wait_for(host, 1)
     await asyncio.sleep(0)
     assert card == ["stopped"]
+
+
+# ---- 15-minute calls: another game only if it fits (CHE-32) -----------------
+
+
+def timed_session(state, minutes_per_game, again="play again"):
+    """A full game whose every deal moves a fake clock on by `minutes_per_game`."""
+    now = [0.0]
+    call = AsyncMock()
+    base = script(state, again)
+    call.receive.side_effect = (  # "yes" confirms the roster in the lobby
+        lambda p, k, s: "yes" if k == "again" and state.phase == game.Phase.LOBBY else base(p, k, s))
+
+    async def words(g, c, a):
+        now[0] += minutes_per_game * 60
+        await a(lambda x: x.close_confirmations())
+    pair = AsyncMock(return_value=game.WordPair("Candy", "Mint", "Gum"))
+    return call, words, pair, lambda: now[0]
+
+
+def needed(state):
+    from facetime.host import CALL_MARGIN
+    return state.format.worst_case_seconds(len(state.players)) + CALL_MARGIN
+
+
+@needs_game
+async def test_with_time_left_for_another_game_the_host_offers_one():
+    state = lobby("Ana", "Ben", "Cy")
+    call, words, pair, clock = timed_session(state, 5, again="no")
+    await host_session(state, call, pick_pair=pair, deliver_words=words, recap=AsyncMock(),
+                       sleep=AsyncMock(), call_limit=900, clock=clock)
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert 900 - 5 * 60 >= needed(state)
+    assert game.script.play_again_prompt() in said and said[-1] == game.script.goodbye()
+
+
+@needs_game
+async def test_when_another_game_would_be_cut_off_the_host_says_call_back():
+    state = lobby("Ana", "Ben", "Cy")
+    call, words, pair, clock = timed_session(state, 9)
+    result = await host_session(state, call, pick_pair=pair, deliver_words=words,
+                                recap=AsyncMock(), sleep=AsyncMock(), call_limit=900, clock=clock)
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert 900 - 9 * 60 < needed(state)
+    assert game.script.play_again_prompt() not in said
+    assert said[-1] == game.script.call_back(recap=True)
+    assert state.phase == game.Phase.ENDED and result.game_number == 1 and pair.await_count == 1
+
+
+@needs_game
+async def test_games_continue_only_while_the_next_one_fits():
+    state = lobby("Ana", "Ben", "Cy")
+    call, words, pair, clock = timed_session(state, 4)  # the group always wants more
+    result = await host_session(state, call, pick_pair=pair, deliver_words=words,
+                                recap=AsyncMock(), sleep=AsyncMock(), call_limit=900, clock=clock)
+    said = [c.args[0] for c in call.say.await_args_list]
+    # After 4 minutes another game fits; after 8 it doesn't.
+    assert 900 - 4 * 60 >= needed(state) > 900 - 8 * 60
+    assert result.game_number == 2 and said.count(game.script.play_again_prompt()) == 1
+    assert said[-1] == game.script.call_back(recap=True)
+
+
+@needs_game
+async def test_more_players_need_more_time_for_another_game():
+    small, big = lobby("Ana", "Ben", "Cy"), lobby(*"Ana Ben Cy Dee Eli Fay Gus Hal".split())
+    assert needed(big) > needed(small)
+    for state, minutes, offered in ((small, 7, True), (big, 7, False)):
+        call, words, pair, clock = timed_session(state, minutes, again="no")
+        await host_session(state, call, pick_pair=pair, deliver_words=words, recap=AsyncMock(),
+                           sleep=AsyncMock(), call_limit=900, clock=clock)
+        said = [c.args[0] for c in call.say.await_args_list]
+        assert (game.script.play_again_prompt() in said) is offered
+
+
+@needs_game
+async def test_without_a_call_limit_the_host_always_offers_another_game():
+    state = lobby("Ana", "Ben", "Cy")
+    call, words, pair, clock = timed_session(state, 60, again="no")  # an hour-long game
+    await host_session(state, call, pick_pair=pair, deliver_words=words, recap=AsyncMock(),
+                       sleep=AsyncMock(), clock=clock)
+    assert game.script.play_again_prompt() in [c.args[0] for c in call.say.await_args_list]

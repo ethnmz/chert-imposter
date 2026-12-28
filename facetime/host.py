@@ -1,8 +1,8 @@
 """The FaceTime game host (CHE-20): when to say which line, and what to record.
 
 What the host says comes from `game.script` (CHE-11). The only extra lines are
-the ones a single mixed audio feed forces: per-player decision and vote turns,
-and collecting names by voice when there is no players.json (rehearsals).
+the ones a single mixed audio feed forces: per-player decision and vote turns
+when players can't text, and collecting names by voice when there is no players.json (rehearsals).
 
 Every change to the game goes through `act(fn)`, which applies `fn(game)`.
 Pass `GameSession.run` so the host and iMessage (`imessage.play.handle_text`)
@@ -15,6 +15,7 @@ fallbacks in `game.script`: `questions(game)` and `story(result)`.
 """
 import asyncio
 import logging
+import time
 from typing import TYPE_CHECKING, Protocol
 
 from facetime.answers import (calls_vote, confirmed, decision, play_again, player_count,
@@ -30,11 +31,13 @@ ONE_AT_A_TIME = "I hear everyone through one line, so please talk one at a time.
 TEXT_WAIT = 14  # seconds to wait for a texted answer after offering it (inside ask's 15 s)
 WORD_PAUSE = 5  # seconds to read the word text before the clues start (CHE-29)
 VOTE_SECONDS = 30  # how long players have to text their vote (CHE-29)
+DECISION_SECONDS = 15  # how long players have to text ROUND or VOTE after a round
 VOTE_REMINDER = 15  # one spoken reminder if a vote is still missing by then
 CHECKIN_SECONDS = 45  # how long players have to text their name at the start of a call
 CHECKIN_REMINDER = 20  # one spoken reminder if there are too few players by then
 CHECKIN_MIN = 20  # the shortest check-in: a new player needs time to type a number
 CHECKIN_QUIET = 10  # start once nobody new has joined for this long
+CALL_MARGIN = 30  # seconds kept spare when deciding if another game fits in the call
 MAX_REDEALS = 2  # deals in a row that a failed word text may end before the host gives up
 CANNOT_TEXT = ("I can't text enough of you to play right now. Check that everyone has "
                "texted me, then call me back.")
@@ -278,12 +281,28 @@ async def collect_text_votes(game: "Game", call: Call, sleep=asyncio.sleep, poll
         waited += poll
 
 
+async def collect_text_decisions(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
+    """Everyone texts ROUND or VOTE at once (`imessage.play.handle_text` records it),
+    so nobody hears the others' answers first and the host doesn't go round the call.
+
+    Returns when the last answer is in (the game then decides by itself) or after
+    DECISION_SECONDS. The caller closes the decision: missing answers don't count.
+    """
+    from game import Phase
+
+    await call.say(script.decision_by_text())
+    waited = 0.0
+    while game.phase == Phase.DECISION and waited < DECISION_SECONDS:
+        await sleep(poll)
+        waited += poll
+
+
 async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *, room=None,
                act=None, story=None, recap=None, text_votes=False):
     """Run one game from the clue rounds through the reveal. Returns the Result.
 
-    `text_votes`: players text their votes (CHE-29). Without it (rehearsals, no
-    texting) the host asks each player out loud.
+    `text_votes`: players text their votes (CHE-29) and their "round or guess?"
+    answers. Without it (rehearsals, no texting) the host asks each player out loud.
 
     `recap()` (optional) is sent right after the spoken reveal, while the host
     reads the scores and before the 10 s winner card, so a call cut off by
@@ -338,9 +357,12 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
             await call.say(script.last_round_done(game.format.max_rounds))
         if game.phase != Phase.DECISION:
             break
-        await call.say(script.decision_prompt())
+        if text_votes:
+            await collect_text_decisions(game, call, sleep)
+        else:
+            await call.say(script.decision_prompt())
         choice = {"continue": Choice.CONTINUE, "vote": Choice.VOTE}
-        for player in list(game.players):
+        for player in [p for p in game.players if not text_votes]:
             if game.phase != Phase.DECISION:
                 break
             if player in game.decisions:
@@ -417,7 +439,8 @@ async def show_card(room, result):
 
 async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, questions=None,
                        story=None, recap=None, act=None, room=None, sleep=asyncio.sleep,
-                       max_games=10, checkin=False, text_votes=False):
+                       max_games=10, checkin=False, text_votes=False, call_limit=None,
+                       clock=time.monotonic):
     """A whole call: settle the roster, then games until players stop.
 
     `pick_pair()` returns a WordPair (`game.words.choose_pair`).
@@ -426,12 +449,23 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
     `recap()` sends the group recap (`imessage.play.send_recap`), or None.
     `checkin`: players join by text (see `check_in`).
     `text_votes`: votes are texted instead of spoken (see `play`).
+    `call_limit`: seconds until Chert ends the call, counted from now (CHE-32).
+    "Play again?" is asked only if another game still fits; otherwise the host
+    says goodbye and asks the group to call back. None: no limit.
     A game saved mid-play resumes at its phase, restarting that phase's timer.
     Returns the last Result, or None if the group never got going.
     """
     from game import GameError, Phase
 
     act = act or direct(game)
+    started = clock()
+
+    def another_fits():
+        if call_limit is None:
+            return True
+        left = call_limit - (clock() - started)
+        return left >= game.format.worst_case_seconds(len(game.players)) + CALL_MARGIN
+
     if game.phase == Phase.ENDED:
         return game.result
     start = game.phase in (Phase.LOBBY, Phase.REVEAL)
@@ -476,7 +510,7 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
         # "play again?") instead of holding everything for its 10 s.
         card = asyncio.ensure_future(show_card(room, result)) if room is not None else None
         try:
-            if not game.format.play_again:  # quick: a second game wouldn't fit in the call
+            if not game.format.play_again or not another_fits():  # it would be cut off
                 await act(lambda g: g.end_session() if g.phase != Phase.ENDED else None)
                 await call.say(script.call_back(recap is not None))
                 return result

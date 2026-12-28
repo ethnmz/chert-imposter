@@ -58,8 +58,18 @@ def test_round_start_names_the_order_and_first_speaker():
 
 def test_no_line_without_a_game_gives_away_a_word():
     lines = [script.RULES, script.welcome(NAMES), script.words_sent(), script.decision_prompt(),
+             script.decision_by_text(),
              script.discussion_start(), script.discussion_end(), script.play_again_prompt(), script.goodbye()]
     assert all(script._safe(line, PAIR) for line in lines)
+
+
+def test_the_texted_round_or_guess_names_both_replies_and_the_tie_rule():
+    from imessage.play import parse_choice
+    from game import Choice
+
+    line = script.decision_by_text()
+    assert "ROUND" in line and "VOTE" in line and "tie means we guess" in line
+    assert parse_choice("ROUND") is Choice.CONTINUE and parse_choice("VOTE") is Choice.VOTE
 
 
 # ---- interrogation ----------------------------------------------------------
@@ -218,6 +228,16 @@ def test_a_quick_game_opens_with_just_the_premise():
     assert len(quick.split()) <= 15 < len(script.RULES.split())
     assert "Impostor" in quick and "secret word" in quick
     assert "another round" not in quick and "seconds" not in quick
+
+
+def test_a_full_game_opens_with_the_premise_and_the_choice_after_each_round():
+    """CHE-32: the full game is the default, so it drops the walkthrough too."""
+    full = script.rules(FULL)
+    assert full.startswith(script.rules(QUICK).removesuffix(" Let's find them."))
+    assert "another round" in full and "guess the Impostor" in full
+    assert len(full.split()) <= 30
+    # Nothing that has since changed: the talk length, or how votes are given.
+    assert "seconds" not in full and "thirty" not in full and "vote" not in full
 
 
 def test_a_quick_game_asks_one_question_about_the_vaguest_clue():

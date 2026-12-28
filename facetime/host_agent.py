@@ -20,8 +20,10 @@ Two modes:
 - **Rehearsal** otherwise: names are collected by voice, nothing is texted, and
   the host says so out loud.
 
-GAME_FORMAT picks how long a game runs: `quick` (default: one clue round, fits
-Chert's 5-minute call) or `full` (up to 3 rounds). See docs/RULES.md.
+GAME_FORMAT picks how long a game runs: `full` (default: up to 3 rounds) or
+`quick` (one clue round). CALL_LIMIT (default 900) is how many seconds Chert
+lets a call last: the host offers another game only if it still fits (CHE-32).
+See docs/RULES.md.
 
 PAIR_HISTORY (default played_pairs.json) remembers the word pairs already
 played, so the next call gets a fresh one (CHE-31).
@@ -58,8 +60,10 @@ TTS_MODEL = "cartesia/sonic-3"
 # sonic-3. ELEVEN_API_KEY must be in .env for the default.
 ELEVEN_MODEL = "eleven_flash_v2_5"
 ELEVEN_VOICE_ID = "DODLEQrClDo8wCz460ld"
-# "quick" fits Chert's 5-minute call limit; "full" is up to 3 rounds (docs/RULES.md).
-GAME_FORMAT = os.environ.get("GAME_FORMAT") or "quick"
+# "full" is up to 3 rounds; "quick" is one (docs/RULES.md). Calls last up to 15
+# minutes since Dec 27, so the full game fits (CHE-32).
+GAME_FORMAT = os.environ.get("GAME_FORMAT") or "full"
+CALL_LIMIT = float(os.environ.get("CALL_LIMIT") or 900)
 
 server = AgentServer()
 
@@ -78,13 +82,13 @@ def claude() -> anthropic.Anthropic | None:
 
 
 def game_format(name: str | None = None):
-    """The Format named by GAME_FORMAT. An unknown name falls back to quick."""
-    from game import FORMATS, QUICK
+    """The Format named by GAME_FORMAT. An unknown name falls back to full."""
+    from game import FORMATS, FULL
 
     name = (name or GAME_FORMAT).strip().lower()
     if name not in FORMATS:
-        log.warning("unknown GAME_FORMAT %r; using quick", name)
-    return FORMATS.get(name, QUICK)
+        log.warning("unknown GAME_FORMAT %r; using full", name)
+    return FORMATS.get(name, FULL)
 
 
 def open_session(store: Path | None, format=None):
@@ -339,7 +343,7 @@ async def run_call(ctx: JobContext) -> None:
             deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
             questions=questions, story=story, recap=recap,
             act=hint_names(stt, game, session.run), room=ctx.room,
-            checkin=roster is not None,
+            checkin=roster is not None, call_limit=CALL_LIMIT,
             text_votes=messenger is not None,
         ), room=ctx.room)
         log.info("session over: %s", result.outcome if result else "no game")
