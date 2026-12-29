@@ -356,6 +356,11 @@ def votes_in() -> str:
     return "All the votes are in."
 
 
+def back_for_reveal() -> str:
+    """The host restarted after the votes were counted (CHE-45): the reveal is repeated."""
+    return "Sorry, I dropped out for a second. I've still got your votes, so here's the reveal."
+
+
 # ---- reveal ----------------------------------------------------------------
 
 

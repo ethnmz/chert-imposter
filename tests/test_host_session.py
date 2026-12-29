@@ -881,6 +881,77 @@ async def test_an_answer_texted_while_the_host_is_asking_still_counts():
     assert said_by(call)[-1] == game.script.decision_result(True)
 
 
+# ---- repeating an unfinished reveal (CHE-45) --------------------------------
+
+
+def counted_then_restarted():
+    """Votes counted, then the host died before finishing the reveal."""
+    state = in_voting()
+    for voter, target in (("Ana", "Ben"), ("Ben", "Ana"), ("Cy", "Ben")):
+        state.record_vote(voter, target)
+    assert state.phase == game.Phase.REVEAL
+    return game.Game.from_dict(state.to_dict()), dict(state.scores)
+
+
+@needs_game
+async def test_a_restart_before_the_reveal_repeats_it_with_the_saved_votes():
+    restored, scores = counted_then_restarted()
+    call = AsyncMock()
+    call.receive.side_effect = script(restored)
+    pair, recap = AsyncMock(), AsyncMock()
+
+    result = await host_session(restored, call, pick_pair=pair, deliver_words=AsyncMock(),
+                                story=AsyncMock(return_value=""), recap=recap, sleep=AsyncMock())
+
+    said = said_by(call)
+    assert said[0] == game.script.back_for_reveal()
+    assert game.script.vote_by_text() not in said  # nobody votes again
+    assert not any(c.args[1] == "vote" for c in call.receive.await_args_list)
+    assert "Ana and Cy voted for Ben. Ben voted for Ana." in said
+    assert game.script.scoreboard(scores) in said
+    assert result.votes == {"Ana": "Ben", "Ben": "Ana", "Cy": "Ben"}
+    assert restored.scores == scores  # the repeat doesn't score twice
+    recap.assert_awaited_once()
+    assert said.index(game.script.scoreboard(scores)) < said.index(game.script.play_again_prompt())
+    pair.assert_not_awaited()  # "play again?" was answered no
+
+
+@needs_game
+async def test_a_finished_reveal_is_not_repeated_after_a_restart():
+    state, _ = counted_then_restarted()
+    call = AsyncMock()
+    call.receive.side_effect = script(state)
+    await play(state, call, AsyncMock(return_value=[]), AsyncMock())
+    assert state.revealed
+    restored = game.Game.from_dict(state.to_dict())  # the host died after the reveal
+    call = AsyncMock()
+    call.receive.side_effect = script(restored)
+
+    async def words(g, c, a):
+        await a(lambda x: x.close_confirmations())
+    pair = AsyncMock(return_value=game.WordPair("Tea", "Coffee", "Drinks"))
+    result = await host_session(restored, call, pick_pair=pair, deliver_words=words,
+                                questions=AsyncMock(return_value=[]), sleep=AsyncMock())
+
+    assert game.script.back_for_reveal() not in said_by(call)
+    pair.assert_awaited_once()  # straight on to the next game
+    assert result.game_number == 2
+
+
+@needs_game
+async def test_a_restart_during_the_reveal_still_repeats_it():
+    state, _ = counted_then_restarted()
+    call = AsyncMock()
+
+    async def say(text):
+        if text.startswith("Scores"):
+            raise ConnectionError("the host died mid-reveal")
+    call.say.side_effect = say
+    with pytest.raises(ConnectionError):
+        await play(state, call, AsyncMock(return_value=[]), AsyncMock())
+    assert game.Game.from_dict(state.to_dict()).reveal_pending
+
+
 # ---- how long check-in lasts (CHE-27) ----------------------------------------
 
 

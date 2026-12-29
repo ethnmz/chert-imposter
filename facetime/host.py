@@ -484,6 +484,8 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
     finally:
         if sending is not None:
             await sending
+    # Only now: a host that restarts before this repeats the reveal (CHE-45).
+    await act(lambda g: g.mark_revealed() if g.phase == Phase.REVEAL else None)
     if room is not None:
         await show_card(room, result)
     return result
@@ -535,7 +537,12 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
 
     if game.phase == Phase.ENDED:
         return game.result
-    start = game.phase in (Phase.LOBBY, Phase.REVEAL)
+    # A reveal the host didn't finish before a restart is repeated, with the
+    # saved votes (CHE-45). Any other saved reveal is over: deal the next game.
+    replay = game.reveal_pending
+    start = game.phase == Phase.LOBBY or (game.phase == Phase.REVEAL and not replay)
+    if replay:
+        await call.say(script.back_for_reveal())
     if game.phase == Phase.LOBBY and not await welcome(game, call, act=act,
                                                          checkin=checkin, sleep=sleep):
         await act(lambda g: g.end_session())
