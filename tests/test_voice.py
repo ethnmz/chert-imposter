@@ -210,6 +210,128 @@ async def test_a_noise_with_no_words_does_not_use_up_the_first_lets_vote():
     assert await asyncio.wait_for(called, 1)
 
 
+# ---- short clues that used to be missed (CHE-30) ------------------------------
+# LiveKit sends speech-to-text silence while the host talks, but voice activity
+# still sees the real audio. So speech that began over the prompt only ever
+# yields words said after it.
+
+
+class SlowSession(FakeSession):
+    """`say` finishes only when the test says so."""
+    def __init__(self):
+        super().__init__()
+        self.played = asyncio.Event()
+
+    def say(self, text, allow_interruptions, add_to_chat_ctx):
+        self.said.append(text)
+        return NS(wait_for_playout=self.played.wait)
+
+
+async def over_the_prompt(kind="clue", prompt="Ana, your clue?", speaking_first=False,
+                          direct=None):
+    s = SlowSession()
+    voice = VoiceCall(s, settle=0.01, direct=direct)
+    if speaking_first:
+        s.start_speech()
+    task = asyncio.create_task(ask(voice.call, "Ana", kind, prompt))
+    await opened()
+    if not speaking_first:
+        s.start_speech()  # an eager player, or the host's echo from a phone
+    s.played.set()
+    await opened()
+    return s, task
+
+
+async def stop(task):
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("kind", ["clue", "explanation"])
+async def test_a_quick_answer_that_starts_over_the_prompt_counts(kind):
+    s, task = await over_the_prompt(kind)
+    s.final("White.")
+    s.end_speech()
+    assert await asyncio.wait_for(task, 1) == ("White.", "voice")
+
+
+async def test_the_final_may_arrive_after_the_quick_answer_ends():
+    s, task = await over_the_prompt()
+    s.end_speech()
+    s.final("White.")
+    assert await asyncio.wait_for(task, 1) == ("White.", "voice")
+
+
+async def test_the_prompts_echo_is_not_a_clue_and_the_answer_after_it_is():
+    s, task = await over_the_prompt()
+    s.final("your clue?")
+    s.end_speech()
+    await asyncio.sleep(0.03)
+    assert not task.done()
+    s.start_speech()
+    s.final("White.")
+    s.end_speech()
+    assert await asyncio.wait_for(task, 1) == ("White.", "voice")
+
+
+async def test_echo_and_answer_in_one_piece_keeps_only_the_answer():
+    s, task = await over_the_prompt()
+    s.final("Your clue? White.")
+    s.end_speech()
+    assert await asyncio.wait_for(task, 1) == ("White.", "voice")
+
+
+async def test_chatter_from_before_the_prompt_is_still_dropped():
+    s, task = await over_the_prompt(speaking_first=True)
+    s.end_speech()
+    s.final("I think it's Ben")
+    await asyncio.sleep(0.03)
+    assert not task.done()
+    await stop(task)
+
+
+@pytest.mark.parametrize("kind", ["vote", "decision", "confirmation"])
+async def test_speech_over_the_prompt_never_votes_or_confirms(kind):
+    s, task = await over_the_prompt(kind, "Ana, who's the Impostor?")
+    s.final("Ben")
+    s.end_speech()
+    await asyncio.sleep(0.03)
+    assert not task.done()
+    await stop(task)
+
+
+async def test_a_word_too_short_for_voice_activity_still_counts():
+    s = FakeSession()
+    voice = VoiceCall(s, settle=0.01)
+    task = asyncio.create_task(ask(voice.call, "Ana", "clue", "Ana, your clue?"))
+    await opened()
+    s.final("White.")  # speech-to-text heard it; no "speaking" event came
+    assert await asyncio.wait_for(task, 1) == ("White.", "voice")
+
+
+async def test_repeating_the_clue_out_loud_during_the_text_wait_counts():
+    s = FakeSession()
+
+    async def nobody_texts(turn, call):
+        await asyncio.sleep(30)
+        return False
+    voice = VoiceCall(s, text=nobody_texts, settle=0.01)
+    task = asyncio.create_task(voice.call.receive("Ana", "clue", "text"))
+    await opened()
+    s.start_speech()
+    s.final("White.")
+    s.end_speech()
+    assert await asyncio.wait_for(task, 1) == "White."
+
+
+async def test_a_texted_clue_still_ends_the_text_wait():
+    async def settled(turn, call):
+        return False  # imessage.play already recorded it
+    s = FakeSession()
+    voice = VoiceCall(s, text=settled, settle=0.01)
+    assert await asyncio.wait_for(voice.call.receive("Ana", "clue", "text"), 1) is None
+
+
 # ---- sound effects, stage directions and laughs ---------------------------------
 
 
@@ -276,3 +398,24 @@ async def test_a_laugh_written_down_as_a_sound_is_not_an_answer():
     s.final("Sour [music]")
     s.end_speech()
     assert await task == "Sour"
+
+
+async def test_a_stage_direction_does_not_hide_the_prompts_echo():
+    s, task = await over_the_prompt(direct=lambda text: "[playful] " + text)
+    assert s.said == ["[playful] Ana, your clue?"]
+    s.final("Ana, your clue? White.")
+    s.end_speech()
+    assert await asyncio.wait_for(task, 1) == ("White.", "voice")
+
+
+@pytest.mark.parametrize("noise", ["(laughs)", "...", "[music] ."])
+async def test_a_sound_voice_activity_missed_is_not_a_clue(noise):
+    s = FakeSession()
+    voice = VoiceCall(s, settle=0.01)
+    task = asyncio.create_task(ask(voice.call, "Ana", "clue", "Ana, your clue?"))
+    await opened()
+    s.final(noise)
+    await asyncio.sleep(0.03)
+    assert not task.done()
+    s.final("White.")
+    assert await asyncio.wait_for(task, 1) == ("White.", "voice")

@@ -52,13 +52,14 @@ The sections below describe the full game. Quick differs only as shown in the ta
 ## Clue rounds
 
 - Round 1's speaking order is random. Each later round starts one player further along.
-- Each player gives one clue, by voice or by text if audio fails. A player who doesn't answer before the host's timeout is skipped.
+- Each player gives one clue, by voice or by text if audio fails. While the host waits for a text, saying the clue again also counts (CHE-30). A player who doesn't answer before the host's timeout is skipped.
 - Saying your secret word as your clue is allowed. It's a bad move, not a rule break.
 
 ## Mini-round interrogation
 
 - After each clue round, the host asks up to **2** questions. Each roasts the clue, never the person, and goes equally hard on everyone, so a roast means nothing by itself (decision 19).
 - Who gets asked is decided in code, vaguest clue first: a skipped clue, then a clue someone else also gave, then the shortest. Anyone can be asked, the Impostor included, so being questioned means nothing by itself.
+- At least one question is about a clue the host heard, if there is one (CHE-30). So in a quick game, with its single question, a missed clue doesn't use up the questioning.
 - Claude may phrase the questions, but it is never told the words or who the Impostor is. A question that names either word, or doesn't address the right player, or runs past 30 words, is replaced by a ready-made one.
 - The host reacts to the round (`clues_heard`) while Claude writes the questions, and answers the round's last explanation with a `comeback`.
 
