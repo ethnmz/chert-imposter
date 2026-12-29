@@ -28,7 +28,6 @@ from imessage.client import ChertError, ChertMessenger, Inbound
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 3.0
-MAX_QUOTE = 80  # characters of a player's answer quoted in the recap
 
 # A late "ok" must not be taken as a clue.
 _ACKS = {"ok", "okay", "k", "kk", "got it", "gotit", "yes", "yep", "yup", "y", "ready", "done", "👍",
@@ -54,96 +53,22 @@ def word_text(game_number: int, category: str, word: str) -> str:
 
 
 def recap_text(result: Result) -> str:
-    lines = [f"Impostor, game {result.game_number} recap", _headline(result)]
-    lines.append(
-        f"Words: {result.common_word} (everyone else) and {result.odd_word} (the Impostor)."
-    )
-
-    for number in range(1, result.rounds + 1):
-        clues = [
-            f"{c['player']}: {c['text'] if c['text'] else '(no clue)'}"
-            for c in result.clues
-            if c["round"] == number
-        ]
-        if clues:
-            lines.append(f"Round {number} clues: " + ", ".join(clues))
-
-    if result.votes:
-        lines.append("Votes: " + ", ".join(f"{v} → {t}" for v, t in result.votes.items()))
-    if highlight := _highlight(result):
-        lines.append("Highlight: " + highlight)
-
-    lines.append(_scoreboard(result))
-    return "\n".join(lines)
+    """Who won, the Impostor, both words and the scores. The call covers the rest."""
+    return "\n".join((
+        _headline(result),
+        f"Words: {result.common_word} / {result.odd_word} (Impostor)",
+        _scoreboard(result),
+    ))
 
 
 def _headline(result: Result) -> str:
     if result.outcome is Outcome.CREW_WINS:
         return f"The group wins! {result.impostor} was the Impostor and got caught."
     if result.outcome is Outcome.IMPOSTOR_WINS:
-        return f"The Impostor wins! It was {result.impostor}. {_how_they_got_away(result)}"
+        return f"The Impostor wins! It was {result.impostor}."
     if result.outcome is Outcome.IMPOSTOR_LEFT:
         return f"Game over: {result.impostor} was the Impostor and left the call. No points."
     return f"Game over: not enough players left. {result.impostor} was the Impostor. No points."
-
-
-def _how_they_got_away(result: Result) -> str:
-    if not result.votes:
-        return "Nobody voted."
-    if len(result.accused) > 1:
-        return f"The vote was a tie between {_names(result.accused)}."
-    return f"Most votes went to {result.accused[0]}."
-
-
-def _highlight(result: Result) -> str | None:
-    """Up to two moments: how the vote went, then something a player said."""
-    return " ".join(filter(None, (_vote_highlight(result), _clue_highlight(result)))) or None
-
-
-def _vote_highlight(result: Result) -> str | None:
-    if not result.votes:
-        return None
-    right = [voter for voter, target in result.votes.items() if target == result.impostor]
-    if not right:
-        return f"Nobody voted for {result.impostor}."
-    if len(right) == len(result.votes):
-        return f"Everyone who voted picked {result.impostor}."
-    if len(right) == 1:
-        return f"Only {right[0]} saw through {result.impostor}."
-    return f"{len(right)} of {len(result.votes)} votes went to {result.impostor}."
-
-
-def _clue_highlight(result: Result) -> str | None:
-    """Two players with the same clue, else how the Impostor (or anyone) explained theirs."""
-    said: dict[str, tuple[str, list[str]]] = {}  # clue, ignoring case -> (as said, players)
-    for clue in result.clues:
-        if clue["text"]:
-            _, players = said.setdefault(name_key(clue["text"].strip(" .!?")), (clue["text"], []))
-            if clue["player"] not in players:
-                players.append(clue["player"])
-    text, players = max(said.values(), key=lambda item: len(item[1]), default=("", []))
-    if len(players) > 1:
-        return f"{_names(players)} gave the same clue: {_quote(text)}."
-
-    answered = [i for i in result.interrogations if i["answer"]]
-    if not answered:
-        return None
-    pick = next((i for i in answered if i["player"] == result.impostor), answered[0])
-    return f"{pick['player']} explained: {_quote(pick['answer'])}."
-
-
-def _quote(text: str) -> str:
-    """Spoken answers can run long, so keep quotes to about one line of a text."""
-    text = " ".join(text.split()).rstrip(".")
-    if len(text) > MAX_QUOTE:
-        text = text[:MAX_QUOTE].rsplit(" ", 1)[0] + "…"
-    return f"“{text}”"
-
-
-def _names(names: list[str]) -> str:
-    if len(names) < 2:
-        return "".join(names)
-    return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _scoreboard(result: Result) -> str:

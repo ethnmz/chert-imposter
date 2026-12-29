@@ -21,8 +21,9 @@ class Turn:
 
 
 class TurnCall:
-    def __init__(self, say, listen):
+    def __init__(self, say, listen, effect=None):
         self.say = say
+        self.effect = effect  # plays a sound effect by name, if the transport can
         self._listen = listen
         self._serial = 0
         self._pending = None

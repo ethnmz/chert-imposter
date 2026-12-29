@@ -51,9 +51,10 @@ def test_names_are_joined_for_speech():
     assert script._join(["Ana", "Ben", "Cy"], "or") == "Ana, Ben or Cy"
 
 
-def test_round_start_names_the_order_and_first_speaker():
-    assert script.round_start(1, ["Cy", "Ana"]).endswith("The order is Cy and Ana. Cy, you're first.")
-    assert script.round_start(2, ["Ana", "Cy"]).startswith("Round 2.")
+def test_only_round_one_reads_the_order_and_neither_names_the_first_speaker_twice():
+    assert script.round_start(1, ["Cy", "Ana"]).endswith("The order is Cy and Ana.")
+    later = script.round_start(2, ["Ana", "Cy"])
+    assert later.startswith("Round 2.") and "Ana" not in later
 
 
 def test_no_line_without_a_game_gives_away_a_word():
@@ -91,8 +92,8 @@ def test_questions_without_claude_use_the_fallback():
     game = after_clues({"Ana": "chewy", "Ben": None, "Cy": "red", "Di": "sweet tooth"})
     questions = script.interrogation_questions(game)
     assert questions == [
-        {"player": "Ben", "question": "Ben, we didn't get a clue from you. Want to give us one word now?"},
-        {"player": "Cy", "question": 'Cy, you said "red". What made you think of that?'},
+        {"player": "Ben", "question": "Ben, your clue was silence. Want to try an actual word?"},
+        {"player": "Cy", "question": 'Cy, of all the words you know, you picked "red". Care to explain?'},
     ]
 
 
@@ -118,15 +119,40 @@ def test_unsafe_or_misaddressed_claude_questions_fall_back():
     targets = script.interrogation_targets(game)
     drafts = [f"{targets[0]['player']}, is it Swedish  fish?", "Somebody else, why?"]
     questions = script.interrogation_questions(game, FakeClaude(_Questions(questions=drafts)))
-    assert [q["question"] for q in questions] == [script.fallback_question(c) for c in targets]
+    assert [q["question"] for q in questions] == [script.fallback_question(c, i) for i, c in enumerate(targets)]
 
 
 def test_api_failure_and_short_answers_fall_back():
     game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
-    fallback = [script.fallback_question(c) for c in script.interrogation_targets(game)]
+    fallback = [script.fallback_question(c, i) for i, c in enumerate(script.interrogation_targets(game))]
     assert [q["question"] for q in script.interrogation_questions(game, FakeClaude(api_down()))] == fallback
     short = FakeClaude(_Questions(questions=[]))
     assert [q["question"] for q in script.interrogation_questions(game, short)] == fallback
+
+
+def test_a_rambling_claude_question_falls_back():
+    game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
+    targets = script.interrogation_targets(game)
+    drafts = [f"{c['player']}, " + "why " * script.MAX_QUESTION_WORDS + "?" for c in targets]
+    questions = script.interrogation_questions(game, FakeClaude(_Questions(questions=drafts)))
+    assert [q["question"] for q in questions] == [script.fallback_question(c, i) for i, c in enumerate(targets)]
+
+
+def test_a_full_game_never_repeats_a_ready_made_roast():
+    asked = [script.fallback_question({"player": "Ana", "text": "red", "round": r}, i)
+             for r in (1, 2, 3) for i in (0, 1)]
+    assert len(set(asked)) == 6
+    assert all(q.startswith("Ana, ") and '"red"' in q and q.endswith("?") for q in asked)
+    assert len({script.clues_heard(r) for r in (1, 2, 3)}) == 3
+    assert len({script.comeback(r) for r in (1, 2, 3)}) == 3
+
+
+def test_claude_is_told_to_roast_the_clue_but_never_the_person_or_a_suspect():
+    game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
+    claude = FakeClaude(_Questions(questions=[]))
+    script.interrogation_questions(game, claude)
+    for rule in ("roast", "never the person", "Don't accuse", "Never flirty", "20 words"):
+        assert rule in claude.prompt
 
 
 # ---- reveal ----------------------------------------------------------------

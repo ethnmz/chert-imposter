@@ -123,6 +123,13 @@ async def ask_count(call, low, high, tries=3):
     return None
 
 
+async def effect(call, name):
+    """Play a sound effect (`facetime.sounds`) if this call can. Rehearsals can't."""
+    play_effect = getattr(call, "effect", None)
+    if play_effect is not None:
+        await play_effect(name)
+
+
 def spoken_list(names):
     return script._join(list(names))
 
@@ -138,11 +145,19 @@ async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
     from game import MAX_PLAYERS, MIN_PLAYERS
 
     await call.say(script.text_your_name())
-    waited, reminded = 0.0, False
+    waited, reminded, greeted = 0.0, False, 0
     joined, last_join = 0, 0.0
+
+    async def greet():
+        nonlocal greeted
+        while greeted < len(game.players):  # one pop per player, also the last one in
+            greeted += 1
+            await effect(call, "join")
+
     while waited < CHECKIN_SECONDS and len(game.players) < MAX_PLAYERS:
         if len(game.players) != joined:
             joined, last_join = len(game.players), waited
+            await greet()
         if joined >= MIN_PLAYERS:
             if waited >= CHECKIN_MIN and waited - last_join >= CHECKIN_QUIET:
                 break
@@ -151,6 +166,7 @@ async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
             await call.say(script.still_waiting(list(game.players)))
         await sleep(poll)
         waited += poll
+    await greet()  # anyone who joined in the last moment
     if len(game.players) < MIN_PLAYERS:
         await call.say(script.too_few_checked_in(len(game.players), MIN_PLAYERS))
         return False
@@ -254,6 +270,7 @@ async def discuss(game: "Game", call: Call, act, sleep=asyncio.sleep, text_votes
     seconds = game.format.discussion_seconds
     warn = min(10, seconds)
     await call.say(script.discussion_start(seconds))
+    await effect(call, "go")
     called = await vote_called(game, call, seconds - warn, sleep)
     if not called:
         await call.say(script.discussion_warning(warn))
@@ -271,8 +288,11 @@ async def collect_text_votes(game: "Game", call: Call, sleep=asyncio.sleep, poll
     from game import Phase
 
     await call.say(script.vote_by_text())
-    waited, reminded = 0.0, False
+    waited, reminded, heard = 0.0, False, len(game.votes)
     while game.phase == Phase.VOTING and waited < VOTE_SECONDS:
+        if len(game.votes) > heard:  # one pop per vote; the last one gets "votes_done"
+            heard += 1
+            await effect(call, "clue_in")
         if not reminded and waited >= VOTE_REMINDER:
             reminded = True
             missing = [p for p in game.players if p not in game.votes]
@@ -286,7 +306,9 @@ async def collect_text_decisions(game: "Game", call: Call, sleep=asyncio.sleep, 
     so nobody hears the others' answers first and the host doesn't go round the call.
 
     Returns when the last answer is in (the game then decides by itself) or after
-    DECISION_SECONDS. The caller closes the decision: missing answers don't count.
+    DECISION_SECONDS. It never stops early on a clear majority: a late VOTE would then
+    end the discussion, and a late ROUND could be taken as a clue (CHE-41).
+    The caller closes the decision: missing answers don't count.
     """
     from game import Phase
 
@@ -308,7 +330,7 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
     reads the scores and before the 10 s winner card, so a call cut off by
     Chert's 5-minute limit still gets it.
     """
-    from game import Choice, GameError, Phase
+    from game import Choice, GameError, Outcome, Phase
 
     act = act or direct(game)
     questions = questions or plain_questions(game)
@@ -327,9 +349,10 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
     while game.phase in (Phase.CLUES, Phase.INTERROGATION, Phase.DECISION):
         if game.phase == Phase.CLUES:
             if game.turn == 0:  # resumed mid-round: skip the intro, ask whoever is next
+                await effect(call, "round")
                 await call.say(script.round_start(game.round, list(game.order)))
             while game.phase == Phase.CLUES:
-                player = game.current_speaker
+                player, number = game.current_speaker, game.round
                 clue, source = await ask(call, player, "clue", script.your_turn(player), True)
 
                 def take(g, player=player, clue=clue, source=source):
@@ -342,22 +365,39 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                     return True
                 if await act(take):
                     await call.say(script.clue_skipped(player))
+                elif any(c["player"] == player and c["round"] == number and c["text"]
+                         for c in game.clues):  # said or texted
+                    await effect(call, "clue_in")
         if game.phase == Phase.INTERROGATION:
-            answered = {i["player"] for i in game.interrogations if i["round"] == game.round}
-            for item in await questions(game):
+            # Claude writes the questions while the host reacts, so nobody waits in
+            # silence (CHE-41).
+            drafting = asyncio.ensure_future(questions(game))
+            try:
+                await call.say(script.clues_heard(game.round))
+                asked = await drafting
+            finally:
+                drafting.cancel()
+            before = {i["player"] for i in game.interrogations if i["round"] == game.round}
+            answered = False
+            for item in asked:
                 target, question = item["player"], item["question"]
                 if game.phase != Phase.INTERROGATION:
                     break
-                if target not in game.players or target in answered:
+                if target not in game.players or target in before:
                     continue  # dropped while waiting, or answered before a restart
+                await effect(call, "question")
                 answer, _ = await ask(call, target, "explanation", question)
+                answered = bool(answer)
                 if answer:
                     await act(when(Phase.INTERROGATION, player=target)(
                         lambda g, p=target, q=question, a=answer: g.record_interrogation(p, q, a)))
+            if answered and game.phase == Phase.INTERROGATION:
+                await call.say(script.comeback(game.round))
             await act(when(Phase.INTERROGATION)(lambda g: g.end_interrogation()))
             if game.phase == Phase.DISCUSSION:  # round cap: nobody is asked "round or guess?"
                 await call.say(script.last_round_done(game.format.max_rounds))
         if game.phase == Phase.DECISION:
+            await effect(call, "decide")
             if text_votes:
                 await collect_text_decisions(game, call, sleep)
             else:
@@ -381,6 +421,9 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
 
     telling = None
     if game.phase == Phase.VOTING:
+        # Claude needs 6 to 8 s for the story and it doesn't use the votes, so it is
+        # written while players vote (CHE-41).
+        telling = asyncio.ensure_future(story(story_so_far(game)))
         if text_votes:
             await collect_text_votes(game, call, sleep)
         for player in [p for p in game.order if p in game.players and not text_votes]:
@@ -406,23 +449,39 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                     prompt = script.vote_unclear(player, others)
         await act(when(Phase.VOTING)(lambda g: g.close_voting()))
         if game.phase == Phase.REVEAL:
-            # CHE-26: Claude writes the story while the host says "votes are in".
-            telling = asyncio.ensure_future(story(game.result))
+            await effect(call, "votes_done")
             await call.say(script.votes_in())
 
     if game.phase != Phase.REVEAL:
         raise ValueError("Expected confirmed words or a resumed game")
     result = game.result
-    told = await (telling if telling is not None else story(result))
+    if result.outcome in (Outcome.IMPOSTOR_LEFT, Outcome.NOT_ENOUGH_PLAYERS):
+        told = ""  # a game that stopped gets no story, even one written during the vote
+        if telling is not None:
+            telling.cancel()
+    else:
+        told = await (telling if telling is not None else story(result))
     if told:
         await call.say(told)
     if who := script.votes_reveal(result):
         await call.say(who)
-    await call.say(script.reveal_facts(result))
+    parts = script.reveal_parts(result)
+    if parts is None:  # someone left and the game stopped: no show
+        await call.say(script.reveal_facts(result))
+    else:
+        start, name, rest = parts
+        await call.say(start)
+        await effect(call, "drumroll")
+        await call.say(name)
+        await effect(call, "reveal")
+        await call.say(rest)
     # The recap names the Impostor, so it goes out only after the spoken reveal,
     # but it is sent while the host reads the scores rather than after.
     sending = asyncio.ensure_future(recap()) if recap is not None else None
     try:
+        if parts is not None:
+            await effect(call, "crew_wins" if result.outcome is Outcome.CREW_WINS else "imp_wins")
+            await effect(call, "scores")
         await call.say(script.scoreboard(result.scores))
     finally:
         if sending is not None:
@@ -430,6 +489,15 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
     if room is not None:
         await show_card(room, result)
     return result
+
+
+def story_so_far(game):
+    """The result this game would have if voting closed now, from a copy, for the story."""
+    from game import Game
+
+    copy = Game.from_dict(game.to_dict())
+    copy.close_voting()
+    return copy.result
 
 
 async def show_card(room, result):
@@ -514,6 +582,7 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
             if not game.format.play_again or not another_fits():  # it would be cut off
                 await act(lambda g: g.end_session() if g.phase != Phase.ENDED else None)
                 await call.say(script.call_back(recap is not None))
+                await effect(call, "bye")
                 return result
             again, _ = await ask(call, None, "again", script.play_again_prompt())
         except asyncio.CancelledError:  # everyone hung up: nobody is watching the card
@@ -529,4 +598,5 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
     await act(lambda g: g.end_session() if g.phase != Phase.ENDED else None)
     await call.say(script.goodbye() if recap is not None
                    else "That's a wrap! Thanks for playing, I'm heading out.")
+    await effect(call, "bye")
     return result
