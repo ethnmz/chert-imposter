@@ -485,3 +485,114 @@ def test_names_reach_livekits_gateway_when_it_does_the_listening(monkeypatch):
     state.add_player("Ana")
     host_agent.hint_names(Gateway(), state, host_agent_direct(state))
     assert seen == [{"keyterm": ["Ana"]}]
+
+
+# ---- leaving the call when the session is over (CHE-34) ----------------------
+
+
+class FakeJob:
+    """A JobContext that records what happens, and shuts down in LiveKit's order."""
+    def __init__(self, events):
+        self.events, self.callbacks, self.room = events, [], FakeRoom()
+
+    async def connect(self, **_options):
+        pass
+
+    def add_shutdown_callback(self, callback):
+        self.callbacks.append(callback)
+
+    def shutdown(self, reason=""):
+        self.events.append("shutdown")
+
+    async def delete_room(self):
+        self.events.append("room deleted")
+
+    async def finish(self):
+        """What LiveKit does once the job is told to stop, or crashed."""
+        self.events.append("host left the room")
+        await asyncio.gather(*(callback() for callback in self.callbacks))
+
+
+class FakeAgentSession(FakeVoiceSession):
+    def __init__(self, **_models):
+        super().__init__()
+
+    async def start(self, **_options):
+        pass
+
+
+@pytest.fixture
+def a_call(monkeypatch):
+    """`a_call(session)` is a job whose whole call is `session()`."""
+    from types import SimpleNamespace
+
+    for name in ("PLAYERS_FILE", "GAME_STORE", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(host_agent, "host_stt", lambda: None)
+    monkeypatch.setattr(host_agent, "host_tts", lambda: None)
+    monkeypatch.setattr(host_agent, "AgentSession", FakeAgentSession)
+    monkeypatch.setattr(host_agent, "observe", lambda *_: AsyncMock())
+    monkeypatch.setattr(host_agent, "wait_for_bridge",
+                        AsyncMock(return_value=SimpleNamespace(identity="chert-bridge-1")))
+    monkeypatch.setattr(host_agent.visualizer, "start", AsyncMock(return_value=None))
+
+    def ready_at_once(_room, greet):
+        greet()
+        return lambda: None
+    monkeypatch.setattr(host_agent, "greet_on_bridge_ready", ready_at_once)
+
+    def job(session):
+        events = []
+
+        async def play(*_args, **_options):
+            return await session(events)
+        monkeypatch.setattr(host_agent, "host_session", play)
+        return FakeJob(events)
+    return job
+
+
+async def test_the_host_closes_the_room_only_after_the_last_goodbye(a_call):
+    async def two_games(events):
+        events += ["game 1", "play again", "game 2", "goodbye"]
+
+    job = a_call(two_games)
+    await host_agent.run_call(job)
+    assert "room deleted" not in job.events  # not while the host may still be heard
+    await job.finish()
+    assert job.events == ["game 1", "play again", "game 2", "goodbye",
+                          "shutdown", "host left the room", "room deleted"]
+
+
+async def test_a_crashed_game_still_closes_the_room(a_call):
+    async def crash(_events):
+        raise ValueError("broken game")
+
+    job = a_call(crash)
+    with pytest.raises(ValueError):
+        await host_agent.run_call(job)
+    await job.finish()
+    assert job.events.count("room deleted") == 1
+
+
+async def test_a_waiting_room_without_a_caller_is_left_to_chert(a_call, monkeypatch):
+    job = a_call(AsyncMock())
+    monkeypatch.setattr(host_agent, "wait_for_bridge",
+                        AsyncMock(side_effect=host_agent.RoomClosed))
+    await host_agent.entrypoint(job)
+    await job.finish()
+    assert "room deleted" not in job.events
+
+
+@pytest.mark.parametrize("problem", ["error", "hangs"])
+async def test_a_room_that_cannot_be_closed_does_not_break_the_shutdown(
+        problem, monkeypatch, caplog):
+    monkeypatch.setattr(host_agent, "CLOSE_ROOM_SECONDS", 0.01)
+
+    class Job:
+        async def delete_room(self):
+            if problem == "error":
+                raise RuntimeError("no connection")
+            await asyncio.sleep(3600)
+
+    await host_agent.close_room(Job())
+    assert "could not close the room" in caplog.text

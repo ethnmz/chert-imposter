@@ -36,6 +36,7 @@ else.
 | Fewer than 3 players left | The game ends with no points (`not_enough_players`). | game | Done |
 | Player drops and rejoins mid-game | They come back as a waiting player for the next game. Their old clues stay under their name. | game | Done |
 | Everyone leaves the call | Host calls `end_session` and leaves. | host | Host |
+| The game ends, or the host crashes | After the goodbye the host closes the LiveKit room, so the Chert line leaves the FaceTime call too. The group stays on. | host | Done (CHE-34) |
 | Play again with too few players | `start_game` raises and nothing changes. Host asks for more players. | game, host | Done |
 
 ## Secret words

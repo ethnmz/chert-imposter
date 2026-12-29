@@ -72,6 +72,7 @@ STABILITY, SIMILARITY = 0.5, 0.75
 # minutes since Dec 27, so the full game fits (CHE-32).
 GAME_FORMAT = os.environ.get("GAME_FORMAT") or "full"
 CALL_LIMIT = float(os.environ.get("CALL_LIMIT") or 900)
+CLOSE_ROOM_SECONDS = 5.0  # LiveKit kills a job whose shutdown takes 10 s
 
 server = AgentServer()
 
@@ -275,6 +276,21 @@ async def until_closed(voice_session, work, room=None):
             emitter.off(event, ended)
 
 
+async def close_room(ctx) -> None:
+    """Delete the call's room, so Chert's side leaves the FaceTime call too (CHE-34).
+
+    Shutting the job down only takes the host out of the room. Chert's bridge
+    stays in it, and the line stays on the call with nobody behind it. LiveKit
+    runs this last, after the host has finished speaking. A room that is
+    already gone (the caller hung up) is fine.
+    """
+    log.info("closing the room so the host leaves the call")
+    try:
+        await asyncio.wait_for(ctx.delete_room(), CLOSE_ROOM_SECONDS)
+    except Exception:
+        log.warning("could not close the room; the host may still be on the call", exc_info=True)
+
+
 def host_tts():
     """The host's text-to-speech: ElevenLabs by default, Cartesia with HOST_VOICE=cartesia."""
     if os.environ.get("HOST_VOICE", "elevenlabs").lower() == "cartesia":
@@ -325,6 +341,13 @@ async def run_call(ctx: JobContext) -> None:
             delete_room_on_close=False,
         ),
     )
+
+    async def leave_call() -> None:
+        await close_room(ctx)
+
+    # Only now that a caller is here: a waiting room is Chert's to recycle. Runs
+    # however the job ends, so a crashed game doesn't leave the line on the call.
+    ctx.add_shutdown_callback(leave_call)
 
     ready = asyncio.Event()
     stop_waiting = greet_on_bridge_ready(ctx.room, ready.set)
