@@ -76,3 +76,21 @@ time. bridge_to_speaking_ms measures observed ready to first SDK speaking
 state. Pre-existing readiness can understate it. turn_gap_ms measures
 user speech end to the next agent speaking state. Neither measures phone
 playout or guarantees that a response matched the speaker.
+
+## Who is on the call (CHE-22)
+
+Chert says its participant feed (LiveKit data, topic `chert.participants`)
+should be on for our line. Whether it covers calls the host is added to is
+unconfirmed. The host only logs it for now; the game doesn't use it.
+
+On a group call, one person hangs up on purpose after giving a clue, waits
+about 20 seconds, then rejoins. Note both times. Afterwards share only the
+lines containing `participant_feed`. They hold counts and field names, never
+names, numbers or speech.
+
+* `participant_feed_total` with all zeros: nothing arrived.
+* `joined` and `left`: did the count change at the hang-up and the rejoin?
+* `unclear` above 0: the fields that say who left aren't the ones we guessed.
+  Check `person_fields` and fix `facetime/participants.py`.
+* `handles_with_4_digits`: how many people could be matched to a player.
+* `delay_ms` compares Chert's clock with ours, so treat it as rough.
