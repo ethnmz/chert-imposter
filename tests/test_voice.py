@@ -332,6 +332,49 @@ async def test_a_texted_clue_still_ends_the_text_wait():
     assert await asyncio.wait_for(voice.call.receive("Ana", "clue", "text"), 1) is None
 
 
+async def test_a_short_clue_after_the_prompts_echo_still_counts():
+    s, task = await over_the_prompt()
+    s.final("your clue?")
+    s.end_speech()
+    await asyncio.sleep(0.03)
+    s.final("White.")  # too short for voice activity
+    assert await asyncio.wait_for(task, 1) == ("White.", "voice")
+
+
+PLAN = 'Ana, "sweet". Did you panic, or was that the plan?'
+
+
+async def test_an_answer_in_the_questions_last_words_is_not_an_echo():
+    s = FakeSession()
+    voice = VoiceCall(s, settle=0.01)
+    task = asyncio.create_task(ask(voice.call, "Ana", "explanation", PLAN))
+    await opened()
+    s.start_speech()
+    s.final("The plan.")
+    s.end_speech()
+    assert await asyncio.wait_for(task, 1) == ("The plan.", "voice")
+
+
+async def test_a_questions_echo_that_began_over_it_is_still_dropped():
+    s, task = await over_the_prompt("explanation", PLAN)
+    s.final("the plan?")
+    s.end_speech()
+    await asyncio.sleep(0.03)
+    assert not task.done()
+    await stop(task)
+
+
+async def test_a_rehearsal_listens_when_it_says_say_it_again():
+    s = FakeSession()
+    voice = VoiceCall(s, settle=0.01)  # no texting
+    task = asyncio.create_task(voice.call.receive("Ana", "clue", "text"))
+    await opened()
+    s.start_speech()
+    s.final("White.")
+    s.end_speech()
+    assert await asyncio.wait_for(task, 1) == "White."
+
+
 # ---- sound effects, stage directions and laughs ---------------------------------
 
 

@@ -132,10 +132,10 @@ class VoiceCall:
     async def _listen(self, turn: Turn) -> bool:
         if turn.source == "text":
             self._open = None
-            if self._text is None:
-                return False
             if turn.kind in OPEN_ANSWERS:
                 self._open_voice(turn)  # they may just say it again
+            if self._text is None:  # a rehearsal: voice is the only way to answer
+                return turn.kind in OPEN_ANSWERS
             return await self._text(turn, self.call)
         self._open_voice(turn)
         return True
@@ -224,8 +224,13 @@ class VoiceCall:
         self._flush = asyncio.get_running_loop().call_later(self._settle, self._submit)
 
     def _submit(self) -> None:
-        turn, text = self._speech, without_echo(" ".join(self._parts), self._echo)
+        turn, echo, said = self._speech, self._echo, " ".join(self._parts)
+        text = without_echo(said, echo)
+        if not text and turn is not None and turn.kind == "explanation" and not self._over_prompt:
+            text = said  # "...was that the plan?" "The plan.": an answer, not an echo
         self._reset()
+        if not text:  # only the prompt's echo: the turn is still waiting, as it was
+            self._echo, self._quiet = echo, True
         if turn is not None and text:
             # Directed turn: the addressed player is the speaker (None for names).
             self.call.submit(turn, turn.player, text)
