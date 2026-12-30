@@ -345,74 +345,76 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
             return guarded
         return wrap
 
-    while game.phase == Phase.CLUES:
-        if game.turn == 0:  # resumed mid-round: skip the intro, ask whoever is next
-            await effect(call, "round")
-            await call.say(script.round_start(game.round, list(game.order)))
-        while game.phase == Phase.CLUES:
-            player, number = game.current_speaker, game.round
-            clue, source = await ask(call, player, "clue", script.your_turn(player), True)
+    # A saved game can resume in any of these (CHE-33): pick up where it was.
+    while game.phase in (Phase.CLUES, Phase.INTERROGATION, Phase.DECISION):
+        if game.phase == Phase.CLUES:
+            if game.turn == 0:  # resumed mid-round: skip the intro, ask whoever is next
+                await effect(call, "round")
+                await call.say(script.round_start(game.round, list(game.order)))
+            while game.phase == Phase.CLUES:
+                player, number = game.current_speaker, game.round
+                clue, source = await ask(call, player, "clue", script.your_turn(player), True)
 
-            def take(g, player=player, clue=clue, source=source):
-                if g.phase != Phase.CLUES or g.current_speaker != player:
-                    return False
-                if clue:
-                    g.record_clue(player, clue, source=source)
-                    return False
-                g.skip_clue(player)
-                return True
-            if await act(take):
-                await call.say(script.clue_skipped(player))
-            elif any(c["player"] == player and c["round"] == number and c["text"]
-                     for c in game.clues):  # said or texted
-                await effect(call, "clue_in")
-        if game.phase != Phase.INTERROGATION:
-            break
-        # Claude writes the questions while the host reacts, so nobody waits in silence (CHE-41).
-        drafting = asyncio.ensure_future(questions(game))
-        try:
-            await call.say(script.clues_heard(game.round))
-            asked = await drafting
-        finally:
-            drafting.cancel()
-        answered = False
-        for item in asked:
-            target, question = item["player"], item["question"]
-            if game.phase != Phase.INTERROGATION:
-                break
-            if target not in game.players:
-                continue  # dropped while waiting: skip to the next question
-            await effect(call, "question")
-            answer, _ = await ask(call, target, "explanation", question)
-            answered = bool(answer)
-            if answer:
-                await act(when(Phase.INTERROGATION, player=target)(
-                    lambda g, p=target, q=question, a=answer: g.record_interrogation(p, q, a)))
-        if answered and game.phase == Phase.INTERROGATION:
-            await call.say(script.comeback(game.round))
-        await act(when(Phase.INTERROGATION)(lambda g: g.end_interrogation()))
-        if game.phase == Phase.DISCUSSION:  # round cap: nobody is asked "round or guess?"
-            await call.say(script.last_round_done(game.format.max_rounds))
-        if game.phase != Phase.DECISION:
-            break
-        await effect(call, "decide")
-        if text_votes:
-            await collect_text_decisions(game, call, sleep)
-        else:
-            await call.say(script.decision_prompt())
-        choice = {"continue": Choice.CONTINUE, "vote": Choice.VOTE}
-        for player in [p for p in game.players if not text_votes]:
-            if game.phase != Phase.DECISION:
-                break
-            if player in game.decisions:
-                continue  # already answered by text
-            answer, _ = await ask(call, player, "decision", f"{player}, round or guess?")
-            key = decision(answer)
-            if key in choice:
-                await act(when(Phase.DECISION, player=player)(
-                    lambda g, p=player, c=choice[key]: g.record_decision(p, c)))
-        await act(when(Phase.DECISION)(lambda g: g.close_decision()))
-        await call.say(script.decision_result(game.phase == Phase.CLUES))
+                def take(g, player=player, clue=clue, source=source):
+                    if g.phase != Phase.CLUES or g.current_speaker != player:
+                        return False
+                    if clue:
+                        g.record_clue(player, clue, source=source)
+                        return False
+                    g.skip_clue(player)
+                    return True
+                if await act(take):
+                    await call.say(script.clue_skipped(player))
+                elif any(c["player"] == player and c["round"] == number and c["text"]
+                         for c in game.clues):  # said or texted
+                    await effect(call, "clue_in")
+        if game.phase == Phase.INTERROGATION:
+            # Claude writes the questions while the host reacts, so nobody waits in
+            # silence (CHE-41).
+            drafting = asyncio.ensure_future(questions(game))
+            try:
+                await call.say(script.clues_heard(game.round))
+                asked = await drafting
+            finally:
+                drafting.cancel()
+            before = {i["player"] for i in game.interrogations if i["round"] == game.round}
+            answered = False
+            for item in asked:
+                target, question = item["player"], item["question"]
+                if game.phase != Phase.INTERROGATION:
+                    break
+                if target not in game.players or target in before:
+                    continue  # dropped while waiting, or answered before a restart
+                await effect(call, "question")
+                answer, _ = await ask(call, target, "explanation", question)
+                answered = bool(answer)
+                if answer:
+                    await act(when(Phase.INTERROGATION, player=target)(
+                        lambda g, p=target, q=question, a=answer: g.record_interrogation(p, q, a)))
+            if answered and game.phase == Phase.INTERROGATION:
+                await call.say(script.comeback(game.round))
+            await act(when(Phase.INTERROGATION)(lambda g: g.end_interrogation()))
+            if game.phase == Phase.DISCUSSION:  # round cap: nobody is asked "round or guess?"
+                await call.say(script.last_round_done(game.format.max_rounds))
+        if game.phase == Phase.DECISION:
+            await effect(call, "decide")
+            if text_votes:
+                await collect_text_decisions(game, call, sleep)
+            else:
+                await call.say(script.decision_prompt())
+            choice = {"continue": Choice.CONTINUE, "vote": Choice.VOTE}
+            for player in [p for p in game.players if not text_votes]:
+                if game.phase != Phase.DECISION:
+                    break
+                if player in game.decisions:
+                    continue  # already answered by text
+                answer, _ = await ask(call, player, "decision", f"{player}, round or guess?")
+                key = decision(answer)
+                if key in choice:
+                    await act(when(Phase.DECISION, player=player)(
+                        lambda g, p=player, c=choice[key]: g.record_decision(p, c)))
+            await act(when(Phase.DECISION)(lambda g: g.close_decision()))
+            await call.say(script.decision_result(game.phase == Phase.CLUES))
 
     if game.phase == Phase.DISCUSSION:
         await discuss(game, call, act, sleep, text_votes)
