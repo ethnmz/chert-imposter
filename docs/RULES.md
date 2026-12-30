@@ -184,3 +184,8 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 ## Changed Dec 30 (Ethan): "um" isn't a clue (CHE-46)
 
 26. **Thinking sounds are dropped from spoken clues and explanations.** Before, "Um..." and a short pause ended a player's turn with "Um" as their clue. Now "um", "uh", "er" and "hmm" are removed wherever they come up, as are "like," and "so," at the start (`game.script.without_fillers`). If nothing else was said, the host keeps listening until the usual time runs out. Texted clues are saved as typed. Votes and yes/no answers are unchanged.
+
+## Changed Dec 30 (Ethan): the round's clues on screen (CHE-53)
+
+- **After each round the tile lists every player's clue** for 5 seconds, next to their name. With more than four players they come in two cards, 3 seconds each. Only clues already given are shown, and a player's turn or the countdown takes over at once.
+- **The host reacts to each clue** with one of three looks, always in the same order, whoever is speaking. No look depends on who the Impostor is.
