@@ -1214,11 +1214,11 @@ async def test_the_host_talks_while_the_questions_are_written_and_answers_back_o
     call.receive.side_effect = script(state)
     await play(state, call, questions, AsyncMock())
 
-    reaction = events.index(game.script.clues_heard(1))
+    reaction = events.index(game.script.clues_heard(1, game.script.variety(state.pair)))
     assert events[reaction - 1] == "drafting" or events[reaction + 1] == "drafting"
     assert reaction < events.index("drafted") < events.index(f"{order[0]}, why?")
-    assert events.count(game.script.comeback(1)) == 1
-    assert events.index(game.script.comeback(1)) > events.index(f"{order[1]}, why?")
+    assert events.count(game.script.comeback(1, game.script.variety(state.pair))) == 1
+    assert events.index(game.script.comeback(1, game.script.variety(state.pair))) > events.index(f"{order[1]}, why?")
 
 
 @needs_game
@@ -1236,7 +1236,7 @@ async def test_no_comeback_for_a_player_the_host_did_not_hear():
     call.receive.side_effect = receive
     ask_first = AsyncMock(side_effect=lambda g: [{"player": g.order[0], "question": "Why?"}])
     await play(state, call, ask_first, AsyncMock())
-    assert game.script.comeback(1) not in [c.args[0] for c in call.say.await_args_list]
+    assert game.script.comeback(1, game.script.variety(state.pair)) not in [c.args[0] for c in call.say.await_args_list]
 
 
 @needs_game

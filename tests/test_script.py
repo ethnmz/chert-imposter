@@ -94,8 +94,8 @@ def test_questions_without_claude_use_the_fallback():
     game = after_clues({"Ana": "chewy", "Ben": None, "Cy": "red", "Di": "sweet tooth"})
     questions = script.interrogation_questions(game)
     assert questions == [
-        {"player": "Ben", "question": "Ben, your clue was silence. Want to try an actual word?"},
-        {"player": "Cy", "question": 'Cy, of all the words you know, you picked "red". Care to explain?'},
+        {"player": "Ben", "question": "Ben, that was a lovely pause. Got a clue to go with it?"},
+        {"player": "Cy", "question": 'Cy, "red" is doing a lot of nothing for me. What\'s the connection?'},
     ]
 
 
@@ -121,12 +121,12 @@ def test_unsafe_or_misaddressed_claude_questions_fall_back():
     targets = script.interrogation_targets(game)
     drafts = [f"{targets[0]['player']}, is it Swedish  fish?", "Somebody else, why?"]
     questions = script.interrogation_questions(game, FakeClaude(_Questions(questions=drafts)))
-    assert [q["question"] for q in questions] == [script.fallback_question(c, i) for i, c in enumerate(targets)]
+    assert [q["question"] for q in questions] == [script.fallback_question(c, i, script.variety(PAIR)) for i, c in enumerate(targets)]
 
 
 def test_api_failure_and_short_answers_fall_back():
     game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
-    fallback = [script.fallback_question(c, i) for i, c in enumerate(script.interrogation_targets(game))]
+    fallback = [script.fallback_question(c, i, script.variety(PAIR)) for i, c in enumerate(script.interrogation_targets(game))]
     assert [q["question"] for q in script.interrogation_questions(game, FakeClaude(api_down()))] == fallback
     short = FakeClaude(_Questions(questions=[]))
     assert [q["question"] for q in script.interrogation_questions(game, short)] == fallback
@@ -137,16 +137,33 @@ def test_a_rambling_claude_question_falls_back():
     targets = script.interrogation_targets(game)
     drafts = [f"{c['player']}, " + "why " * script.MAX_QUESTION_WORDS + "?" for c in targets]
     questions = script.interrogation_questions(game, FakeClaude(_Questions(questions=drafts)))
-    assert [q["question"] for q in questions] == [script.fallback_question(c, i) for i, c in enumerate(targets)]
+    assert [q["question"] for q in questions] == [script.fallback_question(c, i, script.variety(PAIR)) for i, c in enumerate(targets)]
 
 
-def test_a_full_game_never_repeats_a_ready_made_roast():
-    asked = [script.fallback_question({"player": "Ana", "text": "red", "round": r}, i)
+@pytest.mark.parametrize("start", range(18))
+def test_a_full_game_never_repeats_a_ready_made_roast(start):
+    asked = [script.fallback_question({"player": "Ana", "text": "red", "round": r}, i, start)
              for r in (1, 2, 3) for i in (0, 1)]
+    silent = [script.fallback_question({"player": "Ana", "text": None, "round": r}, i, start)
+              for r in (1, 2, 3) for i in (0, 1)]
+    assert len(set(silent)) == 6 and all(q.startswith("Ana, ") and q.endswith("?") for q in silent)
     assert len(set(asked)) == 6
     assert all(q.startswith("Ana, ") and '"red"' in q and q.endswith("?") for q in asked)
-    assert len({script.clues_heard(r) for r in (1, 2, 3)}) == 3
-    assert len({script.comeback(r) for r in (1, 2, 3)}) == 3
+    assert len({script.clues_heard(r, start) for r in (1, 2, 3)}) == 3
+    assert len({script.comeback(r, start) for r in (1, 2, 3)}) == 3
+
+
+def test_ready_made_lines_change_between_games_but_not_after_a_restart():
+    """With Claude off these are all the host has, and every call is its own game 1."""
+    from game.words import WORD_BANK
+
+    clue = {"player": "Ana", "text": "red", "round": 1}
+    openers = {script.fallback_question(clue, 0, script.variety(p)) for p in WORD_BANK}
+    assert len(openers) >= 12
+    pair = WORD_BANK[0]
+    swapped = WordPair(pair.category, pair.odd, pair.common)
+    assert script.variety(pair) == script.variety(swapped)  # nothing about who has which word
+    assert script.variety(None) == 0
 
 
 def test_claude_is_told_to_roast_the_clue_but_never_the_person_or_a_suspect():

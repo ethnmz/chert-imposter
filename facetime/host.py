@@ -380,7 +380,7 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
             # silence (CHE-41).
             drafting = asyncio.ensure_future(questions(game))
             try:
-                await call.say(script.clues_heard(game.round))
+                await call.say(script.clues_heard(game.round, script.variety(game.pair)))
                 asked = await drafting
             finally:
                 drafting.cancel()
@@ -399,7 +399,7 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                     await act(when(Phase.INTERROGATION, player=target)(
                         lambda g, p=target, q=question, a=answer: g.record_interrogation(p, q, a)))
             if answered and game.phase == Phase.INTERROGATION:
-                await call.say(script.comeback(game.round))
+                await call.say(script.comeback(game.round, script.variety(game.pair)))
             await act(when(Phase.INTERROGATION)(lambda g: g.end_interrogation()))
             if game.phase == Phase.DISCUSSION:  # round cap: nobody is asked "round or guess?"
                 await call.say(script.last_round_done(game.format.max_rounds))
