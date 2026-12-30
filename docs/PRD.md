@@ -16,7 +16,7 @@ College and friend groups (4-8 players) already on iMessage and FaceTime.
 4. **Mini-Round AI Interrogation:** After each clue round, the AI host roasts unusual or vague clues and questions them based on live responses to spark discussion without exposing the Impostor.
 5. **Continue or Vote:** Players verbally choose *"Another round"* or *"Guess the Impostor"* (majority decides on disagreement).
 6. **Discussion & Secret Text Voting:** Players talk until someone calls the vote (60 seconds at most), then everyone texts the AI host one name. Votes stay secret until they are all in.
-7. **Story-Based Reveal & Recap:** The AI host delivers a short custom story referencing actual clues/explanations, reads out who voted for whom, reveals the Impostor and both words, announces results/scores (and handles ties), shows the winner on its FaceTime camera, and sends a short recap (result, both words, scores) to the group iMessage chat.
+7. **Story-Based Reveal & Recap:** The AI host builds suspense in a sentence or two without repeating the clues, reads out who voted for whom, reveals the Impostor and both words, announces results/scores (and handles ties), shows the winner on its FaceTime camera, and sends a short recap (result, both words, scores) to the group iMessage chat.
 8. **Play Again or Leave:** Players can start a new round in the same call or end the session (the AI host leaves without ending the group's FaceTime call).
 
 ## Scope
