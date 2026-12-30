@@ -14,7 +14,9 @@ voice activity still sees the real audio. So when speech begins over the prompt
 (an eager player, or the host's echo from a phone), its transcript holds only
 what was said after the prompt, and it counts, minus any echo of the prompt.
 A word too short for voice activity counts too, and voice stays open while the
-host waits for a texted clue. Votes and yes/no answers keep the strict rule.
+host waits for a texted clue. Thinking sounds are dropped, and an "um" on its own is
+not an answer: the host keeps listening (CHE-46). Votes and yes/no answers keep the
+strict rule.
 
 The discussion is different: nobody is addressed and people talk over each other
 without a pause, so every finished piece of speech is passed on as it arrives.
@@ -31,6 +33,7 @@ from typing import Any
 
 from facetime import sounds
 from facetime.turns import Turn, TurnCall
+from game.script import without_fillers
 
 # Wait this long after the last final transcript, with the user silent, before
 # treating the answer as complete. STT can split one answer into several finals.
@@ -228,8 +231,10 @@ class VoiceCall:
         text = without_echo(said, echo)
         if not text and turn is not None and turn.kind == "explanation" and not self._over_prompt:
             text = said  # "...was that the plan?" "The plan.": an answer, not an echo
+        if turn is not None and turn.kind in OPEN_ANSWERS:
+            text = without_fillers(text)  # "Um..." isn't a clue: it is still coming (CHE-46)
         self._reset()
-        if not text:  # only the prompt's echo: the turn is still waiting, as it was
+        if not text:  # only an echo or an "um": the turn is still waiting, as it was
             self._echo, self._quiet = echo, True
         if turn is not None and text:
             # Directed turn: the addressed player is the speaker (None for names).

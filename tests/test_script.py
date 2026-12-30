@@ -86,6 +86,21 @@ def test_the_host_repeats_a_clue_without_the_um_or_the_full_stop(said, repeated)
     assert script.quoted(said) == repeated
 
 
+@pytest.mark.parametrize("said, kept", [
+    ("Um, flavorful.", "flavorful."), ("It's, um, sweet.", "It's sweet."),
+    ("Uh... er, sour and, uh, chewy.", "sour and chewy."), ("Cherry, um.", "Cherry"),
+    ("Um. Cherry.", "Cherry."), ("Like, sweet.", "sweet."), ("Okay, so, um, cold.", "so cold."),
+    ("Um", ""), ("Uh, um...", ""), ("Hmm.", ""), ("Let me think.", ""), ("...", ""),
+    # Real words that look like them.
+    ("Umbrella", "Umbrella"), ("Hermit", "Hermit"), ("ER", "ER"), ("Uh-oh", "Uh-oh"),
+    ("Uh oh", "Uh oh"), ("Uh-huh", "Uh-huh"), ("Drum", "Drum"), ("Well", "Well"),
+    ("Like a drink", "Like a drink"), ("So sweet", "So sweet"), ("Sour. Chewy.", "Sour. Chewy."),
+    ("Cinq à sept", "Cinq à sept"),
+])
+def test_thinking_sounds_are_dropped_from_what_was_said(said, kept):
+    assert script.without_fillers(said) == kept
+
+
 def test_a_ready_made_roast_quotes_the_clean_clue():
     for index in range(len(script.ROASTS)):
         line = script.fallback_question({"player": "Ana", "text": "Um, thick.", "round": 1}, index)
