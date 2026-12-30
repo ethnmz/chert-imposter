@@ -113,6 +113,7 @@ else.
 | The host process restarts mid-game | `GameSession` saves after every action and reloads on start. | session | Done (#6) |
 | A timer was running at the crash | Timers aren't saved. **On restart, the host restarts the timer for the current phase.** | host | Host |
 | Restore and replay | `Game.from_dict(game.to_dict())` gives the same game, and it plays on to the same result. | game | Done |
+| Restart after the votes are counted, before the reveal is finished | **The host says it dropped out and repeats the reveal with the saved votes.** Nobody votes again and nobody scores twice. Then it asks "play again?" as usual. A reveal it finished isn't repeated (`Game.revealed`, `reveal_pending`). | game, host | Done (CHE-45) |
 
 ## Decisions made Dec 17 (Ethan)
 

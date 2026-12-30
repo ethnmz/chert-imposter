@@ -577,6 +577,60 @@ def test_restored_game_plays_on_to_the_same_result():
     assert Game.from_dict(restored.to_dict()).result == game.result
 
 
+# ---- repeating an unfinished reveal (CHE-45) ------------------------------
+
+
+def counted() -> Game:
+    game = at_voting()
+    vote_all_for(game, game.impostor, crew(game)[0])
+    assert game.phase is Phase.REVEAL
+    return game
+
+
+def test_counting_the_votes_leaves_the_reveal_pending_until_the_host_finishes_it():
+    game = counted()
+    assert not game.revealed and game.reveal_pending
+    scores = dict(game.scores)
+    game.mark_revealed()
+    assert game.revealed and not game.reveal_pending
+    assert game.scores == scores  # marking it never scores again
+
+
+def test_a_pending_reveal_is_saved_and_restored_with_its_votes():
+    game = counted()
+    restored = Game.from_dict(json.loads(json.dumps(game.to_dict())))
+    assert restored.reveal_pending
+    assert restored.result == game.result and restored.result.votes == game.votes
+
+
+def test_a_save_from_before_this_change_is_never_replayed():
+    data = counted().to_dict()
+    del data["revealed"]
+    assert not Game.from_dict(data).reveal_pending
+
+
+def test_a_game_that_ended_before_any_clue_has_no_reveal_to_repeat():
+    game = Game(random.Random(1))
+    for name in NAMES[:3]:
+        game.add_player(name)
+    game.start_game(PAIR)
+    game.remove_player(game.impostor)  # their word text failed
+    assert game.phase is Phase.REVEAL and not game.revealed
+    assert not game.reveal_pending
+
+
+def test_only_a_reveal_can_be_marked_revealed():
+    with pytest.raises(GameError):
+        at_voting().mark_revealed()
+
+
+def test_the_next_game_starts_after_a_finished_reveal():
+    game = counted()
+    game.mark_revealed()
+    game.start_game(WordPair("Tea", "Coffee", "Drinks"))
+    assert game.phase is Phase.WORDS and not game.reveal_pending
+
+
 # ---- review fixes (Aditri) -------------------------------------------------
 
 

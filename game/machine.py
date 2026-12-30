@@ -141,6 +141,9 @@ class Game:
         self.decisions: dict[str, Choice] = {}
         self.votes: dict[str, str] = {}
         self.result: Result | None = None
+        # False from the vote count (or a stopped game) until the host has finished
+        # the reveal, so a restarted host knows to repeat it (CHE-45).
+        self.revealed = True
 
     # ---- roster -----------------------------------------------------------
 
@@ -322,6 +325,21 @@ class Game:
     def end_session(self) -> None:
         self.phase = Phase.ENDED
 
+    def mark_revealed(self) -> None:
+        """The host finished the reveal (scores read, recap sent)."""
+        self._require(Phase.REVEAL)
+        self.revealed = True
+
+    @property
+    def reveal_pending(self) -> bool:
+        """Votes were counted, or the game stopped, but the reveal wasn't finished.
+
+        Never for a game that ended before any clue (a word text failed): the host
+        deals again instead of revealing it.
+        """
+        return (self.phase is Phase.REVEAL and not self.revealed
+                and self.result is not None and bool(self.result.clues))
+
     # ---- save and restore (host crash recovery) ---------------------------
 
     def to_dict(self) -> dict:
@@ -344,6 +362,7 @@ class Game:
             "decisions": {p: c.value for p, c in self.decisions.items()},
             "votes": dict(self.votes),
             "result": asdict(self.result) if self.result else None,
+            "revealed": self.revealed,
         }
 
     @classmethod
@@ -364,6 +383,7 @@ class Game:
         game.interrogations = [dict(i) for i in data["interrogations"]]
         game.decisions = {p: Choice(c) for p, c in data["decisions"].items()}
         game.votes = dict(data["votes"])
+        game.revealed = data.get("revealed", True)  # older saves: as before, never replayed
         if data["result"]:
             game.result = Result(**{**data["result"], "outcome": Outcome(data["result"]["outcome"])})
         return game
@@ -456,4 +476,5 @@ class Game:
             scores=dict(self.scores),
             format=self.format.name,
         )
+        self.revealed = False
         self.phase = Phase.REVEAL

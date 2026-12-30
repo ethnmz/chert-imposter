@@ -82,6 +82,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 - **The Impostor wins** if someone else has the most votes, the top is a tie, or nobody voted.
 - If the Impostor leaves the call, or too few players are left, the game ends with no points.
 - The host tells a short story from the real clues (Claude, optional), then who voted for whom, then the facts: who the Impostor was, both words, and the result. The facts always come from code (`reveal_facts`), never from Claude.
+- If the host restarts after the votes are counted but before it finishes the reveal, it repeats the reveal with the saved votes (decision 20).
 
 ## Scoring
 
@@ -157,3 +158,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 ## Changed Dec 28 after the second playtest (CHE-41)
 
 19. **The host roasts, and wastes less time between phases.** The playtest wanted faster transitions and sharper jokes. Questions, comebacks and the reveal now roast the clues. They never accuse anyone or hint at who the Impostor is, and Claude still isn't told the words or the Impostor when it writes questions. Round 1 reads the order once and goes straight to the first clue; later rounds skip the order, since each player is called by name. The reveal story is written while players vote, instead of after the last vote. The time players get to answer is unchanged.
+
+## Decided Dec 29 (Aditri): an unfinished reveal is repeated (CHE-45)
+
+20. **A restart never loses the result.** If the host restarts after the votes are counted but before it has finished the reveal (scores read, recap sent), it says "Sorry, I dropped out for a second. I've still got your votes, so here's the reveal." (`script.back_for_reveal`) and repeats the whole reveal from the saved game. Nobody votes again, scores aren't added twice, and "play again?" follows as usual. The saved game marks the reveal finished only after the scores and recap (`Game.revealed`, `mark_revealed`), so a restart partway through repeats it, and the recap may then be sent twice. A game that ended before any clue (a word text failed) is never revealed, as before. Games saved before this change are treated as revealed.
