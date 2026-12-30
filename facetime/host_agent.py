@@ -41,7 +41,7 @@ from dotenv import load_dotenv
 from livekit.agents import (Agent, AgentServer, AgentSession, AutoSubscribe, JobContext, cli,
                             inference, room_io)
 
-from facetime import sounds, visualizer
+from facetime import mascots, sounds, visualizer
 from facetime.bridge import RoomClosed, wait_for_bridge
 from facetime.delivery import direct, takes_directions
 from facetime.diagnostics import observe
@@ -72,6 +72,8 @@ STABILITY, SIMILARITY = 0.5, 0.75
 # minutes since Dec 27, so the full game fits (CHE-32).
 GAME_FORMAT = os.environ.get("GAME_FORMAT") or "full"
 CALL_LIMIT = float(os.environ.get("CALL_LIMIT") or 900)
+# Who is on the tile: a game ("trivia") or a file in facetime/mascots ("egg").
+MASCOT = os.environ.get("MASCOT") or "impostor"
 CLOSE_ROOM_SECONDS = 5.0  # LiveKit kills a job whose shutdown takes 10 s
 
 server = AgentServer()
@@ -354,7 +356,7 @@ async def run_call(ctx: JobContext) -> None:
 
     # The host's FaceTime tile: a mascot that floats and talks with its voice. Decoration only, so
     # a failure is logged inside `visualizer.start` and the call goes on.
-    stage = await visualizer.start(ctx.room, voice_session)
+    stage = await visualizer.start(ctx.room, voice_session, mascots.pick(MASCOT))
     if stage is not None:
         ctx.add_shutdown_callback(stage.aclose)
 

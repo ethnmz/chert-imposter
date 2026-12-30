@@ -1,10 +1,11 @@
-"""The host's FaceTime video tile: a marshmallow mascot that looks about and talks with the host.
+"""The host's FaceTime video tile: a mascot that looks about and talks with the host.
 
 On a FaceTime Video call the host would otherwise show the line's default
 picture until the winner card. `start` publishes one camera track for the whole
 call and moves the mascot with the host's own outgoing audio. The winner card
 (`facetime.camera.show_winner`) is shown on the same track, then the mascot returns.
-What she looks like is in `facetime.mascot`; this module says when she does what.
+What she looks like is in `facetime.mascot` and `facetime.mascots`; this module says when
+she does what.
 
 The picture is decoration. Nothing here may break the call: `start` returns
 None instead of raising, and the audio tap passes every frame on untouched
@@ -22,9 +23,10 @@ from livekit import rtc
 from livekit.agents.voice import io
 from PIL import Image, ImageColor, ImageDraw
 
-from facetime.look import ACCENT, BODY, CENTRE, EDGE, IDLE, INK, PANEL, font as type_at
+from facetime.look import ACCENT, CENTRE, EDGE, IDLE, INK, PANEL, font as type_at
 from facetime.mascot import AWAY, FACES, ICONS, LOOKS, Look, Mascot, draw as draw_mascot, lids, \
     look_for
+from facetime.mascots import MELLOW, Character
 from facetime.motion import Glide, dice, ease, mix, ramp
 
 log = logging.getLogger("facetime.visualizer")
@@ -267,7 +269,7 @@ class Painter:
             see = panel.getchannel("A").point(lambda value: int(value * tucked * 0.94))
             image.paste(panel, (self._left, round(-24 * (1.0 - tucked))), see)
         if scene.dots and marks > 0.0:
-            self._dots(image, scene.dots, marks * (1.0 - tucked))
+            self._dots(image, scene.dots, marks * (1.0 - tucked), mascot.who.body)
         if mascot.size > 0.01:
             if halo > 0.0 and scene.left is not None:
                 self._countdown(image, mascot, scene, halo)
@@ -286,10 +288,10 @@ class Painter:
         mask = layer if see >= 1.0 else layer.getchannel("A").point(lambda v: int(v * see))
         image.paste(layer, (left, top), mask)
 
-    def _dots(self, image, dots, see: float) -> None:
+    def _dots(self, image, dots, see: float, colour: str) -> None:
         """One dot per player; each swells and fills as they come in."""
         done, total = dots[0], max(1, min(8, dots[1]))
-        idle, full = (ImageColor.getrgb(colour) for colour in (IDLE, BODY))
+        idle, full = (ImageColor.getrgb(colour) for colour in (IDLE, colour))
 
         def drawing(draw, at):
             for index in range(total):
@@ -351,7 +353,8 @@ class Painter:
 class Stage:
     """The host's one video track. Draws the mascot, or a card while `hold` runs."""
 
-    def __init__(self, room, meter: Meter, clock=time.monotonic):
+    def __init__(self, room, meter: Meter, clock=time.monotonic, who: Character = MELLOW):
+        self.who = who  # may be changed while she is on screen
         self._room = room
         self._meter = meter
         self._clock = clock
@@ -448,7 +451,7 @@ class Stage:
             rest=min(1.0, max(0.0, self._rest.value)),
             party=ease(self._party),
             seconds=self._time[1] if self._time and self._icon == "ring" else None,
-            voice=voice, moment=moment)
+            voice=voice, moment=moment, who=self.who)
 
         filled = self._filled.step(self._dots[0] if self._dots else 0.0, dt)
         left, seconds = self._time or (None, None)
@@ -675,8 +678,8 @@ def stage_of(room) -> Stage | None:
     return _stages.get(id(room))
 
 
-async def start(room, voice_session) -> Stage | None:
-    """Publish the host's tile and tap the voice session's audio for it.
+async def start(room, voice_session, who: Character = MELLOW) -> Stage | None:
+    """Publish the host's tile, with `who` on it, and tap the voice session's audio for it.
 
     Call after `voice_session.start`. Returns None, with a warning logged, if
     anything fails: the game goes on with the line's default picture.
@@ -684,7 +687,7 @@ async def start(room, voice_session) -> Stage | None:
     stage = None
     try:
         meter = Meter()
-        stage = Stage(room, meter)
+        stage = Stage(room, meter, who=who)
         # Bounded: the greeting comes after this and has 10 s from bridge_ready.
         await asyncio.wait_for(stage.open(), PUBLISH_SECONDS)
         output = voice_session.output.audio

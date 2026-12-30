@@ -1,4 +1,7 @@
-"""The mascot: a marshmallow with a simple face, and what it turns into.
+"""The mascot: a body with a simple face, and what it turns into.
+
+This is what every mascot shares. The bodies are in `facetime.mascots`, one file
+for each game's; without another, she is Mellow, the marshmallow.
 
 She is a short, fat cylinder with a flat top, softly shaded, that hardly moves. All
 her life is in her face: two eyes, a smile and a little blush that sit on her as if painted on a ball
@@ -18,7 +21,8 @@ from functools import lru_cache
 
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter
 
-from facetime.look import BLUSH, BODY, FACE, FOLD, INK, LID, RIBBONS, SHADE, font as type_at
+from facetime.look import FACE, FOLD, INK, LID, RIBBONS, font as type_at
+from facetime.mascots import MELLOW, Character
 from facetime.motion import dice, ease, mix
 
 SHARP = 3  # drawn this many times larger, then shrunk, for smooth edges
@@ -26,6 +30,7 @@ APART, EYES, MOUTH = 0.27, 0.02, 0.32  # half the gap between her eyes; how low 
 CHEEKS = 0.28
 LIP = 0.03  # half the thickness of the line of her mouth
 BLINK_CLOSE, BLINK_SHUT, BLINK_OPEN = 0.08, 0.07, 0.15  # seconds
+SWAY_PACE = 1.6  # how fast what is behind her rocks
 AWAY = 165.0  # how far she turns for her face to be out of sight
 
 
@@ -184,9 +189,11 @@ SIDE, TOP, OVAL = 0.9, 0.66, 0.23  # her half width, where her sides end, how ro
 
 
 @lru_cache(maxsize=None)
-def outline(shape: str) -> tuple[float, ...]:
+def outline(shape: str, who: Character = MELLOW) -> tuple[float, ...]:
     """How far the edge is from the middle, all the way round, for herself, or for
     something she turns into whole: a square with round corners."""
+    if shape == "herself" and who.edge:
+        return _reaches(who.edge)
     half_wide, half_tall, corner = {"herself": (0, 0, 0), "phone": (0.62, 1.02, 0.24),
                                     "envelope": (1.08, 0.74, 0.2)}[shape]
 
@@ -212,43 +219,92 @@ def outline(shape: str) -> tuple[float, ...]:
     return tuple(reach)
 
 
+def _reaches(edge) -> tuple[float, ...]:
+    """The same, for an outline given as points round the middle."""
+    reach = []
+    for step in range(STEPS):
+        angle = 2 * math.pi * step / STEPS
+        cos, sin, far = math.cos(angle), math.sin(angle), 0.0
+        for (ax, ay), (bx, by) in zip(edge, edge[1:] + edge[:1]):
+            # Each end's distance to the side of the ray, and along it.
+            a, b = ay * cos - ax * sin, by * cos - bx * sin
+            if a != b and min(a, b) <= 0.0 <= max(a, b):
+                along = mix(ax * cos + ay * sin, bx * cos + by * sin, a / (a - b))
+                far = max(far, along)
+        reach.append(far)
+    return tuple(reach)
+
+
 GRAIN = 300  # her shading is made at this many pixels to a radius, once
 SPAN = 1.1  # and reaches this far from her middle
+WIDER = 1.25  # what sticks out of her reaches this far
+
+
+def _filled(points, span: float) -> Image.Image:
+    side = round(2 * span * GRAIN)
+    mask = Image.new("L", (side, side), 0)
+    ImageDraw.Draw(mask).polygon([(x * GRAIN + side / 2, y * GRAIN + side / 2)
+                                  for x, y in points], fill=255)
+    return mask
+
+
+def _soft(mask, reach):
+    return mask.filter(ImageFilter.GaussianBlur(reach * GRAIN))
+
+
+def _moved(mask, x, y):
+    return ImageChops.offset(mask, round(x * GRAIN), round(y * GRAIN))
+
+
+def _shadow(mask):
+    """Down the right of a shape, and underneath."""
+    return ImageChops.multiply(mask, ImageChops.invert(_soft(_moved(mask, -0.05, -0.16), 0.10)))
+
+
+def _coat(picture, colour: str, mask, strength: float = 1.0) -> None:
+    coat = Image.new("RGBA", picture.size, ImageColor.getrgb(colour) + (0,))
+    coat.putalpha(mask.point(lambda value: int(value * strength)))
+    picture.alpha_composite(coat)
 
 
 @lru_cache(maxsize=None)
-def shading(shrink: int = 1) -> Image.Image:
-    """What makes her a marshmallow, to lay over her plain body: a pale flat top, a
-    soft fold where it meets her side, and shade down her right and underneath."""
+def shading(shrink: int = 1, who: Character = MELLOW) -> Image.Image:
+    """What goes over her plain body: her marks, and shade down her right and
+    underneath. A marshmallow has a pale flat top, and a soft fold where it meets
+    her side."""
     if shrink > 1:
-        return shading().reduce(shrink)
-    side = round(2 * SPAN * GRAIN)
-
-    def filled(points):
-        mask = Image.new("L", (side, side), 0)
-        ImageDraw.Draw(mask).polygon([(x * GRAIN + side / 2, y * GRAIN + side / 2)
-                                      for x, y in points], fill=255)
-        return mask
-
-    def soft(mask, reach):
-        return mask.filter(ImageFilter.GaussianBlur(reach * GRAIN))
-
-    def moved(mask, x, y):
-        return ImageChops.offset(mask, round(x * GRAIN), round(y * GRAIN))
+        return shading(who=who).reduce(shrink)
     round_ = [2 * math.pi * step / STEPS for step in range(STEPS)]
-    body = filled([(far * math.cos(a), far * math.sin(a))
-                   for a, far in zip(round_, outline("herself"))])
-    lid = ImageChops.multiply(body, filled([(0.885 * math.cos(a), -0.665 + 0.2 * math.sin(a))
-                                            for a in round_]))
-    shade = ImageChops.multiply(body, ImageChops.invert(soft(moved(body, -0.05, -0.16), 0.10)))
-    fold = ImageChops.multiply(body, ImageChops.multiply(soft(moved(lid, 0, 0.035), 0.022),
-                                                         ImageChops.invert(lid)))
-    picture = Image.new("RGBA", (side, side), ImageColor.getrgb(SHADE) + (0,))
-    for colour, mask, strength in ((SHADE, shade, 0.85), (FOLD, fold, 0.6),
-                                   (LID, soft(lid, 0.01), 1.0)):
-        coat = Image.new("RGBA", (side, side), ImageColor.getrgb(colour) + (0,))
-        coat.putalpha(mask.point(lambda value: int(value * strength)))
-        picture.alpha_composite(coat)
+    body = _filled([(far * math.cos(a), far * math.sin(a))
+                    for a, far in zip(round_, outline("herself", who))], SPAN)
+    picture = Image.new("RGBA", body.size, ImageColor.getrgb(who.shade) + (0,))
+    for mark in who.marks:
+        _coat(picture, mark.colour, ImageChops.multiply(body, _soft(_filled(mark.points, SPAN), 0.006)))
+    _coat(picture, who.shade, _shadow(body), 0.85)
+    if who.edge is None:
+        lid = ImageChops.multiply(body, _filled([(0.885 * math.cos(a), -0.665 + 0.2 * math.sin(a))
+                                                 for a in round_], SPAN))
+        fold = ImageChops.multiply(body, ImageChops.multiply(_soft(_moved(lid, 0, 0.035), 0.022),
+                                                             ImageChops.invert(lid)))
+        _coat(picture, FOLD, fold, 0.6)
+        _coat(picture, LID, _soft(lid, 0.01))
+    return picture
+
+
+@lru_cache(maxsize=None)
+def limbs(who: Character, front: bool, shrink: int = 1) -> Image.Image:
+    """What sticks out from behind her or, with `front`, sits on top of her."""
+    if shrink > 1:
+        return limbs(who, front).reduce(shrink)
+    side = round(2 * WIDER * GRAIN)
+    picture = Image.new("RGBA", (side, side), ImageColor.getrgb(who.body) + (0,))
+    for patch in who.front if front else who.behind:
+        mask = _soft(_filled(patch.points, WIDER), 0.004)
+        _coat(picture, patch.colour, mask)
+        dark = "#%02x%02x%02x" % tuple(round(part * 0.72) for part in ImageColor.getrgb(patch.colour))
+        # A small shape gets a small shadow, or it would be all shadow.
+        near = ImageChops.invert(_soft(_moved(mask, -0.02, -0.04), 0.03))
+        _coat(picture, dark, ImageChops.multiply(mask, near), 0.6)
     return picture
 
 
@@ -261,13 +317,14 @@ def _rgb(colour, see: float = 1.0):
 class Pen:
     """Draws in ball radii round the middle of a picture."""
 
-    def __init__(self, reach: float, unit: float):
+    def __init__(self, reach: float, unit: float, who: Character = MELLOW):
         """`reach`: how far from the middle there is room, in radii; `unit`: one
         radius in pixels of the finished picture."""
+        self.who = who
         self.half = max(2, math.ceil(reach * unit) + 2)
         self.unit = unit
         self.layer = Image.new("RGBA", (2 * self.half * SHARP,) * 2,
-                               ImageColor.getrgb(BODY) + (0,))
+                               ImageColor.getrgb(self.who.body) + (0,))
         self.draw = ImageDraw.Draw(self.layer)
         self._shift = (0.0, 0.0)
         self._under: Image.Image | None = None  # finished, with the rest still to go on top
@@ -311,10 +368,19 @@ class Pen:
 
     def shade(self, cx: float, cy: float, size: float, turn: float, see: float) -> None:
         """Lay her shading over what is drawn so far, and carry on on top of it."""
-        done = self.layer.reduce(SHARP)
+        self._lay(lambda shrink: shading(shrink, self.who), cx, cy, size, turn, see, inside=True)
+
+    def limbs(self, front: bool, cx: float, cy: float, size: float, turn: float,
+              see: float) -> None:
+        """Lay what sticks out of her over what is drawn so far, if anything does."""
+        if self.who.front if front else self.who.behind:
+            self._lay(lambda shrink: limbs(self.who, front, shrink), cx, cy, size, turn, see)
+
+    def _lay(self, made, cx, cy, size, turn, see, inside=False) -> None:
+        done = self.finish()
         shrink = 4 if size * self.unit < GRAIN / 4 else 1
-        coat = shading(shrink)
-        scale = GRAIN / shrink / (size * self.unit)  # shading pixels to one of ours
+        coat = made(shrink)
+        scale = GRAIN / shrink / (size * self.unit)  # its pixels to one of ours
         cos, sin = math.cos(turn) * scale, math.sin(turn) * scale
         mx = cx * self.unit + self.half + self._shift[0]
         my = cy * self.unit + self.half + self._shift[1]
@@ -322,11 +388,13 @@ class Pen:
         coat = coat.transform(done.size, Image.AFFINE,
                               (cos, sin, middle - cos * mx - sin * my,
                                -sin, cos, middle + sin * mx - cos * my), Image.BILINEAR)
-        alpha = ImageChops.multiply(coat.getchannel("A"), done.getchannel("A"))
+        alpha = coat.getchannel("A")
+        if inside:
+            alpha = ImageChops.multiply(alpha, done.getchannel("A"))
         coat.putalpha(alpha.point(lambda value: int(value * see)) if see < 1.0 else alpha)
         done.alpha_composite(coat)
         self._under = done
-        self.layer = Image.new("RGBA", self.layer.size, ImageColor.getrgb(BODY) + (0,))
+        self.layer = Image.new("RGBA", self.layer.size, ImageColor.getrgb(self.who.body) + (0,))
         self.draw = ImageDraw.Draw(self.layer)
 
     def finish(self) -> Image.Image:
@@ -377,39 +445,39 @@ TICK = [(-0.72, 0.1), (-0.22, 0.6), (0.78, -0.56)]
 def _question(pen, grown, moment):
     # The stem leaves the dot behind as the hook unrolls.
     pen.stroke(_part(HOOK, 0.215 * ease(grown * 1.4 - 0.4), max(0.02, grown)), 0.33,
-               _rgb(BODY, 0.35 + grown))
+               _rgb(pen.who.body, 0.35 + grown))
 
 
 def _exclamation(pen, grown, moment):
     top, foot = mix(0.72, -0.92, grown), mix(0.72, 0.3, grown)
     wide, thin = 0.21 * mix(0.5, 1.0, grown), 0.125
-    fill = _rgb(BODY, 0.35 + grown)
+    fill = _rgb(pen.who.body, 0.35 + grown)
     pen.shape([(-wide, top), (wide, top), (thin, foot), (-thin, foot)], fill)
     pen.dot(0, top, wide, fill)
     pen.dot(0, foot, thin, fill)
 
 
 def _tick(pen, grown, moment):
-    pen.stroke(_part(TICK, 0.0, max(0.02, grown)), 0.36, _rgb(BODY))
+    pen.stroke(_part(TICK, 0.0, max(0.02, grown)), 0.36, _rgb(pen.who.body))
 
 
 def _two_ways(pen, grown, moment):
     for side in (-1, 1):
         x, open_ = side * 0.98 * grown, 0.46 * grown
         pen.stroke([(x - side * open_ * 0.9, -open_), (x, 0), (x - side * open_ * 0.9, open_)],
-                   0.27, _rgb(BODY, 0.35 + grown))
+                   0.27, _rgb(pen.who.body, 0.35 + grown))
 
 
 def _again(pen, grown, moment):
     end = mix(50, 320, grown)
-    pen.stroke(_arc(0, 0, 0.72, 50, end), 0.29, _rgb(BODY))
+    pen.stroke(_arc(0, 0, 0.72, 50, end), 0.29, _rgb(pen.who.body))
     turn, head = math.radians(end), 0.42 * ease(grown * 2 - 0.8)
     x, y = 0.72 * math.cos(turn), 0.72 * math.sin(turn)
     ahead, out = (-math.sin(turn), math.cos(turn)), (math.cos(turn), math.sin(turn))
     if head > 0.02:
         pen.shape([(x + 1.15 * head * ahead[0], y + 1.15 * head * ahead[1]),
                    (x + head * out[0], y + head * out[1]),
-                   (x - head * out[0], y - head * out[1])], _rgb(BODY))
+                   (x - head * out[0], y - head * out[1])], _rgb(pen.who.body))
 
 
 def _phone(pen, grown, moment):
@@ -506,6 +574,7 @@ class Mascot:
     seconds: int | None = None  # written on her back
     voice: float = 0.0  # 0 to 1: how loud she is now
     moment: float = 0.0
+    who: Character = MELLOW
 
 
 def draw(mascot: Mascot, radius: float) -> tuple[Image.Image, tuple[int, int]]:
@@ -516,7 +585,7 @@ def draw(mascot: Mascot, radius: float) -> tuple[Image.Image, tuple[int, int]]:
     rest = ease((grown - 0.2) / 0.8) if mascot.rest is None else mascot.rest
     waiting = rest if mascot.icon == "waiting" else 0.0
     party = max(mascot.party, waiting)
-    pen = Pen(1.6 if party > 0.0 else 1.3, unit)
+    pen = Pen(1.6 if party > 0.0 else 1.3, unit, mascot.who)
     left, top = math.floor(mascot.x), math.floor(mascot.y)
     pen.nudge(mascot.x - left, mascot.y - top)
 
@@ -532,9 +601,9 @@ def draw(mascot: Mascot, radius: float) -> tuple[Image.Image, tuple[int, int]]:
 
     # Shrinking to a dot she loses her corners; for some icons she takes a new outline.
     square = ease((core - 0.2) / 0.8)
-    reaches = [mix(1.0, far, square) for far in outline("herself")]
+    reaches = [mix(1.0, far, square) for far in outline("herself", mascot.who)]
     if icon and icon.shape:
-        reaches = [mix(a, b, grown) for a, b in zip(reaches, outline(icon.shape))]
+        reaches = [mix(a, b, grown) for a, b in zip(reaches, outline(icon.shape, mascot.who))]
     spin = math.radians(mascot.tumble)
 
     def edge(angle):
@@ -543,13 +612,18 @@ def draw(mascot: Mascot, radius: float) -> tuple[Image.Image, tuple[int, int]]:
         low = math.floor(place)
         return mix(reaches[low % STEPS], reaches[(low + 1) % STEPS], place - low)
     round_ = [2 * math.pi * step / STEPS + spin for step in range(STEPS)]
-    pen.shape([(cx + far * core * math.cos(angle), cy + far * core * math.sin(angle))
-               for angle, far in zip(round_, reaches)], _rgb(BODY))
-    # Her shading fades as she turns into something else.
+    # What she wears fades as she turns into something else.
     see = square * (1.0 - grown if icon and icon.shape not in (None, "herself") else 1.0)
+    if see > 0.01:
+        rock = mascot.who.sway * math.sin(mascot.moment * SWAY_PACE) * (1.0 + mascot.voice)
+        pen.limbs(False, cx, cy, core, spin + math.radians(rock), see)
+    pen.shape([(cx + far * core * math.cos(angle), cy + far * core * math.sin(angle))
+               for angle, far in zip(round_, reaches)], _rgb(pen.who.body))
     if see > 0.01:
         pen.shade(cx, cy, core, spin, see)
     _face(pen, mascot, cx, cy, core, edge)
+    if see > 0.01:
+        pen.limbs(True, cx, cy, core, spin, see)
     if icon and icon.rest and not icon.under and rest > 0.0:
         icon.rest(pen, rest, mascot.moment)
     ribbons(pen, mascot.moment, party, reach, True, thick)
@@ -560,8 +634,10 @@ def _face(pen: Pen, mascot: Mascot, cx: float, cy: float, core: float, edge) -> 
     look, voice = mascot.look, mascot.voice
     ball = Ball(look.yaw + mascot.turn, look.pitch, look.roll + mascot.tumble)
 
+    right, down, scale = mascot.who.face
+
     def paint(points, fill):
-        seen = ball.outline(points)
+        seen = ball.outline([(right + x * scale, down + y * scale) for x, y in points])
         if not seen:
             return
         out = []
@@ -573,9 +649,11 @@ def _face(pen: Pen, mascot: Mascot, cx: float, cy: float, core: float, edge) -> 
         pen.shape(out, fill)
 
     ink = _rgb(FACE)
+    for patch in mascot.who.painted:
+        paint(patch.points, _rgb(patch.colour))
     for side in (-1, 1):
         paint([(side * 0.55 + 0.13 * x, CHEEKS + 0.08 * y) for x, y, _ in _unit_pill()],
-              _rgb(BLUSH))
+              _rgb(mascot.who.blush))
     for side, lid in ((-1, look.left), (1, look.right)):
         points = eye(look.tall * (1.0 + 0.06 * voice), look.wide, lid * mascot.open, look.arch,
                      side * look.lean)

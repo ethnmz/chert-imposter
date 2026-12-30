@@ -22,7 +22,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["app", "game", "facetime", "imessage"]
+packages = ["app", "game", "facetime", "facetime.mascots", "imessage"]
 
 [tool.setuptools.package-data]
 facetime = ["fonts/*"]
