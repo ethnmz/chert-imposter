@@ -80,8 +80,30 @@ playout or guarantees that a response matched the speaker.
 ## Who is on the call (CHE-22)
 
 Chert says its participant feed (LiveKit data, topic `chert.participants`)
-should be on for our line. Whether it covers calls the host is added to is
-unconfirmed. The host only logs it for now; the game doesn't use it.
+should be on for our line. The host only logs it for now; the game doesn't
+use it. `facetime/participants.py` reads it and `facetime/diagnostics.py` logs
+it. CHE-22 in Linear has the full history, call ids and next steps.
+
+**Findings so far (Dec 29): nothing arrived on the calls we have logs for.**
+
+* Two calls to the line logged all zeros. In the second, a player added the
+  host with Add People, and one of the two phones later hung up.
+* Our listener isn't the cause: it logs a made-up message sent through LiveKit.
+* Chert's guide only describes the feed for group calls the *line* starts, on a
+  line with it turned on. We play the other way round, which may be why.
+* Trying it that way failed too: Chert accepted the call, then ended it with
+  `outbound_failed` before either phone rang. So that theory is untested.
+
+To test calls the line starts, use the probe. Ask Ethan for the line first:
+
+    python -m tools.group_call_probe --check   # no call, no line minutes
+    python -m tools.group_call_probe           # asks for two numbers and rings both
+
+Both phones must have texted the join code to the line. `recipient_not_verified`
+means one hasn't. Give it two phones: with only one, a group call may fail.
+Talk on each phone, mute and unmute one, then hang it up and wait 20 seconds.
+
+To test calls the host is added to, which is how we play:
 
 On a group call, one person hangs up on purpose after giving a clue, waits
 about 20 seconds, then rejoins. Note both times. Afterwards share only the
