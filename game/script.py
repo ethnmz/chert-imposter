@@ -8,8 +8,8 @@ and both with a fallback:
   Claude is shown the category and the clues only, never the secret words or
   who the Impostor is, so it cannot give anything away. Questions are still
   checked in code and dropped if they contain either word.
-- `reveal_story`: a short story built from the real clues, which stops just
-  before the reveal. The facts (who it was, the words, the scores) always come
+- `reveal_story`: a one-line teaser that stops just before the reveal and never
+  goes back over the clues (CHE-35). The facts (who it was, the words, the scores) always come
   from `reveal_facts`, never from Claude, so the reveal can't be wrong.
 
 The host (CHE-20) decides when to say each line by reading `game.phase`.
@@ -19,6 +19,7 @@ Lines are short sentences written to be spoken aloud.
 from __future__ import annotations
 
 import logging
+import re
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
@@ -64,6 +65,16 @@ def rules(format: Format = FULL) -> str:
     if format.max_rounds == 1:
         return QUICK_RULES
     return RULES
+
+
+def rules_known() -> str:
+    """Instead of `rules` when everyone has played on an earlier call (CHE-35)."""
+    return "You all know how this works. Let's find the Impostor."
+
+
+def next_game(number: int) -> str:
+    """A rematch in the same call: no rules again (CHE-35)."""
+    return f"Game {number}. New words."
 
 
 def welcome(players: list[str]) -> str:
@@ -438,14 +449,31 @@ def winner_caption(result: Result) -> str:
     return "NO WINNER"
 
 
+# Said when Claude's teaser can't be used. Picked by game, so a rematch gets a new one.
+TEASERS = (
+    "{rounds} of clues, some of them criminal, and one terrible liar. Let's see who.",
+    "Somebody here has been faking it the whole time. Let's find out who.",
+    "One of you had no idea what was going on. More than usual, I mean.",
+)
+
+
 def fallback_story(result: Result) -> str:
-    rounds = "one round" if result.rounds == 1 else f"{result.rounds} rounds"
-    return f"{rounds.capitalize()} of clues, some of them criminal, and one terrible liar. Let's see who."
+    rounds = "One round" if result.rounds == 1 else f"{result.rounds} rounds"
+    return TEASERS[(result.game_number - 1) % len(TEASERS)].format(rounds=rounds)
+
+
+def _repeats_a_clue(text: str, result: Result) -> bool:
+    """True if the text says any of the game's clues again, as whole words."""
+    clues = (" ".join(re.findall(r"\w+", c["text"].casefold())) for c in result.clues if c["text"])
+    said = f" {' '.join(re.findall(r'\w+', text.casefold()))} "
+    return any(clue and f" {clue} " in said for clue in clues)
 
 
 def reveal_story(result: Result, client: anthropic.Anthropic | None = None) -> str:
-    """A short story from the real clues, ending just before the reveal.
+    """A short teaser about how the game went, ending just before the reveal.
 
+    It never goes back over the clues: players heard them, and the questions
+    already roasted them (CHE-35). A draft that repeats one is replaced.
     Say this, then `reveal_facts`. Returns "" for games that ended early.
     """
     if result.outcome in (Outcome.IMPOSTOR_LEFT, Outcome.NOT_ENOUGH_PLAYERS):
@@ -455,25 +483,24 @@ def reveal_story(result: Result, client: anthropic.Anthropic | None = None) -> s
     import anthropic  # only needed when a client is used
 
     words = FORMATS.get(result.format, FULL).story_words
-    sentences = "3 to 4" if words >= 80 else "2"
     clues = "\n".join(
         f"- Round {c['round']}, {c['player']}: {c['text'] or '(no clue)'}" for c in result.clues
     )
-    answers = "\n".join(f"- {i['player']} was asked \"{i['question']}\" and said \"{i['answer']}\"" for i in result.interrogations)
     prompt = (
         "You're the host of Impostor, a party game on a group FaceTime call with friends. "
-        f"The game just ended. Tell a short, funny story ({sentences} spoken sentences, under {words} words) "
-        "that recaps the game using the real clues below. Roast the worst clues and answers by name, "
-        "dry and sharp, like a friend who never lets anything go, while the suspense builds. Roast "
-        "what people said, never the people: nothing about looks, family, identity or background, "
-        "and never flirty or suggestive. Spread it around, so it doesn't point to one player.\n\n"
+        "The votes are in and everyone is waiting to hear who the Impostor was. Say 1 or 2 "
+        f"spoken sentences, under {words} words in total, that build suspense right before the "
+        "reveal: dry, sharp and funny, like a friend who never lets anything go. Joke about how "
+        "the whole group played, never about one player, so it doesn't point to anyone. Nothing "
+        "about looks, family, identity or background, and never flirty or suggestive.\n\n"
+        "Everyone just heard these clues, so do NOT recap them. Don't quote, list, paraphrase or "
+        "retell any clue, and don't say who gave which. They're only here so you know how the "
+        f"game went:\n{clues}\n\n"
         f"Category: {result.category}. Everyone's word: {result.common_word}. "
-        f"The Impostor's word: {result.odd_word}. The Impostor was {result.impostor}.\n\n"
-        f"Clues:\n{clues}\n"
-        + (f"\nQuestions during the game:\n{answers}\n" if answers else "")
-        + "\nEnd on a cliffhanger, right before the reveal. Don't say who the Impostor is, don't "
-        "name either word, and don't say who won. I'll reveal that right after you. Plain spoken "
-        "text only, no lists or stage directions."
+        f"The Impostor's word: {result.odd_word}.\n\n"
+        "End on a cliffhanger. Don't name any player, don't name either word, and don't say who "
+        "won. I'll reveal that right after you. Plain spoken text only, no lists or stage "
+        "directions."
     )
     try:
         response = client.messages.create(
@@ -488,6 +515,9 @@ def reveal_story(result: Result, client: anthropic.Anthropic | None = None) -> s
     text = " ".join(b.text for b in response.content if b.type == "text").strip()
     pair = WordPair(result.category, result.common_word, result.odd_word)
     if response.stop_reason != "end_turn" or not text or not _safe(text, pair):
+        return fallback_story(result)
+    if _repeats_a_clue(text, result) or len(text.split()) > words * 1.5:
+        log.info("Reveal story dropped: it repeated a clue or ran long")
         return fallback_story(result)
     return text
 
