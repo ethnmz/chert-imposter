@@ -78,6 +78,9 @@ async def test_host_session_play_again_starts_second_game():
                                 pick_pair=pair, deliver_words=words, recap=recap,
                                 sleep=AsyncMock())
     assert result.game_number == 2 and pair.await_count == 2
+    said = [c.args[0] for c in call.say.await_args_list]
+    assert said.count(game.script.rules(state.format)) == 1  # not again on a rematch (CHE-35)
+    assert "Game 2. New words." in said
     assert recap.await_count == 2
     assert "recap" in call.say.await_args.args[0]
 
@@ -454,6 +457,23 @@ async def test_players_check_in_by_text_and_no_names_are_asked_by_voice():
     assert "I've got Ana, Ben and Cy" in said[1]
     assert said[-1] == game.script.rules(state.format)
     call.receive.assert_not_awaited()
+
+
+@needs_game
+@pytest.mark.parametrize("veterans, skipped", [
+    (("ana", "Ben", "Cy", "Dee"), True),  # everyone has played before
+    (("Ana", "Ben"), False),  # Cy is new
+    ((), False),
+])
+async def test_the_rules_are_skipped_only_when_everyone_has_played(veterans, skipped):
+    state = game.Game()
+    call = AsyncMock()
+    sleep = joining(state, [(2, "Ana"), (4, "Ben"), (6, "Cy")])
+
+    assert await welcome(state, call, checkin=True, sleep=sleep, veterans=veterans)
+
+    expected = game.script.rules_known() if skipped else game.script.rules(state.format)
+    assert call.say.await_args_list[-1].args[0] == expected
 
 
 @needs_game

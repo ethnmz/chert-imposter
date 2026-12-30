@@ -175,8 +175,11 @@ async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
 
 
 async def welcome(game: "Game", call: Call, count: int | None = None, act=None, *,
-                  checkin: bool = False, sleep=asyncio.sleep):
+                  checkin: bool = False, sleep=asyncio.sleep, veterans=()):
     """Greet and settle the roster, then explain the rules.
+
+    `veterans`: names known from earlier calls. If that's everyone, this is a
+    rematch in a new call, and the rules are skipped (CHE-35).
 
     `checkin`: the host asks everyone to text in and waits for them. With players
     already joined (a resumed game), it reads them out and asks the group to
@@ -224,7 +227,11 @@ async def welcome(game: "Game", call: Call, count: int | None = None, act=None, 
         else:
             return False
         await call.say(f"Great, that's everyone: {spoken_list(game.players)}.")
-    await call.say(script.rules(game.format))
+    known = {script.name_key(name) for name in veterans}
+    if all(script.name_key(name) in known for name in game.players):
+        await call.say(script.rules_known())
+    else:
+        await call.say(script.rules(game.format))
     return True
 
 
@@ -511,7 +518,7 @@ async def show_card(room, result):
 async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, questions=None,
                        story=None, recap=None, act=None, room=None, sleep=asyncio.sleep,
                        max_games=10, checkin=False, text_votes=False, call_limit=None,
-                       clock=time.monotonic):
+                       clock=time.monotonic, veterans=()):
     """A whole call: settle the roster, then games until players stop.
 
     `pick_pair()` returns a WordPair (`game.words.choose_pair`).
@@ -520,6 +527,7 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
     `recap()` sends the group recap (`imessage.play.send_recap`), or None.
     `checkin`: players join by text (see `check_in`).
     `text_votes`: votes are texted instead of spoken (see `play`).
+    `veterans`: players known from earlier calls, who don't need the rules (see `welcome`).
     `call_limit`: seconds until Chert ends the call, counted from now (CHE-32).
     "Play again?" is asked only if another game still fits; otherwise the host
     says goodbye and asks the group to call back. None: no limit.
@@ -546,7 +554,8 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
     if replay:
         await call.say(script.back_for_reveal())
     if game.phase == Phase.LOBBY and not await welcome(game, call, act=act,
-                                                         checkin=checkin, sleep=sleep):
+                                                         checkin=checkin, sleep=sleep,
+                                                         veterans=veterans):
         await act(lambda g: g.end_session())
         return None
     if game.phase == Phase.WORDS:  # resumed during the pause to read the words
@@ -577,7 +586,7 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
                 continue
             redeals = 0
             if game.game_number > 1:
-                await call.say(f"Game {game.game_number}. Same rules.")
+                await call.say(script.next_game(game.game_number))
         start = True
         result = last_played = await play(game, call, questions, sleep, act=act,
                                           story=story, recap=recap,

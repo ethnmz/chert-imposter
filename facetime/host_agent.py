@@ -362,6 +362,7 @@ async def run_call(ctx: JobContext) -> None:
     session = open_session(Path(store) if store else None)
     roster_file = os.environ.get("PLAYERS_FILE")
     messenger = poller = roster = None
+    veterans = ()
     if roster_file:
         from app.config import Settings
         from imessage.client import ChertMessenger
@@ -371,6 +372,7 @@ async def run_call(ctx: JobContext) -> None:
         # Nobody is joined up front: the host can't see who is on the call, so
         # each player texts in at the start (`host.check_in`).
         roster = load_roster(Path(roster_file))
+        veterans = tuple(roster)  # a copy: check-in adds this call's new players to `roster`
         poller = asyncio.create_task(poll_forever(
             session, messenger, roster=roster, roster_file=Path(roster_file)))
 
@@ -414,7 +416,7 @@ async def run_call(ctx: JobContext) -> None:
             questions=questions, story=story, recap=recap,
             act=hint_names(stt, game, session.run), room=ctx.room,
             checkin=roster is not None, call_limit=CALL_LIMIT,
-            text_votes=messenger is not None,
+            text_votes=messenger is not None, veterans=veterans,
         ), room=ctx.room)
         log.info("session over: %s", result.outcome if result else "no game")
     finally:

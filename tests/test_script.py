@@ -2,6 +2,8 @@
 
 import random
 
+import pytest
+
 from game import FULL, QUICK, Choice, Game, Outcome, WordPair
 from game import script
 from game.script import _Questions
@@ -205,9 +207,39 @@ def test_reveal_when_the_impostor_leaves():
 
 def test_story_comes_from_claude_when_it_keeps_the_secret():
     result = finished(None).result
-    claude = FakeClaude("Ana said chewy. Ben said sweet. Somebody was bluffing...")
-    assert script.reveal_story(result, claude) == "Ana said chewy. Ben said sweet. Somebody was bluffing..."
-    assert "chewy" in claude.prompt
+    line = "Four friends walked into this call. Not all of them were honest..."
+    claude = FakeClaude(line)
+    assert script.reveal_story(result, claude) == line
+    assert "do NOT recap" in claude.prompt
+
+
+@pytest.mark.parametrize("line", [
+    "Ana said chewy. Ben said sweet. Somebody was bluffing...",
+    "After \"CHEWY!\", nothing made sense...",
+])
+def test_the_line_before_the_reveal_never_repeats_a_clue(line):
+    """CHE-35: the host went back over the clues right before the reveal."""
+    result = finished(None).result
+    assert script.reveal_story(result, FakeClaude(line)) == script.fallback_story(result)
+
+
+def test_part_of_a_longer_word_is_not_a_repeated_clue():
+    result = finished(None).result  # "red" is a clue
+    line = "I tired of this lie hours ago, and I'm bored..."
+    assert script.reveal_story(result, FakeClaude(line)) == line
+
+
+def test_a_rambling_line_is_replaced():
+    result = finished(None).result
+    assert script.reveal_story(result, FakeClaude("blah " * 80)) == script.fallback_story(result)
+
+
+def test_a_rematch_gets_a_different_ready_made_line():
+    from dataclasses import replace
+
+    result = finished(None).result
+    lines = [script.fallback_story(replace(result, game_number=n)) for n in (1, 2, 3)]
+    assert len(set(lines)) == 3
 
 
 def test_story_falls_back_when_it_leaks_a_word_or_fails():
@@ -289,10 +321,10 @@ def test_the_quick_story_is_asked_to_be_shorter():
 
     script.reveal_story(game.result, claude)
 
-    assert "under 40 words" in claude.prompt and "2 spoken sentences" in claude.prompt
+    assert "under 25 words" in claude.prompt
     full = FakeClaude("A story.")
     script.reveal_story(finished("Ana").result, full)
-    assert "under 80 words" in full.prompt and "3 to 4 spoken sentences" in full.prompt
+    assert "under 35 words" in full.prompt
 
 
 def test_the_last_round_line_fits_a_one_round_game():

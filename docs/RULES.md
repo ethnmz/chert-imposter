@@ -17,7 +17,7 @@ the game. `Game()` defaults to `FULL`. The format is saved with the game, so a r
 | Interrogation questions per round | 1 | 2 |
 | Discussion | until a player calls the vote, at most 60 s | same |
 | Said about the game at the start | `rules(QUICK)`: just the premise, 13 words | `RULES`: the premise and the choice after each round, 27 words |
-| Reveal story | 2 sentences, under 40 words | 3 to 4 sentences, under 80 words |
+| Line before the reveal | 1 or 2 sentences, under 25 words | 1 or 2 sentences, under 35 words |
 | After the reveal | Goodbye: "call me back" for a rematch (`call_back`) | "Play again?" in the same call, if another game still fits (otherwise `call_back`) |
 
 **Estimated length on a real call** (CHE-32), from a time model of the host script that matched Akshi's
@@ -81,7 +81,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 - **The group wins** only if the Impostor alone has the most votes.
 - **The Impostor wins** if someone else has the most votes, the top is a tie, or nobody voted.
 - If the Impostor leaves the call, or too few players are left, the game ends with no points.
-- The host tells a short story from the real clues (Claude, optional), then who voted for whom, then the facts: who the Impostor was, both words, and the result. The facts always come from code (`reveal_facts`), never from Claude.
+- The host builds suspense in a sentence or two (Claude, optional) without going back over the clues (decision 21), then who voted for whom, then the facts: who the Impostor was, both words, and the result. The facts always come from code (`reveal_facts`), never from Claude.
 - If the host restarts after the votes are counted but before it finishes the reveal, it repeats the reveal with the saved votes (decision 20).
 
 ## Scoring
@@ -162,6 +162,11 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 ## Decided Dec 29 (Aditri): an unfinished reveal is repeated (CHE-45)
 
 20. **A restart never loses the result.** If the host restarts after the votes are counted but before it has finished the reveal (scores read, recap sent), it says "Sorry, I dropped out for a second. I've still got your votes, so here's the reveal." (`script.back_for_reveal`) and repeats the whole reveal from the saved game. Nobody votes again, scores aren't added twice, and "play again?" follows as usual. The saved game marks the reveal finished only after the scores and recap (`Game.revealed`, `mark_revealed`), so a restart partway through repeats it, and the recap may then be sent twice. A game that ended before any clue (a word text failed) is never revealed, as before. Games saved before this change are treated as revealed.
+
+## Changed Dec 29 after the second playtest (CHE-35)
+
+21. **The clues aren't recapped before the reveal.** Players had just heard them, and the questions had already roasted them. The reveal story is now one or two sentences of suspense about how the game went. Claude is told not to retell any clue or name a player, and code replaces a draft that repeats a clue or runs long (`script.reveal_story`).
+22. **No rules on a rematch.** In the same call the host only says "Game 2. New words." In a new call, the rules are skipped when everyone who checked in was already in `players.json` before the call. One new player is enough to hear them (`facetime.host.welcome`, `veterans`).
 
 ## Changed Dec 29 after the second playtest (CHE-36)
 
