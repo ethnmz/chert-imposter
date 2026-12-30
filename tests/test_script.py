@@ -78,6 +78,20 @@ def test_the_texted_round_or_guess_names_both_replies_and_the_tie_rule():
 # ---- interrogation ----------------------------------------------------------
 
 
+@pytest.mark.parametrize("said, repeated", [
+    ("Um, flavorful.", "flavorful"), ("Thick.", "Thick"), ("Uh, um... Sonic.", "Sonic"),
+    ("Umbrella.", "Umbrella"), ("Ermine", "Ermine"), ("Really?", "Really?"), ("Um.", "Um."), ("...", "..."),
+])
+def test_the_host_repeats_a_clue_without_the_um_or_the_full_stop(said, repeated):
+    assert script.quoted(said) == repeated
+
+
+def test_a_ready_made_roast_quotes_the_clean_clue():
+    for index in range(len(script.ROASTS)):
+        line = script.fallback_question({"player": "Ana", "text": "Um, thick.", "round": 1}, index)
+        assert '"thick"' in line and "Um" not in line
+
+
 def test_targets_skipped_then_repeated_then_shortest():
     game = after_clues({"Ana": "chewy", "Ben": None, "Cy": "sugary snack", "Di": "Chewy"})
     picked = [c["player"] for c in script.interrogation_targets(game, limit=3)]

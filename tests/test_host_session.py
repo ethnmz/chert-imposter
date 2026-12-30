@@ -946,6 +946,53 @@ async def test_nobody_texting_round_or_guess_means_guess_after_the_wait():
 
 
 @needs_game
+async def test_a_missing_round_or_guess_gets_one_reminder_naming_only_who_is_missing():
+    state = in_decision()
+    call, _ = await decide_by_text(state, [(2, "Ana", "ROUND"), (3, "Ben", "VOTE")])
+
+    reminders = [line for line in said_by(call) if line.startswith("Still need")]
+    assert reminders == [game.script.waiting_for_decisions(["Cy"])]
+    assert "Ana" not in reminders[0] and "Ben" not in reminders[0]
+
+
+@needs_game
+async def test_quick_round_or_guess_answers_get_a_pop_and_no_reminder():
+    state = in_decision()
+    call, waited = await decide_by_text(
+        state, [(2, "Ana", "ROUND"), (3, "Ben", "ROUND"), (4, "Cy", "ROUND")])
+
+    assert waited == 4
+    assert not any(line.startswith("Still need") for line in said_by(call))
+    names = [c.args[0] for c in call.effect.await_args_list]
+    assert names[names.index("decide"):].count("clue_in") == 2  # the last answer ends the step
+
+
+@needs_game
+async def test_an_answer_landing_during_the_pop_stops_the_reminder():
+    from facetime.host import collect_text_decisions
+
+    state = in_decision()
+    state.record_clue(state.current_speaker, "sweet")
+    state.end_interrogation()
+    clock = {"now": 0.0}
+
+    async def sleep(seconds):
+        clock["now"] += seconds
+        if clock["now"] == 6:
+            state.record_decision("Ana", game.Choice.VOTE)
+
+    async def effect(name):
+        for name in ("Ben", "Cy"):
+            state.record_decision(name, game.Choice.VOTE)
+    call = AsyncMock()
+    call.effect.side_effect = effect
+    await collect_text_decisions(state, call, sleep)
+
+    assert said_by(call) == [game.script.decision_by_text()]
+    assert state.phase == game.Phase.DISCUSSION
+
+
+@needs_game
 async def test_a_texted_round_or_guess_tie_means_guess():
     state = in_decision("Ana", "Ben", "Cy", "Di")
     call, waited = await decide_by_text(state, [

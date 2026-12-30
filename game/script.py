@@ -181,14 +181,14 @@ def interrogation_targets(game: Game, limit: int | None = None) -> list[dict]:
     if limit is None:
         limit = game.format.questions_per_round
     clues = [c for c in game.clues if c["round"] == game.round and c["player"] in game.players]
-    said = [name_key(c["text"]) for c in clues if c["text"]]
+    said = [name_key(quoted(c["text"])) for c in clues if c["text"]]
 
     def vagueness(item: tuple[int, dict]) -> tuple[int, int, int]:
         index, clue = item
         if clue["text"] is None:
             return (0, 0, index)
-        repeated = said.count(name_key(clue["text"])) > 1
-        return (1 if repeated else 2, len(clue["text"]), index)
+        repeated = said.count(name_key(quoted(clue["text"]))) > 1
+        return (1 if repeated else 2, len(quoted(clue["text"])), index)
 
     ranked = sorted(enumerate(clues), key=vagueness)
     picked = [clue for _, clue in ranked[:limit]]
@@ -270,12 +270,21 @@ def comeback(round_number: int, start: int = 0) -> str:
     return COMEBACKS[(start + round_number - 1) % len(COMEBACKS)]
 
 
+FILLER = re.compile(r"^(?:(?:u+m+|u+h+|e+r+m*|h+m+|a+h+)\b[\s,.…-]*)+", re.IGNORECASE)
+
+
+def quoted(text: str) -> str:
+    """A clue as the host repeats it: "Um, flavorful." is "flavorful". The game keeps
+    what was said; a clue that is nothing but "um" stays as it is."""
+    return FILLER.sub("", text).strip(" ,.;:…") or text
+
+
 def fallback_question(clue: dict, index: int = 0, start: int = 0) -> str:
     """A roast that works for any clue. `index`: which question of the round it is.
     `start`: the game's `variety`."""
     lines = SILENT_ROASTS if clue["text"] is None else ROASTS
     line = lines[(start + (clue["round"] - 1) * FULL.questions_per_round + index) % len(lines)]
-    return line.format(player=clue["player"], clue=clue["text"])
+    return line.format(player=clue["player"], clue=quoted(clue["text"] or ""))
 
 
 def interrogation_questions(
@@ -303,7 +312,7 @@ def _draft_questions(client: anthropic.Anthropic, game: Game, targets: list[dict
 
     assert game.pair is not None
     round_clues = "\n".join(
-        f"- {c['player']}: {c['text'] or '(no clue)'}" for c in game.clues if c["round"] == game.round
+        f"- {c['player']}: {quoted(c['text'] or '(no clue)')}" for c in game.clues if c["round"] == game.round
     )
     asks = "\n".join(f"{i + 1}. {c['player']}" for i, c in enumerate(targets))
     prompt = (
@@ -354,6 +363,11 @@ def decision_prompt() -> str:
 def decision_by_text() -> str:
     """After a round when players can text (CHE-29): everyone answers at once, unheard."""
     return "Another round, or guess the Impostor? Text me ROUND or VOTE. A tie means we guess."
+
+
+def waiting_for_decisions(names: list[str]) -> str:
+    """Says who hasn't answered yet, never what anyone answered."""
+    return f"Still need a ROUND or VOTE from {_join(names)}."
 
 
 def last_round_done(max_rounds: int = FULL.max_rounds) -> str:

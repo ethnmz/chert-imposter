@@ -32,6 +32,7 @@ TEXT_WAIT = 14  # seconds to wait for a texted answer after offering it (inside 
 WORD_PAUSE = 5  # seconds to read the word text before the clues start (CHE-29)
 VOTE_SECONDS = 30  # how long players have to text their vote (CHE-29)
 DECISION_SECONDS = 15  # how long players have to text ROUND or VOTE after a round
+DECISION_REMINDER = 6  # one spoken reminder if a ROUND or VOTE is still missing by then
 VOTE_REMINDER = 15  # one spoken reminder if a vote is still missing by then
 CHECKIN_SECONDS = 45  # how long players have to text their name at the start of a call
 CHECKIN_REMINDER = 20  # one spoken reminder if there are too few players by then
@@ -313,15 +314,24 @@ async def collect_text_decisions(game: "Game", call: Call, sleep=asyncio.sleep, 
     so nobody hears the others' answers first and the host doesn't go round the call.
 
     Returns when the last answer is in (the game then decides by itself) or after
-    DECISION_SECONDS. It never stops early on a clear majority: a late VOTE would then
+    DECISION_SECONDS, with a pop per answer and one spoken reminder, so the wait is
+    never silent (the Dec 29 call had 15 s of nothing here). It never stops early on a clear majority: a late VOTE would then
     end the discussion, and a late ROUND could be taken as a clue (CHE-41).
     The caller closes the decision: missing answers don't count.
     """
     from game import Phase
 
     await call.say(script.decision_by_text())
-    waited = 0.0
+    waited, reminded, heard = 0.0, False, len(game.decisions)
     while game.phase == Phase.DECISION and waited < DECISION_SECONDS:
+        if len(game.decisions) > heard:
+            heard += 1
+            await effect(call, "clue_in")
+        if not reminded and waited >= DECISION_REMINDER:
+            reminded = True
+            missing = [p for p in game.players if p not in game.decisions]
+            if game.phase == Phase.DECISION and missing:  # not settled during the pop
+                await call.say(script.waiting_for_decisions(missing))
         await sleep(poll)
         waited += poll
 
