@@ -8,6 +8,8 @@ from game import Game, WordPair
 from game.words import (
     CATEGORIES,
     HISTORY_SIZE,
+    OBVIOUS_PAIRS,
+    RECENT_CATEGORIES,
     WORD_BANK,
     PlayedPairs,
     _PairAnswer,
@@ -169,9 +171,9 @@ def test_a_history_that_cannot_be_saved_still_works_for_this_call(tmp_path):
 
 def test_recent_categories_are_newest_first():
     played = PlayedPairs()
-    for pair in (WORD_BANK[0], WORD_BANK[4], WORD_BANK[10], WORD_BANK[13]):
-        played.add(pair)
-    assert played.recent_categories() == ["Places", "Animals", "Drinks"]
+    for category in ("Candy", "Drinks", "Animals", "Places"):
+        played.add(next(p for p in WORD_BANK if p.category == category))
+    assert played.recent_categories(3) == ["Places", "Animals", "Drinks"]
 
 
 def test_the_category_for_claude_avoids_recent_ones_ignoring_case():
@@ -215,3 +217,34 @@ def test_the_bank_treats_a_played_pair_as_played_ignoring_case_and_order():
     used = [WordPair(p.category, p.odd.upper(), p.common.lower()) for p in WORD_BANK[1:]]
     pick = pick_from_bank(random.Random(0), used)
     assert frozenset((pick.common, pick.odd)) == frozenset((WORD_BANK[0].common, WORD_BANK[0].odd))
+
+
+# ---- less obvious, more varied pairs (CHE-36) --------------------------------
+
+
+def test_the_bank_has_no_obvious_twins():
+    obvious = {frozenset(w.lower() for w in pair) for pair in OBVIOUS_PAIRS}
+    assert not [p for p in WORD_BANK if frozenset((p.common.lower(), p.odd.lower())) in obvious]
+
+
+@pytest.mark.parametrize("common, odd", [("Tennis", "Pickleball"), ("pickleball", "TENNIS")])
+def test_an_obvious_twin_from_claude_is_rejected(common, odd):
+    claude = FakeClaude(_PairAnswer(category="Sports", common=common, odd=odd))
+    assert generate_pair(claude) is None
+
+
+def test_the_bank_is_spread_over_many_categories():
+    counts = {}
+    for pair in WORD_BANK:
+        counts[pair.category] = counts.get(pair.category, 0) + 1
+    assert len(counts) >= 20 and max(counts.values()) <= 4
+
+
+def test_games_in_a_row_come_from_different_categories():
+    """With Claude down, a whole evening of games still changes subject every time."""
+    for seed in range(20):
+        rng, played = random.Random(seed), PlayedPairs()
+        for _ in range(RECENT_CATEGORIES + 1):
+            played.add(choose_pair(rng, used=played.pairs,
+                                   avoid_categories=played.recent_categories()))
+        assert len({p.category for p in played.pairs}) == RECENT_CATEGORIES + 1
