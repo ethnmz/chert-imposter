@@ -34,6 +34,7 @@ VOTE_SECONDS = 30  # how long players have to text their vote (CHE-29)
 DECISION_SECONDS = 15  # how long players have to text ROUND or VOTE after a round
 DECISION_REMINDER = 6  # one spoken reminder if a ROUND or VOTE is still missing by then
 VOTE_REMINDER = 15  # one spoken reminder if a vote is still missing by then
+TIE_WARNING = 10  # seconds left when the host asks again for the group's pick after a tie
 CHECKIN_SECONDS = 45  # how long players have to text their name at the start of a call
 CHECKIN_REMINDER = 20  # one spoken reminder if there are too few players by then
 CHECKIN_MIN = 20  # the shortest check-in: a new player needs time to type a number
@@ -309,6 +310,30 @@ async def collect_text_votes(game: "Game", call: Call, sleep=asyncio.sleep, poll
         waited += poll
 
 
+async def break_tie(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
+    """The vote tied (CHE-40): the group argues it out, and everyone texts the name
+    they agreed on (`imessage.play.handle_text` records it).
+
+    Returns once more than half have texted the same name or after TIEBREAK_SECONDS,
+    with a pop per player and one warning. The caller closes the tiebreak.
+    """
+    from game import TIEBREAK_SECONDS, Phase
+
+    await call.say(script.tie_start(list(game.tied)))
+    await effect(call, "go")
+    waited, warned, heard = 0.0, False, len(game.picks)
+    while game.phase == Phase.TIEBREAK and waited < TIEBREAK_SECONDS:
+        if len(game.picks) > heard:
+            heard += 1
+            await effect(call, "clue_in")
+        if not warned and waited >= TIEBREAK_SECONDS - TIE_WARNING:
+            warned = True
+            if game.phase == Phase.TIEBREAK:  # not settled during the pop
+                await call.say(script.tie_warning(TIE_WARNING))
+        await sleep(poll)
+        waited += poll
+
+
 async def collect_text_decisions(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
     """Everyone texts ROUND or VOTE at once (`imessage.play.handle_text` records it),
     so nobody hears the others' answers first and the host doesn't go round the call.
@@ -465,9 +490,16 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                 except GameError:
                     prompt = script.vote_unclear(player, others)
         await act(when(Phase.VOTING)(lambda g: g.close_voting()))
-        if game.phase == Phase.REVEAL:
+        if game.phase in (Phase.TIEBREAK, Phase.REVEAL):
             await effect(call, "votes_done")
             await call.say(script.votes_in())
+
+    if game.phase == Phase.TIEBREAK:
+        if text_votes:  # picks are texted, so in a rehearsal the tie stands
+            await break_tie(game, call, sleep)
+        await act(when(Phase.TIEBREAK)(lambda g: g.close_tiebreak()))
+        if text_votes and game.result.outcome in (Outcome.CREW_WINS, Outcome.IMPOSTOR_WINS):
+            await call.say(script.tie_end(game.result.accused))
 
     if game.phase != Phase.REVEAL:
         raise ValueError("Expected confirmed words or a resumed game")
@@ -512,10 +544,12 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
 
 def story_so_far(game):
     """The result this game would have if voting closed now, from a copy, for the story."""
-    from game import Game
+    from game import Game, Phase
 
     copy = Game.from_dict(game.to_dict())
     copy.close_voting()
+    if copy.phase == Phase.TIEBREAK:
+        copy.close_tiebreak()
     return copy.result
 
 

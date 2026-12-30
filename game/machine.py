@@ -12,6 +12,8 @@ Phases, in order:
                         +------ "another round" ----------+       start_game() again <---+
                                                                   or end_session() -> ENDED
 
+A tie for the most votes goes VOTING -> TIEBREAK -> REVEAL (CHE-40).
+
 Timeouts belong to the host. When one fires, the host calls the matching
 close_*/skip_*/end_* method and the game moves on with what it has.
 """
@@ -20,13 +22,14 @@ from __future__ import annotations
 
 import random
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 
 MIN_PLAYERS = 3
 MAX_PLAYERS = 8
 MAX_ROUNDS = 3  # full game: after this many clue rounds the group has to vote
 DISCUSSION_SECONDS = 60  # cap: the vote starts sooner if a player says "let's vote" or texts VOTE
+TIEBREAK_SECONDS = 30  # how long the group has to agree on one of the tied players (CHE-40)
 
 
 def name_key(name: str) -> str:
@@ -47,6 +50,7 @@ class Phase(StrEnum):
     DECISION = "decision"
     DISCUSSION = "discussion"
     VOTING = "voting"
+    TIEBREAK = "tiebreak"
     REVEAL = "reveal"
     ENDED = "ended"
 
@@ -57,8 +61,8 @@ class Choice(StrEnum):
 
 
 class Outcome(StrEnum):
-    CREW_WINS = "crew_wins"  # the Impostor alone got the most votes
-    IMPOSTOR_WINS = "impostor_wins"  # anyone else on top, a tie for the top, or no votes
+    CREW_WINS = "crew_wins"  # the Impostor alone got the most votes, or was picked after a tie
+    IMPOSTOR_WINS = "impostor_wins"  # anyone else on top or picked, a tie nobody broke, or no votes
     IMPOSTOR_LEFT = "impostor_left"  # the Impostor dropped mid-game; nobody scores
     NOT_ENOUGH_PLAYERS = "not_enough_players"  # drops left fewer than MIN_PLAYERS; nobody scores
 
@@ -82,7 +86,8 @@ class Format:
     play_again: bool = True  # False: one game per call, then "call me back"
     # Worst case for one more game in the same call, in seconds: base + per player
     # (CHE-32). From the host-script time model in docs/RULES.md, already scaled to
-    # real-call speed: every round played, the full discussion, a 30 s text vote.
+    # real-call speed: every round played, the full discussion, a 30 s text vote,
+    # and a tie the group argues over to the end (CHE-40, 45 s).
     game_seconds: tuple[int, int] = (0, 0)
 
     def worst_case_seconds(self, players: int) -> int:
@@ -94,11 +99,11 @@ class Format:
 # Calls last up to 15 minutes (Dec 27): the full game is the default, and a
 # second one is offered only if it still fits (CHE-32).
 FULL = Format("full", MAX_ROUNDS, DISCUSSION_SECONDS, questions_per_round=2, story_words=35,
-              game_seconds=(374, 24))
+              game_seconds=(419, 24))
 # One clue round, one game per call. Made for Chert's old 5-minute limit (CHE-7,
 # Dec 18); still available with GAME_FORMAT=quick.
 QUICK = Format("quick", max_rounds=1, discussion_seconds=DISCUSSION_SECONDS, questions_per_round=1,
-               story_words=25, play_again=False, game_seconds=(212, 10))
+               story_words=25, play_again=False, game_seconds=(257, 10))
 FORMATS = {f.name: f for f in (FULL, QUICK)}
 
 
@@ -114,11 +119,12 @@ class Result:
     odd_word: str
     rounds: int
     votes: dict[str, str]  # voter -> who they voted for
-    accused: list[str]  # player(s) with the most votes; more than one means a tie
+    accused: list[str]  # who the group accused; more than one means a tie nobody broke
     clues: list[dict]  # {"round", "player", "text", "source"}; text is None when skipped
     interrogations: list[dict]  # {"round", "player", "question", "answer"}
     scores: dict[str, int]  # running total for the whole session
     format: str = FULL.name  # the Format's name (older saves have none: full)
+    tied: list[str] = field(default_factory=list)  # who tied for the most votes, if anyone did
 
 
 class Game:
@@ -140,6 +146,8 @@ class Game:
         self.interrogations: list[dict] = []
         self.decisions: dict[str, Choice] = {}
         self.votes: dict[str, str] = {}
+        self.tied: list[str] = []  # who tied for the most votes
+        self.picks: dict[str, str] = {}  # tiebreak: player -> which tied player they texted
         self.result: Result | None = None
         # False from the vote count (or a stopped game) until the host has finished
         # the reveal, so a restarted host knows to repeat it (CHE-45).
@@ -185,6 +193,9 @@ class Game:
         self.decisions.pop(player, None)
         # Their vote goes, and anyone who voted for them votes again.
         self.votes = {v: t for v, t in self.votes.items() if player not in (v, t)}
+        self.picks = {v: t for v, t in self.picks.items() if player not in (v, t)}
+        if player in self.tied:
+            self.tied.remove(player)
 
         if player == self.impostor:
             self._reveal(Outcome.IMPOSTOR_LEFT)
@@ -222,6 +233,8 @@ class Game:
         self.interrogations = []
         self.decisions = {}
         self.votes = {}
+        self.tied = []
+        self.picks = {}
         self.result = None
         self.phase = Phase.WORDS
 
@@ -320,6 +333,33 @@ class Game:
         self._require(Phase.VOTING)
         self._tally()
 
+    # ---- breaking a tie (CHE-40) --------------------------------------------
+
+    def tied_for(self, name: str) -> list[str]:
+        """The tied players this one can pick: never themselves."""
+        player = self._player(name)
+        return [p for p in self.tied if p != player]
+
+    def record_pick(self, name: str, target: str) -> None:
+        """Which tied player this one says the group chose. It can be changed.
+
+        The pick stands once more than half the players have sent the same name,
+        so one player (the Impostor, say) can't decide for everyone.
+        """
+        self._require(Phase.TIEBREAK)
+        player, target = self._player(name), self._player(target)
+        if player == target:
+            raise GameError("You cannot pick yourself.")
+        if target not in self.tied:
+            raise GameError(f"{target} is not one of the tied players.")
+        self.picks[player] = target
+        self._advance_if_complete()
+
+    def close_tiebreak(self) -> None:
+        """Timeout: the group didn't agree, so the tie stands and the Impostor wins."""
+        self._require(Phase.TIEBREAK)
+        self._reveal(Outcome.IMPOSTOR_WINS, list(self.tied))
+
     # ---- end --------------------------------------------------------------
 
     def end_session(self) -> None:
@@ -361,6 +401,8 @@ class Game:
             "interrogations": [dict(i) for i in self.interrogations],
             "decisions": {p: c.value for p, c in self.decisions.items()},
             "votes": dict(self.votes),
+            "tied": list(self.tied),
+            "picks": dict(self.picks),
             "result": asdict(self.result) if self.result else None,
             "revealed": self.revealed,
         }
@@ -383,6 +425,8 @@ class Game:
         game.interrogations = [dict(i) for i in data["interrogations"]]
         game.decisions = {p: Choice(c) for p, c in data["decisions"].items()}
         game.votes = dict(data["votes"])
+        game.tied = list(data.get("tied", []))  # older saves have no tiebreak
+        game.picks = dict(data.get("picks", {}))
         game.revealed = data.get("revealed", True)  # older saves: as before, never replayed
         if data["result"]:
             game.result = Result(**{**data["result"], "outcome": Outcome(data["result"]["outcome"])})
@@ -443,11 +487,26 @@ class Game:
             self.close_decision()
         elif self.phase is Phase.VOTING and set(self.votes) >= set(self.players):
             self._tally()
+        elif self.phase is Phase.TIEBREAK:
+            agreed = next((p for p, n in Counter(self.picks.values()).items()
+                           if n > len(self.players) / 2), None)
+            if agreed is None and len(self.tied) == 1:
+                agreed = self.tied[0]  # everyone they were tied with has left
+            if agreed is not None:
+                self._accuse([agreed])
 
     def _tally(self) -> None:
         counts = Counter(self.votes.values())
         top = max(counts.values(), default=0)
         accused = [p for p in self._seating() if top and counts[p] == top]
+        if len(accused) > 1:
+            self.tied = accused
+            self.picks = {}
+            self.phase = Phase.TIEBREAK
+        else:
+            self._accuse(accused)
+
+    def _accuse(self, accused: list[str]) -> None:
         caught = accused == [self.impostor]
         self._reveal(Outcome.CREW_WINS if caught else Outcome.IMPOSTOR_WINS, accused)
 
@@ -475,6 +534,7 @@ class Game:
             interrogations=[dict(i) for i in self.interrogations],
             scores=dict(self.scores),
             format=self.format.name,
+            tied=list(self.tied),
         )
         self.revealed = False
         self.phase = Phase.REVEAL

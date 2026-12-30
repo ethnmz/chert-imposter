@@ -410,3 +410,22 @@ def test_a_big_groups_clues_come_a_few_at_a_time_and_nobody_is_left_out():
     assert [clue for _, clue in first + second] == ["a", "b", "c", "d", "e"]
     clock.now += 3
     assert director.scene().clues == ()
+
+
+def test_a_tie_shows_the_countdown_once_the_host_has_said_so():
+    game = table(upto=Phase.VOTING)
+    a, b, c, d = game.players
+    for voter, target in ((a, b), (b, a), (c, a), (d, b)):
+        game.record_vote(voter, target)
+    assert game.phase is Phase.TIEBREAK
+    director, call, quiet, clock = directed(game)
+    seen = []
+    quiet.during = lambda what: seen.append(director.scene())
+    asyncio.run(call.say(script.votes_in()))
+    asyncio.run(call.say(script.tie_start(game.tied)))
+    assert [scene.icon for scene in seen] == ["tick", None]
+    clock.now += 10
+    scene = director.scene()
+    assert (scene.icon, scene.seconds, scene.face) == ("ring", 20, "suspicious")
+    clock.now += 16
+    assert director.scene().face == "nervous" and director.scene().shake

@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 from game.machine import (
     DISCUSSION_SECONDS,
+    TIEBREAK_SECONDS,
     FORMATS,
     FULL,
     MAX_PLAYERS,
@@ -445,6 +446,23 @@ def votes_in() -> str:
     return "All the votes are in."
 
 
+def tie_start(tied: list[str], seconds: int = TIEBREAK_SECONDS) -> str:
+    """The vote tied (CHE-40): the group talks it out and texts in one name."""
+    return (f"It's a tie between {_join(tied)}! You've got {seconds} seconds to agree on one. "
+            "It only counts if more than half of you text me the same name. Go!")
+
+
+def tie_warning(seconds_left: int = 10) -> str:
+    return f"Text me the name you agreed on. {seconds_left} seconds left."
+
+
+def tie_end(accused: list[str]) -> str:
+    """`accused`: the one player the group settled on, or everyone still tied."""
+    if len(accused) == 1:
+        return f"Okay, so it's {accused[0]}."
+    return "Time's up, and you couldn't agree on anyone."
+
+
 def back_for_reveal() -> str:
     """The host restarted after the votes were counted (CHE-45): the reveal is repeated."""
     return "Sorry, I dropped out for a second. I've still got your votes, so here's the reveal."
@@ -500,6 +518,8 @@ def _vote_summary(result: Result) -> str:
         return "Nobody voted."
     if len(result.accused) > 1:
         return f"It's a tie between {_join(result.accused)}."
+    if result.tied:
+        return f"After a tie, you settled on {result.accused[0]}."
     return f"Most of you voted for {result.accused[0]}."
 
 

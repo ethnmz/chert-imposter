@@ -826,14 +826,14 @@ async def test_a_missing_text_vote_gets_one_reminder_then_counts_as_an_abstentio
     from facetime.host import VOTE_SECONDS
 
     state, call = in_voting(), AsyncMock()
-    sleep = texting(state, [(2, "Ana", "Ben"), (3, "Ben", "Ana")])
+    sleep = texting(state, [(2, "Ana", "Ben"), (3, "Ben", "Cy")])
 
     result = await play(state, call, sleep=sleep, text_votes=True)
 
     said = said_by(call)
     assert said.count(game.script.waiting_for_votes(["Cy"])) == 1
-    assert sleep.clock["now"] == VOTE_SECONDS
-    assert result.votes == {"Ana": "Ben", "Ben": "Ana"}
+    assert sleep.clock["now"] >= VOTE_SECONDS
+    assert result.votes == {"Ana": "Ben", "Ben": "Cy"}
 
 
 @needs_game
@@ -1218,7 +1218,7 @@ async def test_games_continue_only_while_the_next_one_fits():
 async def test_more_players_need_more_time_for_another_game():
     small, big = lobby("Ana", "Ben", "Cy"), lobby(*"Ana Ben Cy Dee Eli Fay Gus Hal".split())
     assert needed(big) > needed(small)
-    for state, minutes, offered in ((small, 7, True), (big, 7, False)):
+    for state, minutes, offered in ((small, 6, True), (big, 6, False)):
         call, words, pair, clock = timed_session(state, minutes, again="no")
         await host_session(state, call, pick_pair=pair, deliver_words=words, recap=AsyncMock(),
                            sleep=AsyncMock(), call_limit=900, clock=clock)
@@ -1327,3 +1327,101 @@ async def test_no_story_when_the_impostor_leaves_during_the_vote():
     said = [c.args[0] for c in call.say.await_args_list]
     assert result.outcome == game.Outcome.IMPOSTOR_LEFT
     assert "A story." not in said and any("left the call" in line for line in said)
+
+
+# ---- breaking a tie by text (CHE-40) ------------------------------------------
+
+
+def in_tiebreak():
+    """Everyone has one vote each."""
+    state = in_voting()
+    for voter, target in (("Ana", "Ben"), ("Ben", "Cy"), ("Cy", "Ana")):
+        state.record_vote(voter, target)
+    assert state.phase == game.Phase.TIEBREAK
+    return state
+
+
+def picking(state, at):
+    """A sleep that records texted picks at set moments, once there is a tie."""
+    clock = {"now": 0.0}
+
+    async def sleep(seconds):
+        if state.phase != game.Phase.TIEBREAK:
+            return
+        clock["now"] += seconds
+        for moment, player, pick in list(at):
+            if moment <= clock["now"]:
+                at.remove((moment, player, pick))
+                state.record_pick(player, pick)
+    sleep.clock = clock
+    return sleep
+
+
+@needs_game
+async def test_a_tie_is_settled_as_soon_as_most_have_texted_the_same_name():
+    state, call = in_voting(), AsyncMock()
+    state.record_vote("Ana", "Ben")
+    state.record_vote("Ben", "Cy")
+
+    picks = picking(state, [(6, "Ana", "Cy"), (8, "Ben", "Cy")])
+
+    async def sleep(seconds):
+        if state.phase == game.Phase.VOTING:
+            state.record_vote("Cy", "Ana")
+        else:
+            await picks(seconds)
+
+    result = await play(state, call, sleep=sleep, text_votes=True)
+
+    said = said_by(call)
+    start = said.index(game.script.votes_in())
+    assert said[start + 1:start + 3] == [game.script.tie_start(state.tied),
+                                         "Okay, so it's Cy."]
+    assert picks.clock["now"] == 8  # no waiting once they agree
+    assert result.accused == ["Cy"] and len(result.tied) == 3
+    call.receive.assert_not_awaited()
+
+
+@needs_game
+async def test_without_agreement_the_tie_ends_after_thirty_seconds_with_one_warning():
+    state, call = in_tiebreak(), AsyncMock()  # also what a restart mid-tiebreak looks like
+    sleep = picking(state, [(3, "Ana", "Cy")])
+
+    result = await play(state, call, sleep=sleep, text_votes=True)
+
+    said = said_by(call)
+    assert said[:3] == [game.script.tie_start(list(state.order)), game.script.tie_warning(10),
+                        "Time's up, and you couldn't agree on anyone."]
+    assert sleep.clock["now"] == game.TIEBREAK_SECONDS
+    assert result.outcome == game.Outcome.IMPOSTOR_WINS and len(result.accused) == 3
+
+
+@needs_game
+async def test_without_texting_a_tie_stands():
+    state, call = in_tiebreak(), AsyncMock()
+    result = await play(state, call, sleep=AsyncMock())
+    assert result.outcome == game.Outcome.IMPOSTOR_WINS
+    assert not any("agree" in line for line in said_by(call))
+
+
+@needs_game
+async def test_the_impostor_leaving_mid_tiebreak_skips_the_groups_pick():
+    state, call = in_tiebreak(), AsyncMock()
+
+    async def sleep(seconds):
+        if state.phase == game.Phase.TIEBREAK:
+            state.remove_player(state.impostor)
+    result = await play(state, call, sleep=sleep, text_votes=True)
+    assert result.outcome == game.Outcome.IMPOSTOR_LEFT
+    assert not any(line.startswith(("Okay, so it's", "Time's up")) for line in said_by(call))
+
+
+@needs_game
+async def test_the_early_story_copes_with_a_vote_that_is_tied_so_far():
+    from facetime.host import story_so_far
+
+    state = in_voting()
+    state.record_vote("Ana", "Ben")
+    state.record_vote("Ben", "Ana")
+    assert story_so_far(state).clues == state.clues
+    assert state.phase == game.Phase.VOTING

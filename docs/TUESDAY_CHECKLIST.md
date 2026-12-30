@@ -43,5 +43,5 @@ For Ethan, who hosts. Covers CHE-22, CHE-30, CHE-33, CHE-34, CHE-35, CHE-36 and 
 
 ## To decide on the call
 
-- [ ] CHE-40: does a tie still mean the Impostor wins, or is there a tiebreaker?
+- [x] CHE-40: after a tie, the group gets 30 seconds to agree on one of the tied players by text (RULES.md decision 27).
 - [ ] CHE-39: Game #2.
