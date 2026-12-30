@@ -270,13 +270,31 @@ def comeback(round_number: int, start: int = 0) -> str:
     return COMEBACKS[(start + round_number - 1) % len(COMEBACKS)]
 
 
-FILLER = re.compile(r"^(?:(?:u+m+|u+h+|e+r+m*|h+m+|a+h+)\b[\s,.…-]*)+", re.IGNORECASE)
+# Sounds people make while thinking, anywhere in a sentence, with the commas and dots
+# round them. "Uh-oh" and "uh-huh" are words.
+HESITATION = re.compile(
+    r"[\s,\u2026]*(?<![\w'-])(?:u+m+|u+h+m*|e+r+m*|h+m+|a+h+)(?!['-]?\w|\s+oh\b)[\s,.\u2026-]*",
+    re.IGNORECASE)
+# Words that only buy time, when they are set off at the start: "Like, sweet".
+OPENER = re.compile(r"^(?:(?:like|so|well|okay|ok|i mean|you know|let me (?:think|see))"
+                    r"\s*[,.\u2026]+\s*)+(?=\w)", re.IGNORECASE)
+THINKING = re.compile(r"^let me (?:think|see)\W*$", re.IGNORECASE)
+
+
+def without_fillers(text: str) -> str:
+    """What was said, minus the thinking sounds: "It's, um, sweet." is "It's sweet."
+    (CHE-46). Empty if there was nothing else, so the host keeps listening."""
+    def drop(match):
+        sound = match.group().strip(" ,.\u2026-")
+        return match.group() if sound == "ER" else " "  # the hospital, or the show
+    kept = OPENER.sub("", HESITATION.sub(drop, text).strip())
+    return kept if re.search(r"\w", kept) and not THINKING.match(kept) else ""
 
 
 def quoted(text: str) -> str:
-    """A clue as the host repeats it: "Um, flavorful." is "flavorful". The game keeps
-    what was said; a clue that is nothing but "um" stays as it is."""
-    return FILLER.sub("", text).strip(" ,.;:…") or text
+    """A clue as the host repeats it: "Um, flavorful." is "flavorful". A clue that
+    is nothing but "um" (it was texted) stays as it is."""
+    return without_fillers(text).strip(" ,.;:…") or text
 
 
 def fallback_question(clue: dict, index: int = 0, start: int = 0) -> str:

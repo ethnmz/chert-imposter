@@ -179,4 +179,8 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 
 ## Changed Dec 30 (Ethan): no silent waits (CHE-41)
 
-25. **"Round or guess?" is never silent, and clues are quoted cleanly.** On the Dec 29 call the longest pauses were this step: the host waited for texts and said nothing. Now each answer gets a pop, like a vote, and after 6 seconds (`DECISION_REMINDER`) the host names who still has to text. The wait is still 15 seconds; the reminder adds about 3. When the host repeats a clue it drops a leading "um" and the final full stop (`game.script.quoted`), and the same cleaned clue decides who gets questioned. The saved clue stays as it was said.
+25. **"Round or guess?" is never silent, and clues are quoted cleanly.** On the Dec 29 call the longest pauses were this step: the host waited for texts and said nothing. Now each answer gets a pop, like a vote, and after 6 seconds (`DECISION_REMINDER`) the host names who still has to text. The wait is still 15 seconds; the reminder adds about 3. When the host repeats a clue it drops a leading "um" and the final full stop (`game.script.quoted`), and the same cleaned clue decides who gets questioned. (Spoken clues are now saved without the "um" too: decision 26.)
+
+## Changed Dec 30 (Ethan): "um" isn't a clue (CHE-46)
+
+26. **Thinking sounds are dropped from spoken clues and explanations.** Before, "Um..." and a short pause ended a player's turn with "Um" as their clue. Now "um", "uh", "er" and "hmm" are removed wherever they come up, as are "like," and "so," at the start (`game.script.without_fillers`). If nothing else was said, the host keeps listening until the usual time runs out. Texted clues are saved as typed. Votes and yes/no answers are unchanged.
