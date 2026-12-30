@@ -66,6 +66,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 ## Another round or vote
 
 - Everyone texts ROUND or VOTE at the same time, within 15 seconds (decision 18). The majority decides. Without texting (rehearsals), the host asks each player out loud instead.
+- Each answer gets a pop, and after 6 seconds the host says once who still has to answer (decision 25).
 - Nobody hears anyone else's answer, and a player who doesn't answer isn't counted.
 - A tie, or nobody answering, means **vote**, so the game can't loop forever on a split group.
 - There are at most **3** clue rounds. After the third, the host skips this question and the game goes straight to discussion.
@@ -103,7 +104,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 | Words | `words_sent`, `sat_out`, `redeal` |
 | Clues | `round_start`, `your_turn`, `text_fallback_hint`, `clue_skipped` |
 | Interrogation | `clues_heard`, `interrogation_questions`, `comeback` |
-| Decision | `decision_by_text` (spoken `decision_prompt` without texting), `decision_result`, or `last_round_done(max_rounds)` when the game skips it |
+| Decision | `decision_by_text`, `waiting_for_decisions` (spoken `decision_prompt` without texting), `decision_result`, or `last_round_done(max_rounds)` when the game skips it |
 | Discussion | `discussion_start`, `discussion_warning`, `discussion_end` |
 | Voting | `vote_by_text`, `waiting_for_votes`, `votes_in` (rehearsal: `ask_vote`, `vote_unclear`, `no_self_vote`) |
 | Reveal | `reveal_story`, `votes_reveal`, then `reveal_facts`, `scoreboard`, `winner_caption` (camera) |
@@ -175,3 +176,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 ## Changed Dec 29 (Ethan): ready-made lines carry the game (CHE-41)
 
 24. **The host is fine without Claude.** There's no working Claude key for tonight's playtest, so the ready-made lines were expanded: 18 roasts, 6 for a missed clue, 7 comebacks, 9 reactions to a round and 7 lines before the reveal. Each game starts at a different place in the lists (`script.variety`, from the game's words), so games and calls don't sound the same. No line repeats within a game.
+
+## Changed Dec 30 (Ethan): no silent waits (CHE-41)
+
+25. **"Round or guess?" is never silent, and clues are quoted cleanly.** On the Dec 29 call the longest pauses were this step: the host waited for texts and said nothing. Now each answer gets a pop, like a vote, and after 6 seconds (`DECISION_REMINDER`) the host names who still has to text. The wait is still 15 seconds; the reminder adds about 3. When the host repeats a clue it drops a leading "um" and the final full stop (`game.script.quoted`), and the same cleaned clue decides who gets questioned. The saved clue stays as it was said.
