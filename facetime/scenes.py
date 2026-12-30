@@ -20,6 +20,7 @@ now? It only reads the game. It never changes it, and never holds the host up.
     the vote, by text                   a question mark; a dot per vote in
     the vote, out loud                  a question mark; each voter's name on a card
     "all the votes are in"              a tick
+    a tie, while the group agrees       the countdown again, the mascot suspicious
     the story, and who voted for whom   the mascot eyeing everyone in turn
     the drum roll                       a waiting dot with ribbons circling it
     the reveal                          the dot becomes an exclamation mark; she celebrates
@@ -34,7 +35,7 @@ import time
 from dataclasses import replace
 
 from facetime.visualizer import Scene
-from game import MIN_PLAYERS, Phase, script
+from game import MIN_PLAYERS, TIEBREAK_SECONDS, Phase, script
 
 LABELS = {"clue": "Your clue", "explanation": "Question", "decision": "Round or guess?",
           "vote": "Your vote"}
@@ -136,6 +137,8 @@ class Director:
             seconds = game.format.discussion_seconds
             if text == script.discussion_start(seconds):
                 self._timer = (self._clock(), float(seconds))
+        elif game.phase is Phase.TIEBREAK and text == script.tie_start(list(game.tied)):
+            self._timer = (self._clock(), float(TIEBREAK_SECONDS))
         result = game.result
         if game.phase is Phase.REVEAL and result is not None \
                 and text == _last_fact(result):
@@ -148,7 +151,7 @@ class Director:
     def _now(self) -> Scene:
         game = self._game
         phase = game.phase
-        if phase is not Phase.DISCUSSION:
+        if phase not in (Phase.DISCUSSION, Phase.TIEBREAK):
             self._timer = None
         if phase is not Phase.REVEAL:
             self._revealed = False
@@ -191,13 +194,17 @@ class Director:
             if player:
                 return Scene(name=player, label=LABELS["decision"], face="listening")
             return Scene(icon="two ways")
-        if phase is Phase.DISCUSSION:
+        if phase is Phase.TIEBREAK and (self._saying == script.votes_in()
+                                        or self._effect == "votes_done"):
+            return Scene(icon="tick", face="happy")
+        if phase in (Phase.DISCUSSION, Phase.TIEBREAK):
+            calm = "plain" if phase is Phase.DISCUSSION else "suspicious"
             if self._timer is None:
-                return Scene()
+                return Scene(face=calm)
             started, seconds = self._timer
             left = max(0.0, seconds - (self._clock() - started))
             return Scene(icon="ring", left=left / seconds, seconds=int(left + 0.999),
-                         shake=left <= 5, face="nervous" if left <= 5 else "plain")
+                         shake=left <= 5, face="nervous" if left <= 5 else calm)
         if phase is Phase.VOTING:
             if self._voting_by_text:
                 return Scene(icon="question", face="suspicious",

@@ -840,3 +840,38 @@ def test_a_late_vote_text_after_the_cap_is_read_as_a_ballot_not_a_trigger():
     reply = run(handle_text(session, last4("Ana"), "VOTE"))
     assert session.game.phase is Phase.VOTING and "Ana" not in session.game.votes
     assert reply.startswith("Reply with one name")
+
+
+# ---- breaking a tie by text (CHE-40) ---------------------------------------------
+
+
+def tied_session():
+    """Ana and Ben tie, two votes each."""
+    session = new_session(Phase.VOTING)
+    for voter, target in (("Ana", "Ben"), ("Ben", "Ana"), ("Cy", "Ben"), ("Di", "Ana")):
+        run(handle_text(session, last4(voter), target))
+    assert session.game.phase is Phase.TIEBREAK
+    return session
+
+
+def test_the_group_texts_in_who_they_agreed_on():
+    session = tied_session()
+    reply = run(handle_text(session, last4("Cy"), "we pick Ana"))
+    assert reply == "Got it: Ana. It counts once more than half of you text the same name."
+    assert session.game.phase is Phase.TIEBREAK
+    run(handle_text(session, last4("Di"), "ana"))
+    run(handle_text(session, last4("Ben"), "Ana!"))
+    assert session.game.phase is Phase.REVEAL
+    assert session.game.result.accused == ["Ana"]
+
+
+@pytest.mark.parametrize("name, text, options", [
+    ("Cy", "Di", "Ana or Ben"),  # not one of the tied players
+    ("Cy", "Ana or Ben", "Ana or Ben"),
+    ("Ana", "Ana", "Ben"),  # yourself
+])
+def test_an_unclear_pick_lists_who_can_be_picked(name, text, options):
+    session = tied_session()
+    reply = run(handle_text(session, last4(name), text))
+    assert reply == f"It's a tie. Reply with one name: {options}."
+    assert session.game.picks == {}

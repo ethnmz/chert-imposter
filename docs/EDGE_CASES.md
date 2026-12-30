@@ -94,7 +94,12 @@ else.
 | A player texts a second vote | The latest one counts, until the last vote is in. | game | Done |
 | Some players never vote | One spoken reminder at 15 s, then the host calls `close_voting` at 30 s. Missing votes count as abstentions. | game, host | Done |
 | Nobody votes | The Impostor wins. | game | Done |
-| A tie for the most votes | The Impostor wins. The reveal names who was tied. | game | Done |
+| A tie for the most votes | The group gets 30 s to agree on one of the tied players by text (`Phase.TIEBREAK`). It counts once more than half have texted the same name. | game, iMessage, host | Done (CHE-40) |
+| Nobody breaks the tie in time | The Impostor wins. The reveal names who was tied. | game | Done (CHE-40) |
+| One player texts a pick for everyone | It isn't enough on its own, so the Impostor can't decide it. | game | Done (CHE-40) |
+| A pick that's unclear, their own name, or not one of the tied players | Not recorded. They get a text back with the names they can pick. | iMessage | Done (CHE-40) |
+| A tied player drops during the tiebreak | Picks for them are dropped. If only one tied player is left, that one is accused. If the Impostor drops, the game ends with no points. | game | Done (CHE-40) |
+| The host restarts during the tiebreak | It names the tied players again and restarts the 30 s. Votes and picks are kept. | game, host | Done (CHE-40) |
 | Results leaking before every vote is in | Votes come by text, and nothing is said until voting closes except who still has to vote (`waiting_for_votes`). | game, host | Done |
 
 ## Reveal and after

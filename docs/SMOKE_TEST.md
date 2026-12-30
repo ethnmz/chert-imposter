@@ -52,7 +52,7 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 | Missed clue (CHE-30) | One player stays quiet until the host offers text, then says the clue out loud. It counts. In another game they stay quiet throughout: the host still questions someone else about their clue. | | |
 | Another game only if it fits | Play a 3-round game, then say "play again". With time for another game, a second one starts. Near the end of the call (after about 7 minutes with 3 players, or about 5 with 8), the host says "call me back" and doesn't ask. No game is cut off by Chert's 15:00. Note the call time at each reveal. | | |
 | Self-vote | One player texts their own name. They get a text back listing the other players, and can vote again. | | |
-| Tied vote | Split the votes 2 and 2. The reveal names the tie, and the Impostor wins. | | |
+| Tied vote | Split the votes 2 and 2. The host names the tie and gives you 30 seconds. Once 3 of 4 text the same name, it moves on at once. On another game, don't agree: the Impostor wins. | | |
 | No interrogation leaks | Over the whole game, no question from the host says either secret word. | | |
 | Secret word as a clue | Someone says their own word as a clue. The host accepts it without comment. | | |
 | "ok" to the word text | Reply "ok" to the word text. The clues start about 5 s after the host says the words are out, whether or not anyone replies, and the "ok" isn't taken as a clue. | | |

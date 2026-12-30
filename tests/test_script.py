@@ -238,6 +238,7 @@ def test_reveal_with_no_votes_and_with_a_tie():
     game.record_vote("Ana", "Ben")
     game.record_vote("Ben", "Ana")
     game.close_voting()
+    game.close_tiebreak()
     text = script.reveal_facts(game.result)
     assert "It's a tie between" in text and "tie means the Impostor gets away" in text
 

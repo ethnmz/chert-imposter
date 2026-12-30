@@ -379,6 +379,14 @@ async def handle_text(session: GameSession, sender_last4: str, text: str) -> str
             game.record_vote(player, target)
             return "Vote received."
 
+        if game.phase is Phase.TIEBREAK:
+            options = game.tied_for(player)
+            target = parse_vote(text, options, player)
+            if target is None:
+                return f"It's a tie. Reply with one name: {' or '.join(options)}."
+            game.record_pick(player, target)
+            return f"Got it: {target}. It counts once more than half of you text the same name."
+
         return None
 
     try:

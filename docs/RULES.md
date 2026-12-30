@@ -23,13 +23,14 @@ the game. `Game()` defaults to `FULL`. The format is saved with the game, so a r
 **Estimated length on a real call** (CHE-32), from a time model of the host script that matched Akshi's
 measured first game to within 3 s, scaled up 15% to real-call speed. It assumes 40 s of talk and a 15 s
 text vote when typical, and the full 60 s and 30 s in the worst case. "Round or guess?" is texted
-(decision 18): 8 s when typical, the full 15 s in the worst case.
+(decision 18): 8 s when typical, the full 15 s in the worst case. The worst case also includes a tied
+vote that the group argues over to the end (decision 27), about 45 s.
 
 | Players | First full game, 1 round | First full game, 3 rounds | Worst first game (3 rounds, 45 s check-in) | Worst for another game |
 |---|---|---|---|---|
-| 3 | 5:07 | 7:26 | 8:54 | 7:26 |
-| 5 | 5:27 | 8:14 | 9:43 | 8:13 |
-| 8 | 5:56 | 9:27 | 10:55 | 9:25 |
+| 3 | 5:07 | 7:26 | 9:39 | 8:11 |
+| 5 | 5:27 | 8:14 | 10:28 | 8:59 |
+| 8 | 5:56 | 9:27 | 11:40 | 10:11 |
 
 So one full game always fits in 15:00. A second one fits only after a short first game, which is why
 "play again?" depends on the time left (decision 17).
@@ -77,10 +78,17 @@ The sections below describe the full game. Quick differs only as shown in the ta
 - Everyone then texts the host one name, all at the same time. The host gives one reminder after 15 seconds and closes the vote after 30, or as soon as every vote is in. (In a rehearsal with no texting, it asks each player out loud instead.) You can't vote for yourself. You can change your vote until the last one is in. Missing votes when time runs out count as abstentions.
 - Votes are secret until every vote is in. Before that the host only says who still has to vote.
 
+## Breaking a tie
+
+- If two or more players tie for the most votes, the host names them and the group has **30 seconds** (`TIEBREAK_SECONDS`) to agree on one of them (decision 27).
+- Everyone texts the host the name they agreed on. It counts as soon as **more than half** the players have texted the same name (2 of 3, 3 of 4, 3 of 5). You can't text your own name, and you can change your answer until then.
+- If time runs out first, the tie stands and the Impostor wins.
+- A rehearsal with no texting has no tiebreak: the tie stands.
+
 ## Reveal
 
-- **The group wins** only if the Impostor alone has the most votes.
-- **The Impostor wins** if someone else has the most votes, the top is a tie, or nobody voted.
+- **The group wins** only if the Impostor alone has the most votes, or is the one the group agrees on after a tie.
+- **The Impostor wins** if someone else has the most votes or is agreed on, the group can't break a tie, or nobody voted.
 - If the Impostor leaves the call, or too few players are left, the game ends with no points.
 - The host builds suspense in a sentence or two (Claude, optional) without going back over the clues (decision 21), then who voted for whom, then the facts: who the Impostor was, both words, and the result. The facts always come from code (`reveal_facts`), never from Claude.
 - If the host restarts after the votes are counted but before it finishes the reveal, it repeats the reveal with the saved votes (decision 20).
@@ -107,6 +115,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 | Decision | `decision_by_text`, `waiting_for_decisions` (spoken `decision_prompt` without texting), `decision_result`, or `last_round_done(max_rounds)` when the game skips it |
 | Discussion | `discussion_start`, `discussion_warning`, `discussion_end` |
 | Voting | `vote_by_text`, `waiting_for_votes`, `votes_in` (rehearsal: `ask_vote`, `vote_unclear`, `no_self_vote`) |
+| Tiebreak | `tie_start`, `tie_warning`, `tie_end` |
 | Reveal | `reveal_story`, `votes_reveal`, then `reveal_facts`, `scoreboard`, `winner_caption` (camera) |
 | After | `play_again_prompt`, `goodbye` (full); `call_back` (quick) |
 
@@ -118,7 +127,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 
 1. 3 to 8 players.
 2. A tie on "another round or vote" means vote.
-3. The group wins only if the Impostor alone has the most votes. A tie lets the Impostor win.
+3. The group wins only if the Impostor alone has the most votes. A tie lets the Impostor win. (Since decision 27, only if the group can't break it.)
 4. 1 point per player on the winning side.
 5. Later rounds rotate the order by one.
 6. No self-votes; votes can change until the last one is in.
@@ -150,7 +159,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 
 ## Changed Dec 27: calls last 15 minutes (CHE-32)
 
-17. **The full game is the default, and "play again?" depends on the time left.** Chert raised its call limit from 5 to 15 minutes, which replaces decision 10. One full game always fits, even in the worst case (8 players, 3 rounds, slow check-in: about 10:55). A second game would sometimes be cut off, so the host offers one only when the time left covers another game's worst case plus 30 seconds (`facetime.host.host_session`, `call_limit`). That's about 7:55 with 3 players and 9:55 with 8, from when the host joins. `CALL_LIMIT` (default 900 seconds) and `GAME_FORMAT` (default `full`) can be changed in `.env`. The 60-second discussion cap (decision 13) stays as it is. The full game also drops its spoken rules walkthrough, as the quick game did in decision 11: it now opens with the premise and the choice after each round, 27 words. The old walkthrough still promised 30 seconds of talk and spoken votes.
+17. **The full game is the default, and "play again?" depends on the time left.** Chert raised its call limit from 5 to 15 minutes, which replaces decision 10. One full game always fits, even in the worst case (8 players, 3 rounds, slow check-in and a tied vote: about 11:40). A second game would sometimes be cut off, so the host offers one only when the time left covers another game's worst case plus 30 seconds (`facetime.host.host_session`, `call_limit`). That's about 8:40 with 3 players and 10:40 with 8, from when the host joins. `CALL_LIMIT` (default 900 seconds) and `GAME_FORMAT` (default `full`) can be changed in `.env`. The 60-second discussion cap (decision 13) stays as it is. The full game also drops its spoken rules walkthrough, as the quick game did in decision 11: it now opens with the premise and the choice after each round, 27 words. The old walkthrough still promised 30 seconds of talk and spoken votes.
 
 ## Decided Dec 27 (Aditri): "round or guess?" is texted
 
@@ -189,3 +198,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 
 - **After each round the tile lists every player's clue** for 5 seconds, next to their name. With more than four players they come in two cards, 3 seconds each. Only clues already given are shown, and a player's turn or the countdown takes over at once.
 - **The host reacts to each clue** with one of three looks, always in the same order, whoever is speaking. No look depends on who the Impostor is.
+
+## Decided Dec 30 (Ethan and the group): the group breaks a tie (CHE-40)
+
+27. **After a tie, the group talks it out and texts in one name.** Before, any tie let the Impostor win. A second secret vote was the other option; the group preferred to argue it out. Players get 30 seconds. One text isn't enough to settle it, or the Impostor could send the wrong name first, so more than half the players have to text the same one. The Impostor alone can never decide it, and everyone else together always can. If they don't agree in time, the Impostor wins as before. The tiebreak runs even when the Impostor isn't one of the tied players, because skipping it would give that away. `Phase.TIEBREAK` and `record_pick` in `game/machine.py`, `facetime.host.break_tie`. It adds about 45 seconds to a game's worst case, so "play again?" needs that much more time left in the call.
