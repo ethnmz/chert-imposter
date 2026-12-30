@@ -44,10 +44,11 @@ Same setup, but terminal 1 runs the game instead of the test agent:
 
 ```sh
 PLAYERS_FILE=players.json GAME_STORE=game.json python -m facetime.host_agent dev   # terminal 1
-chert dev --agent chert-imposter-host --minutes 15                                 # terminal 2
+chert dev --agent chert-imposter-host                                              # terminal 2
 ```
 
 - No `chert` command? `npx @trychert/facetime@0.1.0-beta.22 dev ...` does the same.
+- Don't add `--minutes 15` for a real game: it closes the line after 15 minutes, even mid-game.
 - `PLAYERS_FILE` turns on texting: secret words, votes and the recap. Without it the host runs a rehearsal.
 - `GAME_STORE` (optional) saves the game, so a restarted host picks it up again.
 - Both files hold players' details. They stay out of git.
