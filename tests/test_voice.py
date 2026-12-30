@@ -462,3 +462,43 @@ async def test_a_sound_voice_activity_missed_is_not_a_clue(noise):
     assert not task.done()
     s.final("White.")
     assert await asyncio.wait_for(task, 1) == ("White.", "voice")
+
+
+@pytest.mark.parametrize("kind", ["clue", "explanation"])
+async def test_an_um_is_not_the_answer_and_the_host_keeps_listening(kind):
+    s = FakeSession()
+    voice = VoiceCall(s, settle=0.01)
+    task = asyncio.create_task(ask(voice.call, "Ana", kind, "Ana, go."))
+    await opened()
+    s.start_speech()
+    s.final("Um...")
+    s.end_speech()
+    await asyncio.sleep(0.03)  # she is still thinking
+    assert not task.done()
+    s.start_speech()
+    s.final("It's, uh, crunchy.")
+    s.end_speech()
+    assert await task == ("It's crunchy.", "voice")
+
+
+async def test_an_um_in_the_same_breath_is_dropped():
+    s = FakeSession()
+    voice = VoiceCall(s, settle=0.01)
+    task = asyncio.create_task(voice.call.receive("Ana", "clue", "voice"))
+    await opened()
+    s.start_speech()
+    s.final("Um,")
+    s.final("crunchy.")
+    s.end_speech()
+    assert await task == "crunchy."
+
+
+async def test_a_vote_is_passed_on_as_it_was_said():
+    s = FakeSession()
+    voice = VoiceCall(s, settle=0.01)
+    task = asyncio.create_task(voice.call.receive("Ana", "vote", "voice"))
+    await opened()
+    s.start_speech()
+    s.final("Um, Ben.")
+    s.end_speech()
+    assert await task == "Um, Ben."
