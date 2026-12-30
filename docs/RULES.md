@@ -47,7 +47,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 - Each game has a **category** and two words. Everyone gets the **common** word except one random player, the **Impostor**, who gets the **odd** word.
 - The Impostor is **not told** they're the Impostor. Every private text has the same format, so the message gives nothing away.
 - A pair is valid if both words are non-empty, at most 30 characters, different, and neither contains the other ("Fish" vs. "Swedish Fish" is rejected).
-- `choose_pair` asks Claude for a fresh pair, checks it in code, and falls back to the 36 curated pairs in `WORD_BANK` if anything goes wrong. Pairs already played in the session are avoided. Which word is the odd one is random.
+- `choose_pair` asks Claude for a fresh pair, checks it in code, and falls back to the curated pairs in `WORD_BANK` if anything goes wrong. Pairs already played are avoided, and so are obvious twins like Tennis / Pickleball (decision 23). Which word is the odd one is random.
 
 ## Clue rounds
 
@@ -162,3 +162,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 ## Decided Dec 29 (Aditri): an unfinished reveal is repeated (CHE-45)
 
 20. **A restart never loses the result.** If the host restarts after the votes are counted but before it has finished the reveal (scores read, recap sent), it says "Sorry, I dropped out for a second. I've still got your votes, so here's the reveal." (`script.back_for_reveal`) and repeats the whole reveal from the saved game. Nobody votes again, scores aren't added twice, and "play again?" follows as usual. The saved game marks the reveal finished only after the scores and recap (`Game.revealed`, `mark_revealed`), so a restart partway through repeats it, and the recap may then be sent twice. A game that ended before any clue (a word text failed) is never revealed, as before. Games saved before this change are treated as revealed.
+
+## Changed Dec 29 after the second playtest (CHE-36)
+
+23. **Word pairs are less obvious and more varied.** Twins and rivals (Tennis / Pickleball, Coke / Pepsi) made the Impostor too easy to spot. The two words now share a setting, a feeling or a use instead (Karaoke / Comedy club). `WORD_BANK` went from 36 to 74 pairs in 27 categories. Claude is told to avoid the first pair anyone would think of, and code rejects the ones in `OBVIOUS_PAIRS`. A new pair's category now differs from the last 6 (it was 3), and 100 played pairs are remembered (it was 40).
