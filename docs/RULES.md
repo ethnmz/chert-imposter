@@ -171,3 +171,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 ## Changed Dec 29 after the second playtest (CHE-36)
 
 23. **Word pairs are less obvious and more varied.** Twins and rivals (Tennis / Pickleball, Coke / Pepsi) made the Impostor too easy to spot. The two words now share a setting, a feeling or a use instead (Karaoke / Comedy club). `WORD_BANK` went from 36 to 74 pairs in 27 categories. Claude is told to avoid the first pair anyone would think of, and code rejects the ones in `OBVIOUS_PAIRS`. A new pair's category now differs from the last 6 (it was 3), and 100 played pairs are remembered (it was 40).
+
+## Changed Dec 29 (Ethan): ready-made lines carry the game (CHE-41)
+
+24. **The host is fine without Claude.** There's no working Claude key for tonight's playtest, so the ready-made lines were expanded: 18 roasts, 6 for a missed clue, 7 comebacks, 9 reactions to a round and 7 lines before the reveal. Each game starts at a different place in the lists (`script.variety`, from the game's words), so games and calls don't sound the same. No line repeats within a game.

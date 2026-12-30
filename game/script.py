@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import re
+import zlib
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
@@ -199,17 +200,26 @@ def interrogation_targets(game: Game, limit: int | None = None) -> list[dict]:
 
 
 # Said while Claude writes the questions, so the call isn't silent (CHE-41).
-# These and the lines below are picked by round, so a game repeats none of them
-# and a saved game picks the same ones. They roast the clues, never one suspect.
-CLUES_HEARD = (
-    "Okay. I have notes.",
-    "Wow. Somehow that round was worse.",
-    "Three rounds, and I still have questions.",
+# These and the lines below are all the host has when Claude is off, so there are
+# enough for a few games: `variety` moves the starting point with each game's words.
+# A game repeats none of them, and a saved game picks the same ones again.
+# They roast the clues, never one suspect.
+CLUES_HEARD = (  # one group per round
+    ("Okay. I have notes.", "Well. Those were certainly words.",
+     "Right. We need to talk about that."),
+    ("Wow. Somehow that round was worse.", "Two rounds in, and I trust nobody.",
+     "I gave you a second chance, and you did that with it."),
+    ("Three rounds, and I still have questions.", "Last clues, and still a crime scene.",
+     "That was the best you had left? Okay."),
 )
 COMEBACKS = (
     "Sure. That cleared up nothing.",
     "I've heard better alibis from toddlers.",
     "Noted. Judged, but noted.",
+    "Bold answer. Wrong tone, but bold.",
+    "Okay. Nobody write that down.",
+    "I'll allow it. I won't respect it.",
+    "That answer had a lot of confidence and no information.",
 )
 ROASTS = (
     "{player}, you said \"{clue}\". Out loud. To your friends. Why?",
@@ -218,27 +228,53 @@ ROASTS = (
     "{player}, \"{clue}\". Did you panic, or was that the plan?",
     "{player}, \"{clue}\" is doing a lot of nothing for me. What's the connection?",
     "{player}, I heard \"{clue}\" and I have concerns. Want to defend it?",
+    "{player}, \"{clue}\" could describe half the planet. Can you narrow it down?",
+    "{player}, \"{clue}\". That's a clue the way a shrug is an answer. What does it mean?",
+    "{player}, walk me through \"{clue}\". Slowly. How did you get there?",
+    "{player}, \"{clue}\" raised more questions than it answered. Can you answer one?",
+    "{player}, you had all that time and landed on \"{clue}\". What was second place?",
+    "{player}, \"{clue}\"? I've read clearer fortune cookies. What were you going for?",
+    "{player}, on a scale of one to ten, how proud are you of \"{clue}\", and why?",
+    "{player}, explain \"{clue}\" like I'm five. What does it mean?",
+    "{player}, \"{clue}\" is either genius or a cry for help. Which one, and why?",
+    "{player}, if \"{clue}\" was a hint, I missed it. Who was that for?",
+    "{player}, I'm putting \"{clue}\" on trial. What's your defense?",
+    "{player}, \"{clue}\". Say more, because that was the bare minimum. What's the link?",
 )
 SILENT_ROASTS = (
     "{player}, your clue was silence. Want to try an actual word?",
     "{player}, I got nothing from you. Can we have one word now?",
+    "{player}, I've had better clues from a dial tone. Can I get one word?",
+    "{player}, that was a lovely pause. Got a clue to go with it?",
+    "{player}, the group got a clue from everyone but you. What have you got?",
+    "{player}, I waited, and nothing. Give me one word. What is it?",
 )
 MAX_QUESTION_WORDS = 30  # a longer draft from Claude is dropped: it stalls the round
 
 
-def clues_heard(round_number: int) -> str:
-    return CLUES_HEARD[(round_number - 1) % len(CLUES_HEARD)]
+def variety(pair: WordPair | None) -> int:
+    """Where a game starts in the ready-made lines. From its words, so it changes between
+    games and calls, but a restarted host gets the same number."""
+    if pair is None:
+        return 0
+    return zlib.crc32("/".join(sorted((name_key(pair.common), name_key(pair.odd)))).encode())
 
 
-def comeback(round_number: int) -> str:
+def clues_heard(round_number: int, start: int = 0) -> str:
+    lines = CLUES_HEARD[(round_number - 1) % len(CLUES_HEARD)]
+    return lines[start % len(lines)]
+
+
+def comeback(round_number: int, start: int = 0) -> str:
     """After the round's last answer. The same whoever answered, so it hints at nobody."""
-    return COMEBACKS[(round_number - 1) % len(COMEBACKS)]
+    return COMEBACKS[(start + round_number - 1) % len(COMEBACKS)]
 
 
-def fallback_question(clue: dict, index: int = 0) -> str:
-    """A roast that works for any clue. `index`: which question of the round it is."""
+def fallback_question(clue: dict, index: int = 0, start: int = 0) -> str:
+    """A roast that works for any clue. `index`: which question of the round it is.
+    `start`: the game's `variety`."""
     lines = SILENT_ROASTS if clue["text"] is None else ROASTS
-    line = lines[((clue["round"] - 1) * FULL.questions_per_round + index) % len(lines)]
+    line = lines[(start + (clue["round"] - 1) * FULL.questions_per_round + index) % len(lines)]
     return line.format(player=clue["player"], clue=clue["text"])
 
 
@@ -251,7 +287,8 @@ def interrogation_questions(
     a secret word, falls back to `fallback_question` for that clue.
     """
     targets = interrogation_targets(game, limit)
-    questions = [fallback_question(c, i) for i, c in enumerate(targets)]
+    start = variety(game.pair)
+    questions = [fallback_question(c, i, start) for i, c in enumerate(targets)]
     if client is not None and targets and game.pair is not None:
         drafted = _draft_questions(client, game, targets)
         for i, draft in enumerate(drafted[: len(targets)]):
@@ -454,12 +491,17 @@ TEASERS = (
     "{rounds} of clues, some of them criminal, and one terrible liar. Let's see who.",
     "Somebody here has been faking it the whole time. Let's find out who.",
     "One of you had no idea what was going on. More than usual, I mean.",
+    "You've made your choice, and I have never seen a group so sure of so little.",
+    "The votes are locked, the friendships are not. Here we go.",
+    "Somebody got away with it, or somebody is about to be very embarrassed.",
+    "I've watched all of you closely, and honestly, you all looked guilty.",
 )
 
 
 def fallback_story(result: Result) -> str:
     rounds = "One round" if result.rounds == 1 else f"{result.rounds} rounds"
-    return TEASERS[(result.game_number - 1) % len(TEASERS)].format(rounds=rounds)
+    start = variety(WordPair(result.category, result.common_word, result.odd_word))
+    return TEASERS[(start + result.game_number - 1) % len(TEASERS)].format(rounds=rounds)
 
 
 def _repeats_a_clue(text: str, result: Result) -> bool:
