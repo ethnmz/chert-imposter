@@ -56,6 +56,7 @@ TUCK_SECONDS = 0.35  # the name card fading in or out
 SWAP_SECONDS = 0.25  # one name turning into the next; the winner card fading in
 MARK_SECONDS = 0.35  # the dots and the countdown fading in or out
 HALO = 190  # radius of the countdown she wears
+LAUGH_LIFT, LAUGH_PACE = 5.0, 11.0  # laughing, she bobs this many pixels, this fast
 
 _stages: dict[int, "Stage"] = {}
 
@@ -153,6 +154,7 @@ class Scene:
     face: str = "plain"  # her expression: a name in FACES
     name: str | None = None  # whose turn it is: shown on a card, the mascot tucked in a corner
     label: str = ""  # small line above the name: what they are asked for
+    clues: tuple[tuple[str, str], ...] = ()  # the round's (player, clue) pairs, on one card
     dots: tuple[int, int] | None = None  # (done, of): a row of dots along the bottom
     left: float | None = None  # part of the time still left, 1 to 0: a ring round the mascot
     seconds: int | None = None  # the seconds left, shown with that ring
@@ -186,6 +188,28 @@ def name_card(name: str, label: str = "") -> Image.Image:
     return card
 
 
+def _plain(text: str) -> str:
+    """`text` without emoji, which the tile's typeface doesn't have."""
+    kept = "".join(c for c in text if ord(c) < 0x2190 or 0x2E80 <= ord(c) < 0xE000)
+    return " ".join(kept.split()) or "..."
+
+
+def clue_board(clues) -> Image.Image:
+    """A round's clues, one short line each, as a picture the size of the square."""
+    card = Image.new("RGBA", (HEIGHT, HEIGHT), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(card)
+    row = min(82, 324 // max(1, len(clues)))
+    middle, half = 216, (row * len(clues) + 20) / 2
+    draw.rounded_rectangle((36, middle - half, HEIGHT - 36, middle + half), 40, fill=PANEL + (255,))
+    for index, (name, clue) in enumerate(clues):
+        y = middle - half + 10 + row * (index + 0.5)
+        text, font = _fit(draw, _plain(name), round(row * 0.44), 126, 18)
+        draw.text((60, y), text, font=font, fill=ACCENT, anchor="lm")
+        text, font = _fit(draw, _plain(clue), round(row * 0.62), 280, 22)
+        draw.text((200, y), text, font=font, fill=INK, anchor="lm")
+    return card
+
+
 def _eye(half_wide: float, half_tall: float, arch: float) -> list[tuple[float, float]]:
     """An eye's outline round (0, 0): tall and rounded, or bent into a smile."""
     points = []
@@ -211,13 +235,15 @@ class Painter:
         # Only the middle square is redrawn: FaceTime cuts the sides off in a
         # group call, so nothing is ever drawn outside it.
         self._left = (WIDTH - HEIGHT) // 2
-        self._cards: dict[tuple[str, str], Image.Image] = {}
+        self._cards: dict[tuple, Image.Image] = {}
 
-    def _card(self, name: str, label: str) -> Image.Image:
+    def _card(self, name, label: str) -> Image.Image:
+        """The card for a name or, given a round's (player, clue) pairs, for its clues."""
         if (name, label) not in self._cards:
             if len(self._cards) > 32:
                 self._cards.clear()
-            self._cards[name, label] = name_card(name, label)
+            self._cards[name, label] = (name_card(name, label) if isinstance(name, str)
+                                        else clue_board(name))
         return self._cards[name, label]
 
     def picture(self, mascot: Mascot, *, scene: Scene | None = None,
@@ -226,7 +252,7 @@ class Painter:
                 old_card: tuple[str, str] | None = None, swap: float = 1.0) -> bytes:
         """RGBA bytes of the tile with `mascot` on it.
 
-        `card`, a (name, label) pair, shows as `tuck` goes from 0 to 1, coming
+        `card`, a (name, label) or (clues, "") pair, shows as `tuck` goes from 0 to 1, coming
         from `old_card` as `swap` does. `scene` gives the dots and the countdown,
         faded by `marks`; `halo` from 0 to 1 puts the countdown round the
         mascot. `base` replaces the background (the winner card).
@@ -357,6 +383,7 @@ class Stage:
         self._party_at = -99.0
         self._tumble = Glide(0.0, 2.9)
         self._party = 0.0
+        self._laugh = 0.0  # how much she is bobbing with laughter
         # What goes with her.
         self._card: tuple[str, str] | None = None  # the name card up, or going away
         self._old_card: tuple[str, str] | None = None  # the one it replaced
@@ -410,6 +437,8 @@ class Stage:
         size = self._size.step(SMALL if self._tucking else 1.0, dt)
         x = self._x.step(CORNER[0] if self._tucking else MIDDLE[0], dt) + drift[0] * size
         y = self._y.step(CORNER[1] if self._tucking else MIDDLE[1], dt) + drift[1] * size
+        self._laugh = ramp(self._laugh, 1.0 if self._scene.face == "laughing" else 0.0, dt, 0.3)
+        y -= LAUGH_LIFT * size * ease(self._laugh) * (0.5 - 0.5 * math.cos(moment * LAUGH_PACE))
         look = self._glance(moment, dt)
         self._celebrate(moment, dt)
         mascot = Mascot(
@@ -463,7 +492,7 @@ class Stage:
         if moment - self._glad < GLAD_SECONDS:  # someone is in: she looks at their dot
             seen, look = "glad", Look(0, 15, 0, tall=0.4, wide=0.27, smile=0.05, broad=0.16,
                                 lower=0.1)
-        elif self._tucking and scene.face == "listening":  # up at the name on the card
+        elif self._tucking and (scene.face == "listening" or scene.clues):  # up at the card
             seen, look = "card", Look(-20, -15, 5, tall=0.41, wide=0.25, broad=0.14)
         else:
             slot, look = look_for(scene.face, moment * (1.35 if scene.shake else 1.0))
@@ -484,7 +513,7 @@ class Stage:
                 self._turn.jump(self._turn.value + (-360 if tucking else 360))
 
     def _card_up(self) -> bool:
-        return bool(self._scene.name) or self._backdrop is not None
+        return bool(self._scene.name or self._scene.clues) or self._backdrop is not None
 
     def _reshape(self, wanted: str | None, dt: float) -> None:
         """Turn into an icon for a moment when the game first calls for it, then
@@ -553,7 +582,8 @@ class Stage:
         self._swap = min(1.0, self._swap + dt / SWAP_SECONDS)
         if self._card_up():
             # A new name takes over in place; the mascot stays tucked between turns.
-            card = (scene.name, scene.label) if scene.name else None
+            card = ((scene.name, scene.label) if scene.name
+                    else (scene.clues, "") if scene.clues else None)
             if card != self._card:
                 self._old_card, self._card, self._swap = self._card, card, 0.0
                 self._blinked = self._clock()

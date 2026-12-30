@@ -55,6 +55,12 @@ REST_LOOK = Look()  # straight at us: how she is when nothing is going on
 KEEN = Look(tall=0.41, wide=0.25, smile=0.08, broad=0.14)
 WARY = Look(smile=0.0, broad=0.1, wide=0.24)
 GLAD = Look(arch=1.0, smile=0.05, broad=0.18, lower=0.13)
+SMUG = Look(wide=0.24, smile=0.07, broad=0.15)
+LAUGH = replace(GLAD, broad=0.2, upper=0.02, lower=0.21)
+WINK = Look(tall=0.36, wide=0.24, smile=0.1, broad=0.17)
+FLAT = Look(wide=0.25, left=0.42, right=0.42, smile=-0.02, broad=0.12)
+MUSING = Look(tall=0.38, wide=0.23, smile=0.02, broad=0.08)
+NERVOUS = Look(tall=0.4, wide=0.27, smile=-0.03, broad=0.11, lean=9)
 GASP = Look(tall=0.36, wide=0.3, smile=0.0, broad=0.055, upper=0.06, lower=0.07)
 
 # What she does with each expression: she goes from one of these looks to another.
@@ -70,8 +76,16 @@ FACES = {
     "sad": (Look(-6, 9, -4, tall=0.31, lean=16, smile=-0.06, broad=0.13),
             Look(6, 10, 4, tall=0.28, lean=16, smile=-0.06, broad=0.13)),
     "surprised": (GASP, replace(GASP, yaw=-6, pitch=-3, roll=-4)),
+    # Roasting someone: one eyebrow up, as it were.
+    "smug": (replace(SMUG, yaw=-10, roll=5, left=0.55), replace(SMUG, yaw=10, roll=-5, right=0.55)),
+    "laughing": (replace(LAUGH, pitch=-6, roll=-6), replace(LAUGH, pitch=2, roll=6)),
+    "wink": (replace(WINK, yaw=4, pitch=3, roll=5, right=0.0),
+             replace(WINK, yaw=-3, pitch=2, roll=7, right=0.0)),
+    "unimpressed": (replace(FLAT, roll=5), replace(FLAT, yaw=-14, pitch=4, roll=5)),
+    "thinking": (replace(MUSING, yaw=17, pitch=-15, roll=4), replace(MUSING, yaw=-15, pitch=-14, roll=-4)),
+    "nervous": (replace(NERVOUS, yaw=-13), replace(NERVOUS, yaw=13), replace(NERVOUS, pitch=5)),
 }
-REST = {"plain": 1.9, "happy": 1.5, "suspicious": 1.3}  # seconds on each look; others 2.2
+REST = {"plain": 1.9, "happy": 1.5, "suspicious": 1.3, "laughing": 1.3}  # seconds on each look; others 2.2
 
 
 def look_for(face: str, moment: float) -> tuple[int, Look]:

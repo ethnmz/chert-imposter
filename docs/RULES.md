@@ -180,3 +180,8 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 ## Changed Dec 30 (Ethan): no silent waits (CHE-41)
 
 25. **"Round or guess?" is never silent, and clues are quoted cleanly.** On the Dec 29 call the longest pauses were this step: the host waited for texts and said nothing. Now each answer gets a pop, like a vote, and after 6 seconds (`DECISION_REMINDER`) the host names who still has to text. The wait is still 15 seconds; the reminder adds about 3. When the host repeats a clue it drops a leading "um" and the final full stop (`game.script.quoted`), and the same cleaned clue decides who gets questioned. The saved clue stays as it was said.
+
+## Changed Dec 30 (Ethan): the round's clues on screen (CHE-53)
+
+- **After each round the tile lists every player's clue** for 5 seconds, next to their name. With more than four players they come in two cards, 3 seconds each. Only clues already given are shown, and a player's turn or the countdown takes over at once.
+- **The host reacts to each clue** with one of three looks, always in the same order, whoever is speaking. No look depends on who the Impostor is.

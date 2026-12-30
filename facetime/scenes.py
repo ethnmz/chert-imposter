@@ -9,10 +9,14 @@ now? It only reads the game. It never changes it, and never holds the host up.
     waiting for texts to join           a phone; a dot per player joined
     words texted                        an envelope
     a player's clue                     their name on a card, mascot listening
-    a follow-up question                their name on a card, mascot listening
+    a clue is in, or was missed         a wink or a smile; an unimpressed look
+    after the round's clues             everyone's clue on one card, for a moment
+    a follow-up question                a smug look; their name on a card, mascot listening
+    after the answers                   the mascot laughing
     "another round, or guess?"          two arrows; a dot per answer texted in
     the same, asked out loud            two arrows; then each name on a card
-    the group talks it out              a ring, then the mascot wearing the countdown
+    the group talks it out              a ring, then the mascot wearing the countdown,
+                                        nervous for the last seconds
     the vote, by text                   a question mark; a dot per vote in
     the vote, out loud                  a question mark; each voter's name on a card
     "all the votes are in"              a tick
@@ -25,6 +29,7 @@ now? It only reads the game. It never changes it, and never holds the host up.
 An icon is only a flourish: the mascot turns into it for a moment, then is itself
 again, wearing the scene's face, for as long as the moment lasts.
 """
+import math
 import time
 from dataclasses import replace
 
@@ -33,6 +38,12 @@ from game import MIN_PLAYERS, Phase, script
 
 LABELS = {"clue": "Your clue", "explanation": "Question", "decision": "Round or guess?",
           "vote": "Your vote"}
+
+BOARD_SECONDS = 5.0  # how long the round's clues are shown
+BOARD_ROWS, PAGE_SECONDS = 4, 3.0  # with more players: that many at a time, this long each
+REACTION_SECONDS = 1.6  # how long she reacts to a clue
+# In turn, whoever is speaking and whatever they said, so a look never hints at anyone.
+REACTIONS = ("wink", "happy", "thinking")
 
 
 def _facts(result) -> tuple[str, ...]:
@@ -56,6 +67,9 @@ class Director:
         self._checking_in = False  # players are joining by text
         self._voting_by_text = False
         self._deciding_by_text = False
+        self._board: tuple[int, float] | None = None  # (round, since when) its clues are shown
+        self._reaction: tuple[str, float] | None = None  # (face, until when)
+        self._laughing = False
 
     def watch(self, call):
         """`call` wrapped so the director hears each line and each wait."""
@@ -75,6 +89,45 @@ class Director:
             self._voting_by_text = True
         elif game.phase is Phase.DECISION and text == script.decision_by_text():
             self._deciding_by_text = True
+        elif game.phase is Phase.CLUES:
+            # The next player is asked: she is all ears again.
+            skipped = [script.clue_skipped(player) for player in game.players]
+            self._reaction = (("unimpressed", self._clock() + REACTION_SECONDS)
+                              if text in skipped else None)
+        elif game.phase is Phase.INTERROGATION:
+            start = script.variety(game.pair)
+            if text == script.clues_heard(game.round, start):
+                self._board = (game.round, self._clock())
+            self._laughing = text == script.comeback(game.round, start)
+
+    def _plays(self, name: str) -> None:
+        """The host has just started the sound effect `name`."""
+        self._effect = name
+        game = self._game
+        if name == "clue_in" and game.phase in (Phase.CLUES, Phase.INTERROGATION):
+            face = REACTIONS[(len(game.clues) - 1) % len(REACTIONS)]
+            self._reaction = (face, self._clock() + REACTION_SECONDS)
+
+    def _clues(self) -> tuple[tuple[str, str], ...]:
+        """This round's clues while they are up: they were all said or texted already."""
+        if self._board is None:
+            return ()
+        number, since = self._board
+        rows = tuple((clue["player"], script.quoted(clue["text"]) if clue["text"] else "no clue")
+                     for clue in self._game.clues
+                     if clue["round"] == number and clue["player"] in self._game.players)
+        pages = max(1, math.ceil(len(rows) / BOARD_ROWS))
+        page = int((self._clock() - since) / (BOARD_SECONDS if pages == 1 else PAGE_SECONDS))
+        if number != self._game.round or page >= pages:
+            self._board = None
+            return ()
+        size = math.ceil(len(rows) / pages)  # five players: three, then two
+        return rows[page * size:(page + 1) * size]
+
+    def _reacting(self) -> str | None:
+        if self._reaction and self._clock() >= self._reaction[1]:
+            self._reaction = None
+        return self._reaction[0] if self._reaction else None
 
     def _said(self, text: str) -> None:
         """The host has just finished saying `text`."""
@@ -103,6 +156,8 @@ class Director:
             self._voting_by_text = False
         if phase is not Phase.DECISION:
             self._deciding_by_text = False
+        if phase is not Phase.INTERROGATION:
+            self._laughing = False
         player, kind, source = self._waiting or (None, "", "")
         if player and player not in game.players:
             player = None
@@ -118,11 +173,18 @@ class Director:
             if player and kind == "clue":
                 label = "Say it or text it" if source == "text" else LABELS["clue"]
                 return Scene(name=player, label=label, face="listening")
-            return Scene()
+            return Scene(face=self._reacting() or "plain")
+        if phase in (Phase.INTERROGATION, Phase.DECISION, Phase.DISCUSSION) and not player \
+                and self._timer is None and (clues := self._clues()):
+            return Scene(clues=clues)
         if phase is Phase.INTERROGATION:
             if player:
                 return Scene(name=player, label=LABELS["explanation"], face="listening")
-            return Scene(face="suspicious")
+            if self._laughing:
+                return Scene(face="laughing")
+            if self._reacting():  # the round's last clue
+                return Scene(face=self._reacting())
+            return Scene(face="smug" if self._saying else "thinking")
         if phase is Phase.DECISION:
             if self._deciding_by_text:
                 return Scene(icon="two ways", dots=(len(game.decisions), len(game.players)))
@@ -135,7 +197,7 @@ class Director:
             started, seconds = self._timer
             left = max(0.0, seconds - (self._clock() - started))
             return Scene(icon="ring", left=left / seconds, seconds=int(left + 0.999),
-                         shake=left <= 5)
+                         shake=left <= 5, face="nervous" if left <= 5 else "plain")
         if phase is Phase.VOTING:
             if self._voting_by_text:
                 return Scene(icon="question", face="suspicious",
@@ -151,7 +213,7 @@ class Director:
             if self._saying == script.votes_in() or self._effect == "votes_done":
                 return Scene(icon="tick", face="happy")
             if self._waiting and kind == "again":
-                return Scene(icon="again")
+                return Scene(icon="again", face="happy")
             if self._revealed:
                 return Scene(face="happy", hop=True)
             if self._effect == "drumroll":
@@ -187,7 +249,7 @@ class _Watched:
         play = getattr(self._call, "effect", None)
         if play is None:
             return
-        self._director._effect = name
+        self._director._plays(name)
         try:
             await play(name)
         finally:

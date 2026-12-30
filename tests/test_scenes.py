@@ -173,7 +173,7 @@ def test_a_players_turn_puts_their_name_on_a_card(phase, kind, source, label, ic
 
 def test_between_turns_each_phase_has_its_own_look():
     assert directed(table(upto=Phase.CLUES))[0].scene() == visualizer.Scene()
-    assert directed(table(upto=Phase.INTERROGATION))[0].scene().face == "suspicious"
+    assert directed(table(upto=Phase.INTERROGATION))[0].scene().face == "thinking"
     assert directed(table(upto=Phase.DECISION))[0].scene().icon == "two ways"
     assert directed(table(upto=Phase.VOTING))[0].scene().icon == "question"
 
@@ -294,3 +294,119 @@ def test_every_scene_the_director_makes_can_be_drawn():
         assert scene.icon is None or scene.icon in visualizer.ICONS
         assert scene.face in visualizer.FACES
         painter.picture(visualizer.Mascot(480, 270, icon=scene.icon, grown=1.0), scene=scene)
+
+
+def last_clue_in(names=NAMES, clues=("Um, cold.", "sticky", "chewy", None)):
+    """A game whose first round has just been said, in speaking order."""
+    game = table(names=names)
+    for clue in clues:
+        player = game.current_speaker
+        game.record_clue(player, clue) if clue else game.skip_clue(player)
+    return game
+
+
+def test_after_a_round_everyones_clue_is_shown_for_a_moment():
+    game = last_clue_in()
+    director, call, _, clock = directed(game)
+    assert director.scene().clues == ()
+    asyncio.run(call.say(script.clues_heard(1, script.variety(game.pair))))
+    shown = director.scene()
+    assert shown.name is None and shown.clues == tuple(
+        zip([clue["player"] for clue in game.clues], ["cold", "sticky", "chewy", "no clue"]))
+    clock.now += 5.1
+    assert director.scene().clues == ()
+
+
+def test_the_clues_make_way_for_a_players_name():
+    game = last_clue_in()
+    director, call, quiet, _ = directed(game)
+    asyncio.run(call.say(script.clues_heard(1, script.variety(game.pair))))
+    seen = []
+    quiet.during = lambda what: seen.append(director.scene())
+    asyncio.run(call.receive("Ben", "explanation", "voice"))
+    assert (seen[0].name, seen[0].clues) == ("Ben", ())
+
+
+def test_with_nobody_questioned_the_clues_stay_up_into_the_decision_but_not_the_next_round():
+    game = last_clue_in()
+    director, call, *_ = directed(game)
+    asyncio.run(call.say(script.clues_heard(1, script.variety(game.pair))))
+    game.end_interrogation()
+    assert game.phase is Phase.DECISION and len(director.scene().clues) == 4
+    for name in NAMES:
+        game.record_decision(name, Choice.CONTINUE)
+    assert game.phase is Phase.CLUES and director.scene().clues == ()
+
+
+def test_the_clues_never_cover_the_countdown():
+    game = last_clue_in()
+    director, call, *_ = directed(game)
+    asyncio.run(call.say(script.clues_heard(1, script.variety(game.pair))))
+    game.end_interrogation()
+    for name in NAMES:
+        game.record_decision(name, Choice.VOTE)
+    asyncio.run(call.say(script.discussion_start(game.format.discussion_seconds)))
+    assert director.scene().icon == "ring" and director.scene().clues == ()
+
+
+def test_she_reacts_to_a_clue_the_same_way_whoever_gave_it():
+    faces = {}
+    for seed_name in NAMES:  # the same game, with a different Impostor each time
+        game = table()
+        game.impostor = seed_name
+        director, call, quiet, clock = directed(game)
+        quiet.effect = lambda name: asyncio.sleep(0)
+        seen = faces.setdefault(seed_name, [])
+        for _ in range(3):
+            game.record_clue(game.current_speaker, "a clue")
+            asyncio.run(call.effect("clue_in"))
+            seen.append(director.scene().face)
+            clock.now += 2
+            assert director.scene() == visualizer.Scene()  # over before long
+    assert len({tuple(seen) for seen in faces.values()}) == 1
+    assert "plain" not in faces["Ana"]
+
+
+def test_a_missed_clue_gets_a_look_until_the_next_player_is_asked():
+    game = table()
+    director, call, quiet, _ = directed(game)
+    player = game.current_speaker
+    game.skip_clue(player)
+    asyncio.run(call.say(script.clue_skipped(player)))
+    assert director.scene().face == "unimpressed"
+    asyncio.run(call.say(script.your_turn(game.current_speaker)))
+    assert director.scene().face == "plain"
+
+
+def test_she_is_smug_as_she_asks_and_laughs_after_the_answers():
+    game = last_clue_in()
+    director, call, quiet, _ = directed(game)
+    seen = []
+    quiet.during = lambda what: seen.append(director.scene().face)
+    asyncio.run(call.say("Cold? What did you mean?"))
+    asyncio.run(call.say(script.comeback(1, script.variety(game.pair))))
+    assert seen == ["smug", "laughing"]
+
+
+def test_the_last_seconds_make_her_nervous():
+    game = table(format=QUICK, upto=Phase.DISCUSSION)
+    director, call, _, clock = directed(game)
+    seconds = game.format.discussion_seconds
+    asyncio.run(call.say(script.discussion_start(seconds)))
+    assert director.scene().face == "plain"
+    clock.now += seconds - 3
+    assert director.scene().face == "nervous"
+
+
+def test_a_big_groups_clues_come_a_few_at_a_time_and_nobody_is_left_out():
+    names = NAMES + ["Eve"]
+    game = last_clue_in(names, ("a", "b", "c", "d", "e"))
+    director, call, _, clock = directed(game)
+    asyncio.run(call.say(script.clues_heard(1, script.variety(game.pair))))
+    first = director.scene().clues
+    clock.now += 3.1
+    second = director.scene().clues
+    assert (len(first), len(second)) == (3, 2)
+    assert [clue for _, clue in first + second] == ["a", "b", "c", "d", "e"]
+    clock.now += 3
+    assert director.scene().clues == ()

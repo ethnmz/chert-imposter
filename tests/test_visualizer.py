@@ -531,8 +531,8 @@ def test_she_blinks_whenever_she_looks_somewhere_new():
 
 
 def test_a_change_of_expression_melts_and_never_jumps():
-    order = ["plain", "suspicious", "happy", "sad", "surprised", "listening"]
-    calls = played(lambda t: visualizer.Scene(face=order[int(t) % 6]), 12.0)
+    order = list(visualizer.FACES)
+    calls = played(lambda t: visualizer.Scene(face=order[int(t) % len(order)]), 24.0)
     for before, after in zip(calls, calls[1:]):
         a, b = before["mascot"].look, after["mascot"].look
         assert abs(a.tall - b.tall) < 0.06 and abs(a.yaw - b.yaw) < 9 and abs(a.arch - b.arch) < 0.2
@@ -562,3 +562,38 @@ def test_she_never_leaves_the_square_through_a_whole_games_scenes():
         mascot, reach = call["mascot"], visualizer.RADIUS * call["mascot"].size * 1.04
         assert SIDE <= mascot.x - reach and mascot.x + reach <= WIDTH - SIDE
         assert 0 <= mascot.y - reach and mascot.y + reach <= HEIGHT
+
+
+@pytest.mark.parametrize("players", [2, 3, 4])
+def test_a_rounds_clues_fit_on_one_card_above_the_mascot(players):
+    clues = tuple(("Bartholomew the Third", "a really long clue about nothing in particular")
+                  for _ in range(players))
+    box = visualizer.clue_board(clues).getbbox()
+    assert box[0] >= 36 and box[2] <= HEIGHT - 35 and box[1] >= 30 and box[3] <= 392
+    corner = dict(x=visualizer.CORNER[0], y=visualizer.CORNER[1], size=visualizer.SMALL)
+    left, top, right, bottom = changed(picture(card=(clues, ""), tuck=1.0, **corner))
+    assert SIDE <= left and right <= WIDTH - SIDE and top >= 0
+
+
+def test_a_texted_emoji_is_left_off_the_clue_card():
+    assert visualizer._plain("cold \U0001f9ca drink") == "cold drink"
+    assert visualizer._plain("\U0001f9ca") == "..."
+    assert visualizer._plain("caf\u00e9") == "caf\u00e9"
+
+
+def test_the_clue_card_comes_up_and_turns_into_a_name():
+    clues = (("Ana", "cold"), ("Ben", "sticky"))
+    calls = played(lambda t: visualizer.Scene(clues=clues) if t < 3 else
+                   visualizer.Scene(name="Ana"), 5.0)
+    at = 3 * visualizer.FPS
+    assert calls[at - 1]["card"] == (clues, "") and calls[at - 1]["tuck"] == 1.0
+    assert calls[at - 1]["mascot"].look.pitch < -10  # she looks up at it
+    assert calls[at + 1]["old_card"] == (clues, "") and calls[-1]["card"][0] == "Ana"
+
+
+def test_laughing_she_bobs_a_little_and_stops():
+    calls = played(lambda t: visualizer.Scene(face="laughing") if t < 4 else None, 8.0)
+    ys = [call["mascot"].y for call in calls]
+    middle = ys[2 * visualizer.FPS:4 * visualizer.FPS]
+    assert 4 < max(middle) - min(middle) < 16
+    assert max(abs(b - a) for a, b in zip(ys, ys[1:])) < 2.5  # smooth
