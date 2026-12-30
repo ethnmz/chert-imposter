@@ -169,3 +169,9 @@ def test_only_plain_words_are_logged_as_field_names():
     assert field_names(["id", "observed_at_ms", "p1", "+1555", "a b", ""]) == (
         "<hidden>,id,observed_at_ms")
     assert field_names([]) == "none"
+
+
+def test_a_name_used_as_a_field_name_is_hidden():
+    """The format isn't confirmed, so a player's name could turn up as a key."""
+    assert field_names({"Ana": {"state": "joined"}, "type": "roster"}) == "<hidden>,type"
+    assert field_names(["leftAt", "anaLeft"]) == "<hidden>,leftAt"

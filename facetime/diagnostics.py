@@ -12,12 +12,23 @@ from facetime.greet import bridge_ready
 log = logging.getLogger(__name__)
 
 
-_PLAIN_WORD = re.compile(r"[A-Za-z][A-Za-z_]{0,29}")
+# Words a field name may be made of. Any other word could be a player's name.
+_FIELD_WORDS = frozenset("""
+    active address agent at audio bot call camera connected count data display event events
+    first handle handles host id ids identity index is joined kind last left line masked member
+    members message ms mute muted name number observed off on order participant participants
+    people person phone present reason role roster screen seq sequence server since speaker
+    speakers speaking started state status time timestamp topic ts type unmuted updated user
+    users version video
+""".split())
 
 
 def field_names(names):
-    """Field names for the log. Anything that isn't a plain word could be an id or a number."""
-    return ",".join(sorted({n if _PLAIN_WORD.fullmatch(n) else "<hidden>" for n in names})) or "none"
+    """Field names for the log. Any with a word we don't know is hidden: it could be private."""
+    def known(name):
+        words = re.sub(r"([a-z])([A-Z])", r"\1_\2", name).lower().split("_")
+        return all(word in _FIELD_WORDS for word in words)
+    return ",".join(sorted({n if known(n) else "<hidden>" for n in names})) or "none"
 
 
 def observe(room, session, clock=monotonic, wall=time):
