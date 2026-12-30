@@ -16,7 +16,7 @@ else.
 ## Joining and leaving
 
 > [!WARNING]
-> **The host can't detect a silent hang-up yet (CHE-22).** A player who texts `LEAVE GAME` to the line is removed within a few seconds. But Chert delivers the whole FaceTime call as one bridge participant, so nothing calls `remove_player` for someone who just hangs up. The game handles every drop below (tested), but in a real call a dropped player only times out: each of their turns takes about 30 s to skip, and their vote is an abstention. If the Impostor drops, the game goes on instead of ending. Next step: the host asks if they're still there. Rows below marked "Done" are done in the game only.
+> **The host can't detect a silent hang-up yet (CHE-22).** A player who texts `LEAVE GAME` to the line is removed within a few seconds. But Chert delivers the whole FaceTime call as one bridge participant, so nothing calls `remove_player` for someone who just hangs up. The game handles every drop below (tested), but in a real call a dropped player only times out: each of their turns takes about 30 s to skip, and their vote is an abstention. If the Impostor drops, the game goes on instead of ending. Chert's participant feed (`chert.participants`) should show who left, but nothing arrived on the calls we have logs for: see [FACETIME_TEST.md](FACETIME_TEST.md#who-is-on-the-call-che-22). A silent player is only skipped, never removed, until the team decides otherwise. Rows below marked "Done" are done in the game only.
 
 | Case | What happens | Owner | Status |
 |---|---|---|---|

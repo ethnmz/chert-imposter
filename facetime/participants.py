@@ -6,6 +6,8 @@ as UTF-8 JSON. Its guide describes them but gives no sample: a `roster` (ids `p1
 `p2` in join order, masked handles, joined and left, mute and video) and `speaking`
 events with `active_speaker_id`, each with `version` and `observed_at_ms`.
 
+No message had been seen from a real call as of Dec 29: see docs/FACETIME_TEST.md.
+
 The exact field names are therefore a guess until a real call confirms them, so
 this accepts a few likely spellings, says "unknown" rather than guess further,
 and never raises.

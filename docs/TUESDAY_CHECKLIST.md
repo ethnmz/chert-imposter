@@ -24,7 +24,7 @@ For Ethan, who hosts. Covers CHE-22, CHE-30, CHE-33, CHE-34, CHE-35, CHE-36 and 
 | Before the reveal (CHE-35) | Listen after the votes are in | A line or two of suspense, with no clue repeated | |
 | Rematch (CHE-34, CHE-35) | Vote after round 1, then say "play again" | A second game starts, the host stays on, and the rules aren't repeated | |
 | Word pairs (CHE-36) | Compare words after each game | Not obvious twins, and a new category each game | |
-| Hang-up (CHE-22) | After giving a clue, one person hangs up, waits 20 s and rejoins | The game goes on. Afterwards, send Diego only the log lines with `participant_feed` | |
+| Hang-up (CHE-22) | After giving a clue, one person hangs up, waits 20 s and rejoins | The game goes on. Afterwards, post only the log lines with `participant_feed` on CHE-22 | |
 
 ## Leaving the call (CHE-34)
 
