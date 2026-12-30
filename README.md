@@ -38,6 +38,21 @@ chert doctor --agent chert-imposter-host && chert dev      # terminal 2
 
 Then FaceTime the line. Restart both terminals after changing agent code.
 
+## Run the game host
+
+Same setup, but terminal 1 runs the game instead of the test agent:
+
+```sh
+PLAYERS_FILE=players.json GAME_STORE=game.json python -m facetime.host_agent dev   # terminal 1
+chert dev --agent chert-imposter-host --minutes 15                                 # terminal 2
+```
+
+- No `chert` command? `npx @trychert/facetime@0.1.0-beta.22 dev ...` does the same.
+- `PLAYERS_FILE` turns on texting: secret words, votes and the recap. Without it the host runs a rehearsal.
+- `GAME_STORE` (optional) saves the game, so a restarted host picks it up again.
+- Both files hold players' details. They stay out of git.
+- The checks for a playtest are in [docs/TUESDAY_CHECKLIST.md](docs/TUESDAY_CHECKLIST.md).
+
 ## Test
 
 ```sh
