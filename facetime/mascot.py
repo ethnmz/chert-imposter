@@ -21,7 +21,7 @@ from functools import lru_cache
 
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter
 
-from facetime.look import FACE, FOLD, INK, LID, RIBBONS, font as type_at
+from facetime.look import FACE, FOLD, INK, LID, SPARKLES, font as type_at
 from facetime.mascots import MELLOW, Character
 from facetime.motion import dice, ease, mix
 
@@ -521,37 +521,24 @@ ICONS = {
     "phone": Icon((0, 0, 1.0), _phone, under=False, shape="phone"),
     "envelope": Icon((0, 0, 1.0), _envelope, under=False, shape="envelope"),
     "ring": Icon((0, 0, 1.0), shape="herself"),  # she turns round: the seconds are on her back
-    "waiting": Icon((0, 0, 0.17)),  # a bouncing dot with ribbons circling it
+    "waiting": Icon((0, 0, 0.17)),  # a bouncing dot with sparkles round it
 }
 
 
-# ---- ribbons ------------------------------------------------------------------------
+# ---- sparkles -----------------------------------------------------------------------
 
-def ribbons(pen, moment: float, amount: float, reach: float, front: bool, thick: float) -> None:
-    """Coloured ribbons circling her. Those behind it are drawn first, then,
-    with `front`, the ones that pass before it."""
-    if amount <= 0.0:
-        return
-    for index in range(7):
-        tilt, turn = 180 * dice(index, 1.0), 50 + 45 * dice(index, 2.0)
-        far = reach * (1.0 + 0.22 * dice(index, 4.0))
-        head = moment * (4.4 + 1.6 * dice(index, 5.0)) * (1 if index % 3 else -1) + index * 0.9
-        long = (1.5 + 0.9 * dice(index, 6.0)) * amount
-        way = -1 if index % 3 else 1
-        ct, st = math.cos(math.radians(tilt)), math.sin(math.radians(tilt))
-        flat = math.cos(math.radians(turn))
-        colours = [ImageColor.getrgb(RIBBONS[(index + step) % len(RIBBONS)]) for step in (0, 1)]
-        last = None
-        for step in range(21):
-            share = step / 20  # from the head to the tail
-            angle = head + way * long * share
-            x, y, z = far * math.cos(angle), far * math.sin(angle) * flat, math.sin(angle)
-            spot = (x * ct - y * st, x * st + y * ct)
-            if last and (z > 0) == front:
-                colour = tuple(round(mix(a, b, share)) for a, b in zip(*colours)) + (255,)
-                pen.stroke([last, spot], thick * (1.0 - share) ** 0.6 * min(1.0, amount * 1.5),
-                           colour)
-            last = spot
+def sparkles(pen, moment: float, amount: float, reach: float, size: float, many: int) -> None:
+    """Little stars round her that come and go, each in its own time."""
+    for index in range(many):
+        glint = size * amount * math.sin(moment * 3.4 + index * 2.1)
+        if glint < 0.01:
+            continue
+        angle = 2 * math.pi * (index + 0.5 * dice(index, 1.0)) / many
+        far = reach * (1.0 + 0.2 * dice(index, 2.0))
+        x, y = far * math.cos(angle), far * math.sin(angle)
+        pen.shape([(x + out * math.sin(corner * math.pi / 4), y - out * math.cos(corner * math.pi / 4))
+                   for corner in range(8) for out in (glint * (0.3 if corner % 2 else 1.0),)],
+                  _rgb(SPARKLES[index % len(SPARKLES)]))
 
 
 # ---- all of her ----------------------------------------------------------------------
@@ -570,7 +557,7 @@ class Mascot:
     grown: float = 0.0  # 0 herself, 1 the icon
     core: tuple[float, float, float] | None = None  # the ball on its way to the icon's
     rest: float | None = None  # how much of the rest of the icon is out
-    party: float = 0.0  # the ribbons round her, 0 to 1
+    party: float = 0.0  # the sparkles round her, 0 to 1
     seconds: int | None = None  # written on her back
     voice: float = 0.0  # 0 to 1: how loud she is now
     moment: float = 0.0
@@ -584,8 +571,7 @@ def draw(mascot: Mascot, radius: float) -> tuple[Image.Image, tuple[int, int]]:
     unit = radius * mascot.size * (1.0 + 0.02 * mascot.voice * (1.0 - grown))
     rest = ease((grown - 0.2) / 0.8) if mascot.rest is None else mascot.rest
     waiting = rest if mascot.icon == "waiting" else 0.0
-    party = max(mascot.party, waiting)
-    pen = Pen(1.6 if party > 0.0 else 1.3, unit, mascot.who)
+    pen = Pen(1.8 if mascot.party > 0.0 else 1.3, unit, mascot.who)
     left, top = math.floor(mascot.x), math.floor(mascot.y)
     pen.nudge(mascot.x - left, mascot.y - top)
 
@@ -593,9 +579,6 @@ def draw(mascot: Mascot, radius: float) -> tuple[Image.Image, tuple[int, int]]:
     cx, cy, core = mascot.core or (cx * grown, cy * grown, mix(1.0, core, grown))
     if waiting:
         cy += _bounce(mascot.moment) * waiting
-    reach = mix(1.28, 0.5, waiting)
-    thick = mix(0.095, 0.07, waiting)
-    ribbons(pen, mascot.moment, party, reach, False, thick)
     if icon and icon.rest and icon.under and rest > 0.0:
         icon.rest(pen, rest, mascot.moment)
 
@@ -626,7 +609,10 @@ def draw(mascot: Mascot, radius: float) -> tuple[Image.Image, tuple[int, int]]:
         pen.limbs(True, cx, cy, core, spin, see)
     if icon and icon.rest and not icon.under and rest > 0.0:
         icon.rest(pen, rest, mascot.moment)
-    ribbons(pen, mascot.moment, party, reach, True, thick)
+    if mascot.party > 0.0:
+        sparkles(pen, mascot.moment, mascot.party, 1.3, 0.17, 9)
+    if waiting:
+        sparkles(pen, mascot.moment, waiting, 0.55, 0.15, 6)
     return pen.finish(), (left - pen.half, top - pen.half)
 
 

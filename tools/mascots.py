@@ -26,7 +26,7 @@ COLUMNS = {
     "suspicious": {"look": FACES["suspicious"][0]},
     "surprised": {"look": FACES["surprised"][0]},
     "icon": {"icon": "question", "grown": 1.0, "turn": -AWAY},
-    "win": {"look": FACES["happy"][1], "party": 1.0, "tumble": -25.0},
+    "win": {"look": FACES["happy"][1], "party": 1.0, "tumble": -13.0},
     "in the corner": {"size": visualizer.SMALL},
 }
 

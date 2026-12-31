@@ -93,6 +93,7 @@ def test_every_expression_shows_on_her(who):
 @everyone
 def test_she_stays_on_the_square_when_she_wins_and_in_the_corner(who):
     painter, blank = visualizer.Painter(), visualizer.backdrop()
+    painter._rays = lambda *args: None  # part of the background: they fill the tile
     side = (visualizer.WIDTH - visualizer.HEIGHT) // 2
     for place in ({"x": visualizer.MIDDLE[0], "y": visualizer.MIDDLE[1], "party": 1.0},
                   {"x": visualizer.CORNER[0], "y": visualizer.CORNER[1],

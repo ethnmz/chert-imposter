@@ -12,8 +12,9 @@ from PIL import ImageFont
 # "Sky": a bright blue stage, a cream mascot, white type.
 EDGE, CENTRE = "#1f55e0", "#3f76f5"  # background: deeper at the edges, lighter in the middle
 BODY, FACE, BLUSH = "#fff1dc", "#0d1a4d", "#ffb3a7"  # the mascot, its eyes and mouth, its cheeks
-# The ribbons that circle it when someone wins, each running into the next.
-RIBBONS = ("#ffd166", "#ff5d8f", "#b9ffd9", "#c77dff", "#ff9f43", "#4cc9f0", "#7ae582")
+# When someone wins: the rays that turn behind it, and the sparkles round it.
+RAYS = ("#ffd166", "#6f97f8")
+SPARKLES = ("#ffffff", "#ffd166", "#b9ffd9")
 LID, SHADE, FOLD = "#fffaf1", "#eccba6", "#e6c39c"  # its flat top, its soft shading, the edge between
 PANEL = (13, 26, 77)  # the name card
 IDLE = "#7ea3fa"  # a dot for someone who has not joined or replied yet
