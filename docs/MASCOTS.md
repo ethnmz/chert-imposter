@@ -38,6 +38,19 @@ python -m tools.mascots          # redraws the picture above
 python -m tools.mascots shrimp   # shrimp.gif: talking, an icon, a name card, the countdown, a win
 ```
 
+## Pictures for the site
+
+Ready-made files for every mascot are in [`assets/mascots`](../assets/mascots), named after its file here:
+
+| File | What it is |
+| --- | --- |
+| `shrimp.png` | Smiling, on a transparent background, 800 × 800 |
+| `shrimp-happy.png` | The same, laughing |
+| `shrimp-idle.webp` | Looking about and blinking, on a loop, transparent |
+| `shrimp-win.webp` | The win dance in front of the sunburst, on a loop |
+
+After changing a mascot, make them again with `python -m tools.mascots --export`.
+
 ## Add one
 
 Save this as `facetime/mascots/<name>.py`. It is found by itself.
