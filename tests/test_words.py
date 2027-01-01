@@ -248,3 +248,53 @@ def test_games_in_a_row_come_from_different_categories():
             played.add(choose_pair(rng, used=played.pairs,
                                    avoid_categories=played.recent_categories()))
         assert len({p.category for p in played.pairs}) == RECENT_CATEGORIES + 1
+
+
+# ---- the curated database (CHE-48) -------------------------------------------
+
+
+def test_the_bank_is_the_json_file_and_holds_over_a_hundred_pairs():
+    from game.words import BANK_FILE, load_bank
+
+    assert BANK_FILE.name == "word_pairs.json"
+    assert load_bank() == WORD_BANK
+    assert len(WORD_BANK) >= 100
+
+
+def test_a_bad_entry_in_the_file_is_skipped(tmp_path):
+    from game.words import load_bank
+
+    path = tmp_path / "pairs.json"
+    path.write_text('[{"category": "Candy", "common": "Twix", "odd": "twix"},'
+                    ' {"category": " Snacks ", "common": "Popcorn", "odd": "Pretzels"}]')
+    assert load_bank(path) == (WordPair("Snacks", "Popcorn", "Pretzels"),)
+
+
+def test_a_file_with_no_usable_pairs_is_an_error(tmp_path):
+    from game.words import load_bank
+
+    path = tmp_path / "pairs.json"
+    path.write_text('[{"category": "Candy", "common": "Twix", "odd": ""}]')
+    with pytest.raises(ValueError):
+        load_bank(path)
+
+
+def test_after_the_whole_bank_the_longest_unplayed_come_back_first():
+    history = list(WORD_BANK)  # oldest first
+    oldest = {frozenset((p.common, p.odd)) for p in history[: len(history) // 4]}
+    for seed in range(30):
+        pick = pick_from_bank(random.Random(seed), history)
+        assert frozenset((pick.common, pick.odd)) in oldest
+
+
+def test_a_long_run_of_calls_rotates_through_the_whole_bank_twice(tmp_path):
+    """Two full rotations: no pair comes back until every other one has been played."""
+    played = PlayedPairs(tmp_path / "played.json")
+    rng, seen = random.Random(3), []
+    for _ in range(2 * len(WORD_BANK)):
+        pair = choose_pair(rng, used=played.pairs, avoid_categories=played.recent_categories())
+        played.add(pair)
+        seen.append(frozenset((pair.common, pair.odd)))
+    assert len(set(seen[: len(WORD_BANK)])) == len(WORD_BANK)
+    gaps = [seen.index(key, i + 1) - i for i, key in enumerate(seen[: len(WORD_BANK)]) if key in seen[i + 1:]]
+    assert min(gaps) >= len(WORD_BANK) * 3 // 4
