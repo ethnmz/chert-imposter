@@ -22,7 +22,7 @@ now? It only reads the game. It never changes it, and never holds the host up.
     "all the votes are in"              a tick
     a tie, while the group agrees       the countdown again, the mascot suspicious
     the story, and who voted for whom   the mascot eyeing everyone in turn
-    the drum roll                       a waiting dot with ribbons circling it
+    the drum roll                       a waiting dot with sparkles round it
     the reveal                          the dot becomes an exclamation mark; she celebrates
     "play again?"                       a circular arrow
     goodbye                             a happy face (sad if nobody played)

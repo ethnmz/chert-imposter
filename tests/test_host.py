@@ -220,6 +220,7 @@ def test_the_mascot_is_drawn_inside_the_square_tile():
     from facetime import visualizer
     from PIL import Image, ImageChops
     painter = visualizer.Painter()
+    painter._rays = lambda *args: None  # part of the background: they fill the tile
     side = (visualizer.WIDTH - visualizer.HEIGHT) // 2
     blank = visualizer.backdrop()
     for icon in (None, *visualizer.ICONS):
