@@ -26,8 +26,8 @@ class Patch:
 
 @dataclass(frozen=True, eq=False)
 class Backdrop:
-    """What is behind a mascot on the tile. Names, scores and the winner are written on
-    it in white and yellow, so keep it deep, and its pattern faint."""
+    """What is behind a mascot on the tile and on the cards her game texts. Names, scores and
+    the winner are written on it in white and yellow, so keep it deep, and its pattern faint."""
     edge: str  # the colour at the edges
     centre: str  # a little lighter, in the middle
     light: str  # lighter still: every second ray when someone wins
@@ -95,9 +95,10 @@ def flipped(points: Points) -> Points:
 
 
 def strewn(*parts: Patch, apart: float = 0.9) -> tuple[Patch, ...]:
-    """These patches, drawn round (0, 0), repeated all over the tile, each a bit different."""
+    """These patches, drawn round (0, 0), repeated all over, each a bit different. They go on
+    above and below the tile: a card by text is taller."""
     out = []
-    for row in range(-3, 4):
+    for row in range(-6, 7):
         for column in range(-5, 6):
             x, y = (column + row % 2 / 2) * apart, row * apart * 0.8
             turn = math.radians((column * 37 + row * 53) % 50 - 25)

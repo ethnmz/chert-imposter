@@ -21,7 +21,7 @@ chert dev --agent chert-imposter-host                                           
 ## The rules
 
 - **2 to 4 players, 3 rounds.**
-- **Each round:** the host shows three celebrities, one at a time, then all three stay on the tile with their numbers. Everyone also gets them as a card by text.
+- **Each round:** the host shows three celebrities, one at a time, then all three stay on the tile with their numbers. Everyone also gets them as a card by text, on the same background as the tile.
 - **Then the host keeps quiet** and the group talks for as long as it likes.
 - **When you know, text your picks:** `2 1 3` means kiss 2, marry 1, kill 3. Names and nicknames work too, in that order or as "marry Shaq, kill Cher" (the third is filled in). Picks can change until the last ones are in.
 - **As soon as everyone is in, the next three come up.** The tile counts who is in, and never says who picked what.

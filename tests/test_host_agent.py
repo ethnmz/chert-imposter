@@ -596,6 +596,18 @@ async def test_the_host_closes_the_room_only_after_the_last_goodbye(a_call):
                           "shutdown", "host left the room", "room deleted"]
 
 
+async def test_the_texts_are_told_who_is_on_the_tile(a_call, monkeypatch):
+    sessions, real = [], host_agent.open_session
+
+    def opened(*args, **options):
+        sessions.append(real(*args, **options))
+        return sessions[-1]
+    monkeypatch.setattr(host_agent, "open_session", opened)
+    monkeypatch.setattr(host_agent, "MASCOT", "egg")
+    await host_agent.run_call(a_call(AsyncMock()))
+    assert sessions[0].mascot == "egg"
+
+
 async def test_a_crashed_game_still_closes_the_room(a_call):
     async def crash(_events):
         raise ValueError("broken game")

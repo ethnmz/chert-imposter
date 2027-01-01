@@ -564,6 +564,18 @@ class Mascot:
     who: Character = MELLOW
 
 
+def scenery(image: Image.Image, who: Character, x: float, y: float, radius: float) -> Image.Image:
+    """`image` with the pattern of `who`'s background on it, round (x, y)."""
+    if not who.backdrop.pattern:
+        return image
+    large = image.resize((image.width * 2, image.height * 2), Image.BILINEAR)  # for smooth edges
+    pen = ImageDraw.Draw(large, "RGBA")
+    for patch in who.backdrop.pattern:
+        pen.polygon([((x + across * radius) * 2, (y + down * radius) * 2)
+                     for across, down in patch.points], fill=patch.colour)
+    return large.reduce(2)
+
+
 def draw(mascot: Mascot, radius: float) -> tuple[Image.Image, tuple[int, int]]:
     """Her picture, and where its top left corner goes on the tile."""
     icon = ICONS.get(mascot.icon)

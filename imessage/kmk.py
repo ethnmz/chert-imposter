@@ -14,17 +14,18 @@ import asyncio
 import logging
 
 from app.session import GameSession, Messenger
-from facetime import mascots
+from facetime.mascots import Character, pick
 from game import GameError
 from game.kmk import ACTIONS, KIND, KissMarryKill, Phase, Result, Trio, script
 from game.kmk.celebs import photo
 from game.kmk.picks import read_picks
 from imessage import cards, play
 from imessage.client import ChertError
-from imessage.play import ACK, LEFT_REPLY, draw, is_leave
+from imessage.play import ACK, LEFT_REPLY, draw, is_leave, mascot
 
 logger = logging.getLogger(__name__)
 
+SMOOCH = pick(KIND)
 TITLE = "Kiss, marry, kill?"
 HINT = "Reply in that order, like 2 1 3"
 NICE = {"Kiss": "💋", "Marry": "💍", "Kill": "🔪"}
@@ -40,9 +41,9 @@ def options_text(trio: Trio) -> str:
                       "", HINT))
 
 
-def options_card(trio: Trio) -> bytes:
+def options_card(trio: Trio, who: Character = SMOOCH) -> bytes:
     return cards.photo_card(TITLE, [(n, o, photo(o)) for n, o in enumerate(trio.options, 1)],
-                            foot=HINT, face="smug", who=mascots.pick(KIND))
+                            foot=HINT, face="smug", who=who)
 
 
 def unclear_text(trio: Trio) -> str:
@@ -67,14 +68,14 @@ def recap_text(result: Result) -> str:
     return "\n".join(lines)
 
 
-def recap_card(result: Result) -> bytes:
+def recap_card(result: Result, who: Character = SMOOCH) -> bytes:
     """Who thinks alike, and under every face what each player did with them."""
     return cards.photo_result_card(
         script.caption(result), script.subtitle(result), script.least_alike(result),
         [[(option, photo(option), script.who_picked(done, option)) for option in done["options"]]
          for done in result.rounds if done["picks"]],
         face="laughing" if result.best else "unimpressed", party=bool(result.best),
-        who=mascots.pick(KIND))
+        who=who)
 
 
 # ---- sending ---------------------------------------------------------------------
@@ -90,7 +91,7 @@ async def send_options(session: GameSession, messenger: Messenger) -> None:
     trio, players = await session.run(ask)
     if not players:
         return
-    picture, text = await draw(options_card, trio), options_text(trio)
+    picture, text = await draw(options_card, trio, mascot(session)), options_text(trio)
 
     async def send(player: str) -> None:
         phone = session.phone_of(player)

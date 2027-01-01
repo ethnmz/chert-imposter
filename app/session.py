@@ -59,6 +59,8 @@ class GameSession:
         # Who each number on the vote card stands for. Not saved: a host that restarts
         # during the vote sends new cards (CHE-76).
         self.ballot: dict[int, str] = {}
+        # The mascot on the tile, if it isn't the game's own. Not saved: the host sets it.
+        self.mascot: str | None = None
         self._store = store
         self._lock = asyncio.Lock()
 

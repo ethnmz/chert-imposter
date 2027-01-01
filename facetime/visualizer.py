@@ -26,7 +26,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageOps
 
 from facetime.look import ACCENT, INK, PANEL, RAYS, font as type_at
 from facetime.mascot import AWAY, FACES, ICONS, LOOKS, Look, Mascot, draw as draw_mascot, lids, \
-    look_for
+    look_for, scenery
 from facetime.mascots import MELLOW, Character
 from facetime.motion import Glide, dice, ease, mix, ramp
 from game.kmk.celebs import photo
@@ -157,14 +157,7 @@ def _backdrop(who: Character) -> Image.Image:
     glow = np.clip(1.0 - distance / 1.25, 0.0, 1.0)[..., None] ** 2
     edge, centre = (np.array(ImageColor.getrgb(c)) for c in (behind.edge, behind.centre))
     image = Image.fromarray((edge + (centre - edge) * glow).astype(np.uint8), "RGB")
-    if behind.pattern:  # drawn at twice the size, for smooth edges
-        image = image.resize((WIDTH * 2, HEIGHT * 2), Image.BILINEAR)
-        draw = ImageDraw.Draw(image, "RGBA")
-        for patch in behind.pattern:
-            draw.polygon([((MIDDLE[0] + x * RADIUS) * 2, (MIDDLE[1] + y * RADIUS) * 2)
-                          for x, y in patch.points], fill=patch.colour)
-        image = image.reduce(2)
-    return image
+    return scenery(image, who, *MIDDLE, RADIUS)
 
 
 @dataclass(frozen=True)

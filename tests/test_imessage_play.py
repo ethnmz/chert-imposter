@@ -136,6 +136,20 @@ def test_every_player_gets_a_word_in_the_same_format():
     assert len(pictures) == 2 and all(len(same) == 1 for same in pictures.values())
 
 
+@pytest.mark.parametrize("on_tile, name", [(None, "Mellow"), ("egg", "Professor Egg"), ("?", "Mellow")])
+def test_every_card_has_whoever_is_on_the_tile(on_tile, name, monkeypatch):
+    seen = []
+    for kind in ("prompt_card", "choice_card", "result_card"):
+        monkeypatch.setattr(play.cards, kind,
+                            lambda *_, who, kind=kind, **__: seen.append((kind, who.name)) or b"card")
+    for phase, send in ((Phase.WORDS, deal_words), (Phase.VOTING, send_ballots),
+                        (Phase.REVEAL, send_recap)):
+        session = new_session(phase)
+        session.mascot = on_tile
+        run(send(session, FakeMessenger()))
+    assert set(seen) == {("prompt_card", name), ("choice_card", name), ("result_card", name)}
+
+
 def test_if_one_word_cannot_be_drawn_everyone_gets_text(monkeypatch):
     """Otherwise the only player with a plain text would know they're the odd one out."""
     session, messenger = new_session(), FakeMessenger()

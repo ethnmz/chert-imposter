@@ -76,6 +76,6 @@ MASCOT = Character(
 - Keep everything within 1.17 of the middle, or the countdown ring cuts through it.
 - From the middle, every point of `edge` must be in plain sight: no hooks or holes. Put those in `behind`.
 - Pick a light `body`: the face is navy.
-- Without a `backdrop` she gets Mellow's blue. Keep it deep, for the white and yellow type on the winner card, and its pattern faint: the last two digits of `#ffffff1c` are how strong it is.
+- Without a `backdrop` she gets Mellow's blue. Keep it deep, for the white and yellow type on the winner card and the texted cards, which are on it too, and its pattern faint: the last two digits of `#ffffff1c` are how strong it is.
 - `voice` is an ElevenLabs voice ID; without one she has Mellow's. `volume` is the decibels to add so she is as loud as the others, about -19 LUFS.
 - `pytest tests/test_mascots.py` checks all of this for every file in the folder.

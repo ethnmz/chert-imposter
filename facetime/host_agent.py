@@ -448,6 +448,7 @@ async def run_call(ctx: JobContext) -> None:
 
     store = os.environ.get("GAME_STORE")
     session = open_session(Path(store) if store else None, kind=kind)
+    session.mascot = MASCOT  # the cards by text have whoever is on the tile
     roster_file = os.environ.get("PLAYERS_FILE")
     messenger = poller = roster = None
     veterans = ()

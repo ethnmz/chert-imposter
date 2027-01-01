@@ -345,6 +345,21 @@ async def test_the_options_go_to_whoever_still_has_to_pick(session):
     assert sent == {PHONES["Ben"], PHONES["Cy"]}
 
 
+@pytest.mark.parametrize("on_tile, name", [(None, "Smooch"), ("shrimp", "Scampi")])
+async def test_the_cards_have_whoever_is_on_the_tile(session, on_tile, name, monkeypatch):
+    seen = []
+    for kind in ("photo_card", "photo_result_card"):
+        monkeypatch.setattr(texts.cards, kind,
+                            lambda *_, who, kind=kind, **__: seen.append((kind, who.name)) or b"card")
+    session.mascot = on_tile
+    await texts.send_options(session, AsyncMock())
+    for _ in range(ROUNDS):
+        play_round(session.game, "123", "123", "231")
+        session.game.next_round()
+    await texts.send_recap(session, AsyncMock())
+    assert set(seen) == {("photo_card", name), ("photo_result_card", name)}
+
+
 async def test_a_failed_card_or_recap_never_stops_the_game():
     t = Table()
     t.messenger.send_card.side_effect = RuntimeError("broken")
