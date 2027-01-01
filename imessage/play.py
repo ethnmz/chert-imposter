@@ -496,26 +496,28 @@ async def poll_once(
     messenger: ChertMessenger,
     roster: dict[str, str] | None = None,
     roster_file: Path | None = None,
+    handle=handle_text,
 ) -> int:
     """Fetch new texts, apply each to the game, send the replies. Returns how many arrived.
 
     With a `roster` (players.json, maybe still empty), phones that are not
     playing yet can join while the host is still gathering players (LOBBY). New
-    players are saved to `roster_file`.
+    players are saved to `roster_file`. `handle` is how the game being played reads
+    a player's text.
     """
     texts: list[Inbound] = await messenger.new_inbound()
     replies = []
     for text in texts:
         # Look the number up first: LEAVE GAME removes it, and they still get a goodbye.
         phone = session.phone_of(session.player_for_phone(text.sender_last4) or "")
-        gathering = roster is not None and session.game.phase is Phase.LOBBY
+        gathering = roster is not None and session.game.phase == Phase.LOBBY  # every game has one
         # A full number means a sign-up, even if a player's number ends the same.
         given = parse_signup(text.text)[1] if gathering else None
         if gathering and (not phone or (given and _digits(given) != _digits(phone))):
             phone, reply = await check_in(
                 session, roster, text.sender_last4, text.text, roster_file)
         else:
-            reply = await handle_text(session, text.sender_last4, text.text)
+            reply = await handle(session, text.sender_last4, text.text)
         if reply and phone:
             replies.append(_answer(messenger, text, phone, reply))
     # After every text has been applied, so no vote waits for another's reply.
@@ -542,12 +544,13 @@ async def poll_forever(
     seconds: float = POLL_SECONDS,
     roster: dict[str, str] | None = None,
     roster_file: Path | None = None,
+    handle=handle_text,
 ) -> None:
     """Run alongside the call. Cancel the task to stop. A failed poll is retried next time."""
     await messenger.skip_existing()
     while True:
         try:
-            await poll_once(session, messenger, roster, roster_file)
+            await poll_once(session, messenger, roster, roster_file, handle)
         except ChertError as error:
             logger.warning("Could not check for texts: %s", error)
         await asyncio.sleep(seconds)
@@ -556,15 +559,16 @@ async def poll_forever(
 # ---- recap ---------------------------------------------------------------------
 
 
-async def send_recap(session: GameSession, messenger: Messenger) -> str:
-    """Send each player the recap card. Returns "private", or "none" if none went out.
+async def send_recap(session: GameSession, messenger: Messenger, card=recap_card,
+                     words=recap_text) -> str:
+    """Send each player the recap card (`card`, or `words` if it can't be sent). Returns "private", or "none" if none went out.
 
     Chert's group chats take plain text only, so the card goes to everyone one to one.
     """
     result = await session.run(lambda game: game.result)
     if result is None:
         raise GameError("There is no finished game to recap.")
-    picture, text = await draw(recap_card, result), recap_text(result)
+    picture, text = await draw(card, result), words(result)
 
     async def send(phone: str) -> bool:
         try:

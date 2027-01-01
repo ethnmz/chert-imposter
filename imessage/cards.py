@@ -8,7 +8,8 @@ Every game that texts its players uses these, so they all look alike:
 
 Each returns a small JPEG. Send it with `ChertMessenger.send_card`, always with a
 tidy text that says the same thing: the player gets that if the picture can't be
-sent. See docs/TEXTING.md. Colours, typeface and mascot are the video tile's.
+sent. `who` is the game's own mascot (`facetime.mascots.pick`). See docs/TEXTING.md.
+Colours, typeface and mascots are the video tile's.
 """
 import io
 import math
@@ -18,6 +19,7 @@ from PIL import Image, ImageColor, ImageDraw
 
 from facetime.look import ACCENT, CENTRE, EDGE, IDLE, INK, PANEL, SCORE, SOFT, font
 from facetime.mascot import FACES, Mascot, draw as draw_mascot
+from facetime.mascots import MELLOW, Character
 
 WIDTH = 1200  # drawn at this width...
 SENT_WIDTH = 900  # ...and sent at this one: sharp on a phone, and about 50 KB
@@ -49,12 +51,12 @@ def drawable(text: str) -> str:
 
 
 def prompt_card(label: str, text: str, *, chip: str = "", foot: str = "",
-                face: str = "wink") -> bytes:
+                face: str = "wink", who: Character = MELLOW) -> bytes:
     """One thing to read: a secret word, a question. `text` is never cut short."""
     image = _stage(900)
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((70, 300, WIDTH - 70, 800), 70, fill=PANEL)
-    _mascot(image, 215, 150, face)
+    _mascot(image, 215, 150, face, who)
     _line(draw, WIDTH / 2, 425, label.upper(), 50, 940, ACCENT)
     lines = _wrapped(draw, drawable(text), 190, 940)
     size = min(_size(draw, line, 190 if len(lines) == 1 else 100, 940) for line in lines)
@@ -73,12 +75,12 @@ def prompt_card(label: str, text: str, *, chip: str = "", foot: str = "",
 
 
 def choice_card(title: str, options: list[tuple[int, str]], *, foot: str = "",
-                face: str = "suspicious") -> bytes:
+                face: str = "suspicious", who: Character = MELLOW) -> bytes:
     """A question with numbered answers, two to a row."""
     rows = math.ceil(len(options) / 2)
     image = _stage(480 + 180 * rows + (90 if foot else 40))
     draw = ImageDraw.Draw(image)
-    _mascot(image, 200, 145, face)
+    _mascot(image, 200, 145, face, who)
     _line(draw, WIDTH / 2, 405, title, 92, 1040, INK)
     for index, (number, name) in enumerate(options):
         x, y = 70 + index % 2 * 545, 490 + index // 2 * 180
@@ -93,14 +95,15 @@ def choice_card(title: str, options: list[tuple[int, str]], *, foot: str = "",
 
 def result_card(title: str, subtitle: str, *, facts: list[tuple[str, str]] = (),
                 scores: dict[str, int] | None = None, scores_label: str = "Scores",
-                face: str = "laughing", party: bool = True) -> bytes:
+                face: str = "laughing", party: bool = True,
+                who: Character = MELLOW) -> bytes:
     """How it ended: a headline, up to two labelled facts, and the scoreboard."""
     rows = ranked(scores or {})
     top = 680 + (190 if facts else 0)
     height = top + (70 + 100 * len(rows) if rows else 0) + 90
     image = _stage(height, rays=party)
     draw = ImageDraw.Draw(image)
-    _mascot(image, 240, 165, face)
+    _mascot(image, 240, 165, face, who)
     draw.rounded_rectangle((60, 440, WIDTH - 60, height - 60), 70, fill=PANEL)
     _line(draw, WIDTH / 2, 525, title, 96, 980, INK)
     _line(draw, WIDTH / 2, 610, subtitle, 54, 980, ACCENT)
@@ -142,8 +145,8 @@ def _stage(height: int, rays: bool = False) -> Image.Image:
     return image
 
 
-def _mascot(image, y: float, radius: float, face: str) -> None:
-    picture, corner = draw_mascot(Mascot(WIDTH / 2, y, look=FACES[face][0]), radius)
+def _mascot(image, y: float, radius: float, face: str, who: Character) -> None:
+    picture, corner = draw_mascot(Mascot(WIDTH / 2, y, look=FACES[face][0], who=who), radius)
     image.paste(picture, corner, picture)
 
 

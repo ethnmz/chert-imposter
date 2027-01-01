@@ -136,17 +136,20 @@ def spoken_list(names):
     return script._join(list(names))
 
 
-async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
+async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5, *,
+                   low=None, high=None, greeting=None):
     """Players join by text (`imessage.play.check_in` adds them).
 
     The host can't know how many are coming: a saved player may be absent and a
     new one may still be typing. So it starts once enough have joined and nobody
     new has for CHECKIN_QUIET seconds, and never waits past CHECKIN_SECONDS.
-    True once at least MIN_PLAYERS have joined.
+    True once at least `low` have joined (default: MIN_PLAYERS), up to `high`.
+    `greeting` is another game's first line.
     """
     from game import MAX_PLAYERS, MIN_PLAYERS
 
-    await call.say(script.text_your_name())
+    low, high = low or MIN_PLAYERS, high or MAX_PLAYERS
+    await call.say(greeting or script.text_your_name())
     waited, reminded, greeted = 0.0, False, 0
     joined, last_join = 0, 0.0
 
@@ -156,11 +159,11 @@ async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
             greeted += 1
             await effect(call, "join")
 
-    while waited < CHECKIN_SECONDS and len(game.players) < MAX_PLAYERS:
+    while waited < CHECKIN_SECONDS and len(game.players) < high:
         if len(game.players) != joined:
             joined, last_join = len(game.players), waited
             await greet()
-        if joined >= MIN_PLAYERS:
+        if joined >= low:
             if waited >= CHECKIN_MIN and waited - last_join >= CHECKIN_QUIET:
                 break
         elif not reminded and waited >= CHECKIN_REMINDER:
@@ -169,11 +172,60 @@ async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
         await sleep(poll)
         waited += poll
     await greet()  # anyone who joined in the last moment
-    if len(game.players) < MIN_PLAYERS:
-        await call.say(script.too_few_checked_in(len(game.players), MIN_PLAYERS))
+    if len(game.players) < low:
+        await call.say(script.too_few_checked_in(len(game.players), low))
         return False
     await call.say(script.checked_in(list(game.players)) + " " + ONE_AT_A_TIME)
     return True
+
+
+async def names_by_voice(game: "Game", call: Call, act, low: int, high: int,
+                         count: int | None = None) -> bool:
+    """Ask how many are playing, then for each name (rehearsals: no players.json)."""
+    from game import GameError
+
+    if count is None:
+        count = await ask_count(call, low, high)
+        if count is None:
+            return False
+    for _ in range(count * 2):
+        heard, _ = await ask(call, None, "name",
+                             "Next player, say: my name is, and then your name.")
+        name = spoken_name(heard)
+        if not name or len(name) > 32:
+            await call.say("Sorry, I didn't catch that.")
+            continue
+        yes, _ = await ask(call, name, "confirmation", f"I heard {name}. Is that right?")
+        if not confirmed(yes):
+            await call.say("No problem, let's try that again.")
+            continue
+        try:
+            await act(lambda g: g.add_player(name))
+        except GameError:
+            await call.say(script.name_taken(name))
+            continue
+        if len(game.players) == count:
+            break
+    else:
+        return False
+    await call.say(f"Great, that's everyone: {spoken_list(game.players)}.")
+    return True
+
+
+async def read_back(call: Call, line: str) -> bool:
+    """Players are already in (a resumed game): read them out and ask if that's everyone."""
+    yes, _ = await ask(call, None, "again", line)
+    if confirmed(yes):
+        await call.say(ONE_AT_A_TIME)
+        return True
+    await call.say("Okay. Ask whoever runs the game to fix the player list, then call me back.")
+    return False
+
+
+def all_known(players, veterans) -> bool:
+    """Everyone here has played on an earlier call, so they can skip the rules (CHE-35)."""
+    known = {script.name_key(name) for name in veterans}
+    return all(script.name_key(name) in known for name in players)
 
 
 async def welcome(game: "Game", call: Call, count: int | None = None, act=None, *,
@@ -187,50 +239,22 @@ async def welcome(game: "Game", call: Call, count: int | None = None, act=None, 
     already joined (a resumed game), it reads them out and asks the group to
     confirm. With neither, it collects names by voice (rehearsals).
     """
-    from game import MAX_PLAYERS, MIN_PLAYERS, GameError
+    from game import MAX_PLAYERS, MIN_PLAYERS
 
     act = act or direct(game)
     if checkin and not game.players:
         if not await check_in(game, call, sleep):
             return False
     elif game.players:
-        yes, _ = await ask(call, None, "again", script.welcome(game.players))
-        if not confirmed(yes):
-            await call.say("Okay. Ask whoever runs the game to fix the player list, "
-                           "then call me back.")
+        if not await read_back(call, script.welcome(game.players)):
             return False
-        await call.say(ONE_AT_A_TIME)
     else:
         if count is not None and not MIN_PLAYERS <= count <= MAX_PLAYERS:
             raise ValueError("Unsupported group size")
         await call.say("Hey everyone! I'm your Impostor host. " + ONE_AT_A_TIME)
-        if count is None:
-            count = await ask_count(call, MIN_PLAYERS, MAX_PLAYERS)
-            if count is None:
-                return False
-        for _ in range(count * 2):
-            heard, _ = await ask(call, None, "name",
-                                 "Next player, say: my name is, and then your name.")
-            name = spoken_name(heard)
-            if not name or len(name) > 32:
-                await call.say("Sorry, I didn't catch that.")
-                continue
-            yes, _ = await ask(call, name, "confirmation", f"I heard {name}. Is that right?")
-            if not confirmed(yes):
-                await call.say("No problem, let's try that again.")
-                continue
-            try:
-                await act(lambda g: g.add_player(name))
-            except GameError:
-                await call.say(script.name_taken(name))
-                continue
-            if len(game.players) == count:
-                break
-        else:
+        if not await names_by_voice(game, call, act, MIN_PLAYERS, MAX_PLAYERS, count):
             return False
-        await call.say(f"Great, that's everyone: {spoken_list(game.players)}.")
-    known = {script.name_key(name) for name in veterans}
-    if all(script.name_key(name) in known for name in game.players):
+    if all_known(game.players, veterans):
         await call.say(script.rules_known())
     else:
         await call.say(script.rules(game.format))

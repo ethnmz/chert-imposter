@@ -23,7 +23,7 @@ from livekit import rtc
 from livekit.agents.voice import io
 from PIL import Image, ImageColor, ImageDraw
 
-from facetime.look import ACCENT, CENTRE, EDGE, IDLE, INK, PANEL, RAYS, font as type_at
+from facetime.look import ACCENT, CENTRE, EDGE, IDLE, INK, PANEL, RAYS, SOFT, font as type_at
 from facetime.mascot import AWAY, FACES, ICONS, LOOKS, Look, Mascot, draw as draw_mascot, lids, \
     look_for
 from facetime.mascots import MELLOW, Character
@@ -159,6 +159,7 @@ class Scene:
     name: str | None = None  # whose turn it is: shown on a card, the mascot tucked in a corner
     label: str = ""  # small line above the name: what they are asked for
     clues: tuple[tuple[str, str], ...] = ()  # the round's (player, clue) pairs, on one card
+    title: str = ""  # a heading over those pairs
     dots: tuple[int, int] | None = None  # (done, of): a row of dots along the bottom
     left: float | None = None  # part of the time still left, 1 to 0: a ring round the mascot
     seconds: int | None = None  # the seconds left, shown with that ring
@@ -198,19 +199,29 @@ def _plain(text: str) -> str:
     return " ".join(kept.split()) or "..."
 
 
-def clue_board(clues) -> Image.Image:
-    """A round's clues, one short line each, as a picture the size of the square."""
+def clue_board(clues, title: str = "") -> Image.Image:
+    """A round's clues, one short line each, as a picture the size of the square. Under a
+    `title`, the left column is only as wide as it needs to be."""
     card = Image.new("RGBA", (HEIGHT, HEIGHT), (0, 0, 0, 0))
     draw = ImageDraw.Draw(card)
-    row = min(82, 324 // max(1, len(clues)))
-    middle, half = 216, (row * len(clues) + 20) / 2
+    row = min(82, (324 - (64 if title else 0)) // max(1, len(clues)))
+    middle, half = 216, (row * len(clues) + 20 + (64 if title else 0)) / 2
+    size, left = round(row * 0.44), 200
+    if title:
+        left = 60 + min(126, max(round(draw.textlength(name, font=type_at(size)))
+                                 for name, _ in clues)) + 22
     draw.rounded_rectangle((36, middle - half, HEIGHT - 36, middle + half), 40, fill=PANEL + (255,))
+    top = middle - half + 10
+    if title:
+        text, font = _fit(draw, _plain(title), 44, 410, 24)
+        draw.text((HEIGHT / 2, top + 36), text, font=font, fill=SOFT, anchor="mm")
+        top += 64
     for index, (name, clue) in enumerate(clues):
-        y = middle - half + 10 + row * (index + 0.5)
-        text, font = _fit(draw, _plain(name), round(row * 0.44), 126, 18)
+        y = top + row * (index + 0.5)
+        text, font = _fit(draw, _plain(name), size, 126, 18)
         draw.text((60, y), text, font=font, fill=ACCENT, anchor="lm")
-        text, font = _fit(draw, _plain(clue), round(row * 0.62), 280, 22)
-        draw.text((200, y), text, font=font, fill=INK, anchor="lm")
+        text, font = _fit(draw, _plain(clue), round(row * 0.62), HEIGHT - 60 - left, 22)
+        draw.text((left, y), text, font=font, fill=INK, anchor="lm")
     return card
 
 
@@ -247,12 +258,13 @@ class Painter:
         self._way = (np.arctan2(down, across) / (2 * math.pi) * 4096).astype(np.int32) & 4095
 
     def _card(self, name, label: str) -> Image.Image:
-        """The card for a name or, given a round's (player, clue) pairs, for its clues."""
+        """The card for a name or, given a round's (player, clue) pairs, for its clues
+        (`label` is then their title)."""
         if (name, label) not in self._cards:
             if len(self._cards) > 32:
                 self._cards.clear()
             self._cards[name, label] = (name_card(name, label) if isinstance(name, str)
-                                        else clue_board(name))
+                                        else clue_board(name, label))
         return self._cards[name, label]
 
     def picture(self, mascot: Mascot, *, scene: Scene | None = None,
@@ -261,7 +273,7 @@ class Painter:
                 old_card: tuple[str, str] | None = None, swap: float = 1.0) -> bytes:
         """RGBA bytes of the tile with `mascot` on it.
 
-        `card`, a (name, label) or (clues, "") pair, shows as `tuck` goes from 0 to 1, coming
+        `card`, a (name, label) or (clues, title) pair, shows as `tuck` goes from 0 to 1, coming
         from `old_card` as `swap` does. `scene` gives the dots and the countdown,
         faded by `marks`; `halo` from 0 to 1 puts the countdown round the
         mascot. `base` replaces the background (the winner card).
@@ -609,7 +621,7 @@ class Stage:
         if self._card_up():
             # A new name takes over in place; the mascot stays tucked between turns.
             card = ((scene.name, scene.label) if scene.name
-                    else (scene.clues, "") if scene.clues else None)
+                    else (scene.clues, scene.title) if scene.clues else None)
             if card != self._card:
                 self._old_card, self._card, self._swap = self._card, card, 0.0
                 self._blinked = self._clock()

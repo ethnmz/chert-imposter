@@ -4,7 +4,7 @@ Decided Jan 1 (Ethan, CHE-76). This is the rule for Impostor and for **every gam
 
 ## The rules
 
-1. **Anything a player reads is a card.** A secret word, a question, a list of choices, the result. Use `imessage/cards.py` and don't draw your own, so every game looks the same:
+1. **Anything a player reads is a card.** A secret word, a question, a list of choices, the result. Use `imessage/cards.py` and don't draw your own, so every game looks the same. `who=` puts your game's mascot on it:
 
    | Card | Use it for | In Impostor |
    |---|---|---|
