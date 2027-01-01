@@ -4,10 +4,12 @@ Every line the host speaks has a plain-code version here, so a game runs end
 to end with no AI at all. Claude is used for exactly two things, both optional
 and both with a fallback:
 
-- `interrogation_questions`: a roast of a vague clue, ending in a question (CHE-41).
-  Claude is shown the category and the clues only, never the secret words or
-  who the Impostor is, so it cannot give anything away. Questions are still
-  checked in code and dropped if they contain either word.
+- `interrogation_questions`: whether a clue deserves grilling this round, and
+  if so a roast of it ending in a question (CHE-41, CHE-47). One player a
+  round at most, and usually nobody. Claude is shown the category and the
+  clues only, never the secret words or who the Impostor is, so it cannot give
+  anything away. Questions are still checked in code and replaced if they
+  contain either word.
 - `reveal_story`: a one-line teaser that stops just before the reveal and never
   goes back over the clues (CHE-35). The facts (who it was, the words, the scores) always come
   from `reveal_facts`, never from Claude, so the reveal can't be wrong.
@@ -45,7 +47,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 MODEL = "claude-opus-5-5"
-MAX_QUESTIONS_PER_ROUND = FULL.questions_per_round  # full game; a Game's format sets its own
+MAX_QUESTIONS_PER_ROUND = 1  # CHE-47: grill nobody by default, one player at most
 
 # ---- start and join ---------------------------------------------------------
 
@@ -163,48 +165,32 @@ def text_fallback_hint(name: str) -> str:
 # ---- mini-round interrogation ---------------------------------------------
 
 
-class _Questions(BaseModel):
-    questions: list[str]
+class _Grill(BaseModel):
+    player: str  # who to grill, or "" for nobody
+    question: str  # "" for nobody
 
 
-def interrogation_targets(game: Game, limit: int | None = None) -> list[dict]:
-    """Which of this round's clues the host asks about, in plain code.
+def round_clues(game: Game) -> list[dict]:
+    """This round's clues from players still in the game, in speaking order."""
+    return [c for c in game.clues if c["round"] == game.round and c["player"] in game.players]
 
-    Vaguest first: a skipped clue, then a clue someone else also gave this
-    round, then the shortest. Ties go in speaking order, so it's repeatable.
-    Everyone is a candidate, the Impostor included, so being questioned
-    means nothing on its own.
 
-    At least one question is about a clue that was heard, if there is one
-    (CHE-30): otherwise a missed clue uses up a quick game's only question and
-    nobody gets questioned about their clue.
+def grill_target(game: Game) -> dict | None:
+    """The clue grilled when Claude can't decide (CHE-47), in plain code.
+
+    Nobody, unless two or more players gave the same clue this round: then
+    the first of them in speaking order who is still playing (a player who
+    left still counts as having said it). That is the one sign of a vague clue code can see for
+    sure. A missed clue isn't grilled: the host already asked for it twice
+    (CHE-30), and a transcription miss isn't the player's fault.
+    Anyone can be picked, the Impostor included, so being questioned means
+    nothing on its own.
     """
-    if limit is None:
-        limit = game.format.questions_per_round
-    clues = [c for c in game.clues if c["round"] == game.round and c["player"] in game.players]
-    said = [name_key(quoted(c["text"])) for c in clues if c["text"]]
-
-    def vagueness(item: tuple[int, dict]) -> tuple[int, int, int]:
-        index, clue = item
-        if clue["text"] is None:
-            return (0, 0, index)
-        repeated = said.count(name_key(quoted(clue["text"]))) > 1
-        return (1 if repeated else 2, len(quoted(clue["text"])), index)
-
-    ranked = sorted(enumerate(clues), key=vagueness)
-    picked = [clue for _, clue in ranked[:limit]]
-    if picked and all(c["text"] is None for c in picked):
-        heard = next((clue for _, clue in ranked if clue["text"] is not None), None)
-        if heard is not None:
-            picked[-1] = heard
-    return picked
+    said = [name_key(quoted(c["text"])) for c in game.clues if c["round"] == game.round and c["text"]]
+    return next((c for c in round_clues(game)
+                 if c["text"] and said.count(name_key(quoted(c["text"]))) > 1), None)
 
 
-# Said while Claude writes the questions, so the call isn't silent (CHE-41).
-# These and the lines below are all the host has when Claude is off, so there are
-# enough for a few games: `variety` moves the starting point with each game's words.
-# A game repeats none of them, and a saved game picks the same ones again.
-# They roast the clues, never one suspect.
 CLUES_HEARD = (  # one group per round
     ("Okay. I have notes.", "Well. Those were certainly words.",
      "Right. We need to talk about that."),
@@ -298,57 +284,73 @@ def quoted(text: str) -> str:
     return without_fillers(text).strip(" ,.;:…") or text
 
 
-def fallback_question(clue: dict, index: int = 0, start: int = 0) -> str:
-    """A roast that works for any clue. `index`: which question of the round it is.
-    `start`: the game's `variety`."""
+def fallback_question(clue: dict, start: int = 0) -> str:
+    """A roast that works for any clue. `start`: the game's `variety`, so each
+    round of each game gets a different line."""
     lines = SILENT_ROASTS if clue["text"] is None else ROASTS
-    line = lines[(start + (clue["round"] - 1) * FULL.questions_per_round + index) % len(lines)]
+    line = lines[(start + clue["round"] - 1) % len(lines)]
     return line.format(player=clue["player"], clue=quoted(clue["text"] or ""))
 
 
-def interrogation_questions(
-    game: Game, client: anthropic.Anthropic | None = None, limit: int | None = None
-) -> list[dict]:
-    """[{"player", "question"}] for the mini-round after the clues.
+def interrogation_questions(game: Game, client: anthropic.Anthropic | None = None) -> list[dict]:
+    """[{"player", "question"}] for the mini-round after the clues: one player
+    at most, and most rounds nobody (CHE-47).
 
-    With a client, Claude phrases the questions. Anything that fails, or names
-    a secret word, falls back to `fallback_question` for that clue.
+    With a client, Claude decides whether any clue deserves grilling and
+    writes the line. A line that names a secret word, runs long or addresses
+    someone else is swapped for `fallback_question` about the same player.
+    Without a client, or if Claude fails or names someone who gave no clue
+    this round, `grill_target` decides in plain code.
     """
-    targets = interrogation_targets(game, limit)
+    clues = round_clues(game)
     start = variety(game.pair)
-    questions = [fallback_question(c, i, start) for i, c in enumerate(targets)]
-    if client is not None and targets and game.pair is not None:
-        drafted = _draft_questions(client, game, targets)
-        for i, draft in enumerate(drafted[: len(targets)]):
-            if draft and len(draft.split()) <= MAX_QUESTION_WORDS \
-                    and _safe(draft, game.pair) and name_key(targets[i]["player"]) in name_key(draft):
-                questions[i] = draft
-    return [{"player": c["player"], "question": q} for c, q in zip(targets, questions, strict=True)]
+    if client is not None and clues and game.pair is not None:
+        pick = _draft_grill(client, game, clues)
+        if pick is not None:
+            player, draft = pick
+            if not player:
+                return []
+            clue = next((c for c in clues if name_key(c["player"]) == name_key(player)), None)
+            if clue is not None:
+                question = draft if _usable(draft, clue["player"], game.pair) \
+                    else fallback_question(clue, start)
+                return [{"player": clue["player"], "question": question}]
+    target = grill_target(game)
+    if target is None:
+        return []
+    return [{"player": target["player"], "question": fallback_question(target, start)}]
 
 
-def _draft_questions(client: anthropic.Anthropic, game: Game, targets: list[dict]) -> list[str]:
+def _usable(draft: str, player: str, pair: WordPair) -> bool:
+    return bool(draft) and len(draft.split()) <= MAX_QUESTION_WORDS \
+        and _safe(draft, pair) and name_key(player) in name_key(draft)
+
+
+def _draft_grill(client: anthropic.Anthropic, game: Game, clues: list[dict]) -> tuple[str, str] | None:
+    """(player, question) from Claude, ("", "") for nobody, or None if it failed."""
     import anthropic  # only needed when a client is used
 
     assert game.pair is not None
-    round_clues = "\n".join(
-        f"- {c['player']}: {quoted(c['text'] or '(no clue)')}" for c in game.clues if c["round"] == game.round
-    )
-    asks = "\n".join(f"{i + 1}. {c['player']}" for i, c in enumerate(targets))
+    listed = "\n".join(f"- {c['player']}: {quoted(c['text'] or '(no clue)')}" for c in clues)
     prompt = (
         "You're the host of Impostor, a party game on a group FaceTime call with friends: quick, dry "
         "and merciless about bad clues. Everyone has the same secret word except one Impostor, who "
         "has a related word. You don't know the words or who the Impostor is.\n\n"
-        f"The category is {game.pair.category}. This round's clues:\n{round_clues}\n\n"
-        "For each of these players, write one line: a sharp, funny roast of the clue they gave, then "
-        "a short question that makes them defend it. If they gave no clue, roast the silence and ask "
-        "for one word now.\n"
+        f"The category is {game.pair.category}. This round's clues:\n{listed}\n\n"
+        "Decide whether one clue deserves grilling. Most rounds, grill nobody: the group wants to "
+        "get on with the game. Grill one player only when a clue really stands out: so vague it "
+        "could fit anything in the category, oddly off-topic, the same as someone else's, or no "
+        "clue at all. Never more than one player.\n\n"
+        "If nobody stands out, reply with an empty player and an empty question.\n"
+        "If someone does, give their name exactly as listed, and one line: a sharp, funny roast of "
+        "the clue they gave, then a short question that makes them defend it. If they gave no clue, "
+        "roast the silence and ask for one word now.\n"
         "- Start with the player's name and end with the question. 20 words at most, easy to say out loud.\n"
         "- Be specific to that exact clue. No generic jokes.\n"
         "- Roast the clue, never the person: nothing about looks, family, identity or background. "
         "Never flirty or suggestive.\n"
-        "- Go equally hard on everyone. Don't accuse anyone or hint that they are or aren't the "
-        "Impostor, and don't guess the secret word.\n\n"
-        f"In this order:\n{asks}"
+        "- Don't accuse anyone or hint that they are or aren't the Impostor, and don't guess the "
+        "secret word."
     )
     try:
         response = client.messages.parse(
@@ -356,14 +358,14 @@ def _draft_questions(client: anthropic.Anthropic, game: Game, targets: list[dict
             max_tokens=2048,
             output_config={"effort": "low"},  # spoken live, between rounds
             messages=[{"role": "user", "content": prompt}],
-            output_format=_Questions,
+            output_format=_Grill,
         )
     except anthropic.APIError as error:
-        log.warning("Interrogation questions failed: %s", error)
-        return []
+        log.warning("Interrogation question failed: %s", error)
+        return None
     if response.stop_reason != "end_turn" or response.parsed_output is None:
-        return []
-    return [q.strip() for q in response.parsed_output.questions]
+        return None
+    return response.parsed_output.player.strip(), response.parsed_output.question.strip()
 
 
 def _safe(text: str, pair: WordPair) -> bool:

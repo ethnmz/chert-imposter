@@ -6,7 +6,7 @@ import pytest
 
 from game import FULL, QUICK, Choice, Game, Outcome, WordPair
 from game import script
-from game.script import _Questions
+from game.script import _Grill
 from tests.fake_claude import FakeClaude, api_down
 
 PAIR = WordPair(category="Candy", common="Sour Patch Kids", odd="Swedish Fish")
@@ -107,76 +107,114 @@ def test_a_ready_made_roast_quotes_the_clean_clue():
         assert '"thick"' in line and "Um" not in line
 
 
-def test_targets_skipped_then_repeated_then_shortest():
-    game = after_clues({"Ana": "chewy", "Ben": None, "Cy": "sugary snack", "Di": "Chewy"})
-    picked = [c["player"] for c in script.interrogation_targets(game, limit=3)]
-    assert picked[0] == "Ben"
-    assert set(picked[1:]) == {"Ana", "Di"}
+# ---- grilling: nobody by default, one player at most (CHE-47) ---------------
 
 
-def test_targets_are_limited_and_only_from_this_round():
-    game = after_clues({"Ana": "a", "Ben": "bb", "Cy": "ccc", "Di": "dddd"})
-    assert [c["player"] for c in script.interrogation_targets(game)] == ["Ana", "Ben"]
+def test_without_claude_nobody_is_grilled_for_distinct_clues():
+    game = after_clues({"Ana": "chewy", "Ben": "red", "Cy": "sweet tooth", "Di": "gummy"})
+    assert script.grill_target(game) is None
+    assert script.interrogation_questions(game) == []
 
 
-def test_questions_without_claude_use_the_fallback():
+def test_without_claude_a_missed_clue_is_not_grilled():
+    """CHE-30: a miss may be the transcription's fault, and the host already asked."""
     game = after_clues({"Ana": "chewy", "Ben": None, "Cy": "red", "Di": "sweet tooth"})
-    questions = script.interrogation_questions(game)
-    assert questions == [
-        {"player": "Ben", "question": "Ben, that was a lovely pause. Got a clue to go with it?"},
-        {"player": "Cy", "question": 'Cy, "red" is doing a lot of nothing for me. What\'s the connection?'},
-    ]
+    assert script.interrogation_questions(game) == []
+
+
+def first_to_say(game: Game, *names: str) -> str:
+    return next(c["player"] for c in game.clues if c["player"] in names)
+
+
+def test_without_claude_a_repeated_clue_is_grilled_once():
+    game = after_clues({"Ana": "chewy", "Ben": "red", "Cy": "sugary", "Di": "Chewy."})
+    asked = script.interrogation_questions(game)
+    clue = next(c for c in game.clues if c["player"] == first_to_say(game, "Ana", "Di"))
+    assert asked == [{"player": clue["player"], "question": script.fallback_question(clue, script.variety(PAIR))}]
+    assert '"chewy"' in asked[0]["question"].lower()
+
+
+def test_without_claude_at_most_one_player_even_with_two_repeats():
+    game = after_clues({"Ana": "red", "Ben": "chewy", "Cy": "red", "Di": "chewy"})
+    assert [q["player"] for q in script.interrogation_questions(game)] == [game.clues[0]["player"]]
+
+
+def test_claude_can_grill_nobody():
+    game = after_clues({"Ana": "chewy", "Ben": "red", "Cy": "chewy", "Di": "gummy"})
+    assert script.interrogation_questions(game, FakeClaude(_Grill(player="", question=""))) == []
+
+
+def test_claude_picks_the_one_player_and_writes_the_line():
+    game = after_clues({"Ana": "chewy", "Ben": "red", "Cy": "sugary", "Di": "gummy"})
+    line = "Ben, red? A fire truck is red. Explain yourself?"
+    asked = script.interrogation_questions(game, FakeClaude(_Grill(player="ben ", question=line)))
+    assert asked == [{"player": "Ben", "question": line}]
+
+
+def test_claude_can_grill_a_missed_clue():
+    game = after_clues({"Ana": "chewy", "Ben": None, "Cy": "red", "Di": "gummy"})
+    asked = script.interrogation_questions(game, FakeClaude(_Grill(player="Ben", question="Ben, nothing? One word, now?")))
+    assert [q["player"] for q in asked] == ["Ben"]
+
+
+@pytest.mark.parametrize("line", [
+    "Ben, is it Swedish  fish?",  # names a secret word
+    "Somebody else, why red?",  # doesn't address Ben
+    "Ben, " + "why " * script.MAX_QUESTION_WORDS + "?",  # too long to say
+    "",
+])
+def test_a_bad_claude_line_keeps_the_pick_with_a_ready_made_question(line):
+    game = after_clues({"Ana": "chewy", "Ben": "red", "Cy": "sugary", "Di": "gummy"})
+    asked = script.interrogation_questions(game, FakeClaude(_Grill(player="Ben", question=line)))
+    ben = next(c for c in game.clues if c["player"] == "Ben")
+    assert asked == [{"player": "Ben", "question": script.fallback_question(ben, script.variety(PAIR))}]
+
+
+@pytest.mark.parametrize("claude", [
+    lambda: FakeClaude(api_down()),
+    lambda: FakeClaude(_Grill(player="Zed", question="Zed, why?")),  # not a player this round
+    lambda: FakeClaude(None),  # no parsed answer
+])
+def test_when_claude_fails_plain_code_decides(claude):
+    repeated = after_clues({"Ana": "chewy", "Ben": "red", "Cy": "chewy", "Di": "gummy"})
+    assert [q["player"] for q in script.interrogation_questions(repeated, claude())] == \
+        [first_to_say(repeated, "Ana", "Cy")]
+    distinct = after_clues({"Ana": "chewy", "Ben": "red", "Cy": "sugary", "Di": "gummy"})
+    assert script.interrogation_questions(distinct, claude()) == []
+
+
+def test_a_player_who_left_is_never_grilled():
+    game = after_clues({"Ana": "chewy", "Ben": "red", "Cy": "chewy", "Di": "gummy"})
+    game.remove_player("Ana")
+    assert [q["player"] for q in script.interrogation_questions(game)] == ["Cy"]
+    asked = script.interrogation_questions(game, FakeClaude(_Grill(player="Ana", question="Ana, chewy?")))
+    assert [q["player"] for q in asked] == ["Cy"]  # Claude's pick is gone: plain code decides
 
 
 def test_claude_never_sees_the_words_or_the_impostor():
     game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
-    claude = FakeClaude(_Questions(questions=["Ben, sour how?", "Cy, why red?"]))
+    claude = FakeClaude(_Grill(player="", question=""))
     script.interrogation_questions(game, claude)
     prompt = claude.prompt.lower()
     assert "sour patch" not in prompt and "swedish" not in prompt
     assert "candy" in prompt
 
 
-def test_claude_questions_are_used_when_safe():
+def test_claude_is_told_nobody_is_the_default_and_one_is_the_most():
     game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
-    targets = [c["player"] for c in script.interrogation_targets(game)]
-    drafts = [f"{name}, tell us more!" for name in targets]
-    questions = script.interrogation_questions(game, FakeClaude(_Questions(questions=drafts)))
-    assert [q["question"] for q in questions] == drafts
-
-
-def test_unsafe_or_misaddressed_claude_questions_fall_back():
-    game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
-    targets = script.interrogation_targets(game)
-    drafts = [f"{targets[0]['player']}, is it Swedish  fish?", "Somebody else, why?"]
-    questions = script.interrogation_questions(game, FakeClaude(_Questions(questions=drafts)))
-    assert [q["question"] for q in questions] == [script.fallback_question(c, i, script.variety(PAIR)) for i, c in enumerate(targets)]
-
-
-def test_api_failure_and_short_answers_fall_back():
-    game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
-    fallback = [script.fallback_question(c, i, script.variety(PAIR)) for i, c in enumerate(script.interrogation_targets(game))]
-    assert [q["question"] for q in script.interrogation_questions(game, FakeClaude(api_down()))] == fallback
-    short = FakeClaude(_Questions(questions=[]))
-    assert [q["question"] for q in script.interrogation_questions(game, short)] == fallback
-
-
-def test_a_rambling_claude_question_falls_back():
-    game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
-    targets = script.interrogation_targets(game)
-    drafts = [f"{c['player']}, " + "why " * script.MAX_QUESTION_WORDS + "?" for c in targets]
-    questions = script.interrogation_questions(game, FakeClaude(_Questions(questions=drafts)))
-    assert [q["question"] for q in questions] == [script.fallback_question(c, i, script.variety(PAIR)) for i, c in enumerate(targets)]
+    claude = FakeClaude(_Grill(player="", question=""))
+    script.interrogation_questions(game, claude)
+    for rule in ("Most rounds, grill nobody", "Never more than one player", "empty player",
+                 "roast", "never the person", "Don't accuse", "Never flirty", "20 words"):
+        assert rule in claude.prompt
 
 
 @pytest.mark.parametrize("start", range(18))
 def test_a_full_game_never_repeats_a_ready_made_roast(start):
-    asked = [script.fallback_question({"player": "Ana", "text": "red", "round": r}, i, start)
-             for r in (1, 2, 3) for i in (0, 1)]
-    silent = [script.fallback_question({"player": "Ana", "text": None, "round": r}, i, start)
-              for r in (1, 2, 3) for i in (0, 1)]
-    assert len(set(silent)) == 6 and all(q.startswith("Ana, ") and q.endswith("?") for q in silent)
-    assert len(set(asked)) == 6
+    asked = [script.fallback_question({"player": "Ana", "text": "red", "round": r}, start) for r in (1, 2, 3)]
+    silent = [script.fallback_question({"player": "Ana", "text": None, "round": r}, start) for r in (1, 2, 3)]
+    assert len(set(silent)) == 3 and all(q.startswith("Ana, ") and q.endswith("?") for q in silent)
+    assert len(set(asked)) == 3
     assert all(q.startswith("Ana, ") and '"red"' in q and q.endswith("?") for q in asked)
     assert len({script.clues_heard(r, start) for r in (1, 2, 3)}) == 3
     assert len({script.comeback(r, start) for r in (1, 2, 3)}) == 3
@@ -187,23 +225,12 @@ def test_ready_made_lines_change_between_games_but_not_after_a_restart():
     from game.words import WORD_BANK
 
     clue = {"player": "Ana", "text": "red", "round": 1}
-    openers = {script.fallback_question(clue, 0, script.variety(p)) for p in WORD_BANK}
+    openers = {script.fallback_question(clue, script.variety(p)) for p in WORD_BANK}
     assert len(openers) >= 12
     pair = WORD_BANK[0]
     swapped = WordPair(pair.category, pair.odd, pair.common)
     assert script.variety(pair) == script.variety(swapped)  # nothing about who has which word
     assert script.variety(None) == 0
-
-
-def test_claude_is_told_to_roast_the_clue_but_never_the_person_or_a_suspect():
-    game = after_clues({"Ana": "chewy", "Ben": "sour", "Cy": "red", "Di": "gummy"})
-    claude = FakeClaude(_Questions(questions=[]))
-    script.interrogation_questions(game, claude)
-    for rule in ("roast", "never the person", "Don't accuse", "Never flirty", "20 words"):
-        assert rule in claude.prompt
-
-
-# ---- reveal ----------------------------------------------------------------
 
 
 def test_reveal_when_the_crew_wins():
@@ -345,18 +372,10 @@ def test_a_full_game_opens_with_the_premise_and_the_choice_after_each_round():
     assert "seconds" not in full and "thirty" not in full and "vote" not in full
 
 
-def test_a_quick_game_asks_one_question_about_the_vaguest_clue():
-    game = quick_after_clues({"Ana": "chewy and sour", "Ben": "red", "Cy": "sweet treat", "Di": "gummy"})
-
-    asked = script.interrogation_questions(game)
-
-    assert [q["player"] for q in asked] == ["Ben"]
-    assert len(script.interrogation_targets(game, limit=2)) == 2  # an explicit limit still wins
-
-
-def test_a_full_game_still_asks_two_questions():
-    game = after_clues({"Ana": "chewy and sour", "Ben": "red", "Cy": "sweet treat", "Di": "gummy"})
-    assert len(script.interrogation_questions(game)) == 2
+def test_quick_and_full_games_grill_the_same_way():
+    for start in (quick_after_clues, after_clues):
+        game = start({"Ana": "red", "Ben": "chewy", "Cy": "red", "Di": "chewy"})
+        assert [q["player"] for q in script.interrogation_questions(game)] == [game.clues[0]["player"]]
 
 
 def test_the_quick_story_is_asked_to_be_shorter():
@@ -411,20 +430,3 @@ def test_with_texted_votes_the_host_does_not_promise_spoken_turns():
     assert script.discussion_end(by_text=True) == "Time's up."
 
 
-# ---- a missed clue doesn't use up the grilling (CHE-30) -----------------------
-
-
-def test_quick_game_grills_a_heard_clue_when_another_was_missed():
-    game = after_clues({"Ana": "chewy", "Ben": None, "Cy": "red", "Di": "sweet tooth"})
-    assert [c["player"] for c in script.interrogation_targets(game, limit=1)] == ["Cy"]
-
-
-def test_one_question_is_about_a_heard_clue_even_if_several_were_missed():
-    game = after_clues({"Ana": None, "Ben": None, "Cy": "red", "Di": "chewy"})
-    first, second = script.interrogation_targets(game, limit=2)
-    assert first["text"] is None and second["player"] == "Cy"
-
-
-def test_when_every_clue_was_missed_the_skipped_players_are_asked():
-    game = after_clues(dict.fromkeys(NAMES))
-    assert len(script.interrogation_targets(game, limit=1)) == 1
