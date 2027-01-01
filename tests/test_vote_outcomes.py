@@ -136,7 +136,7 @@ def test_a_unanimous_win_is_announced_and_recapped_as_a_group_win():
     spoken = script.reveal_facts(game.result)
     assert f"Most of you voted for {impostor}." in spoken
     assert "The group wins!" in spoken
-    assert f"{impostor} was the Impostor and got caught" in recap_text(game.result)
+    assert f"The group wins!\n{impostor} was the Impostor\n" in recap_text(game.result)
 
 
 # ---- tie votes ----------------------------------------------------------------
@@ -235,7 +235,7 @@ def test_a_tie_is_announced_and_recapped_as_an_impostor_win():
     assert "It's a tie between" in spoken
     assert impostor in spoken and a in spoken
     assert "a tie means the Impostor gets away. The Impostor wins!" in spoken
-    assert f"The Impostor wins! It was {impostor}." in recap_text(game.result)
+    assert f"The Impostor wins!\nIt was {impostor}\n" in recap_text(game.result)
     assert script.winner_caption(game.result) == f"{impostor.upper()} WINS"
 
 

@@ -102,7 +102,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 - After the reveal, players can start a new game in the same call or end the session. The host leaves without ending the FaceTime call.
 - The host asks "play again?" only if another game still fits before Chert ends the call: the time left must cover the worst case for another game with this many players (`Format.worst_case_seconds`) plus 30 seconds. Otherwise it says goodbye and asks the group to call back for a rematch (`call_back`). A new call starts with scores from zero.
 - Quick game: always one game per call.
-- The iMessage recap is sent right after the spoken reveal, before the 10 s winner card, so a call that ends early still gets it.
+- The iMessage recap card goes to each player privately right after the spoken reveal, before the 10 s winner card, so a call that ends early still gets it.
 
 ## Host script order
 
@@ -119,7 +119,7 @@ The sections below describe the full game. Quick differs only as shown in the ta
 | Reveal | `reveal_story`, `votes_reveal`, then `reveal_facts`, `scoreboard`, `winner_caption` (camera) |
 | After | `play_again_prompt`, `goodbye` (full); `call_back` (quick) |
 
-The group iMessage recap is built by `imessage/play.py` (CHE-18).
+The iMessage recap is built by `imessage/play.py` (CHE-18).
 
 ## Decisions for Aditri to confirm
 
@@ -202,3 +202,11 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
 ## Decided Dec 30 (Ethan and the group): the group breaks a tie (CHE-40)
 
 27. **After a tie, the group talks it out and texts in one name.** Before, any tie let the Impostor win. A second secret vote was the other option; the group preferred to argue it out. Players get 30 seconds. One text isn't enough to settle it, or the Impostor could send the wrong name first, so more than half the players have to text the same one. The Impostor alone can never decide it, and everyone else together always can. If they don't agree in time, the Impostor wins as before. The tiebreak runs even when the Impostor isn't one of the tied players, because skipping it would give that away. `Phase.TIEBREAK` and `record_pick` in `game/machine.py`, `facetime.host.break_tie`. It adds about 45 seconds to a game's worst case, so "play again?" needs that much more time left in the call.
+
+## Decided Jan 1 (Ethan): picture cards instead of blocks of text (CHE-76)
+
+28. **The secret word, the vote and the recap are picture cards**, in the video tile's colours with the mascot. Every game follows the same rule: `docs/TEXTING.md`.
+    - **The vote card** goes out as the host asks for votes. It numbers the players, and a vote can be the number or the name. Numbers are the same on every card and don't move if someone leaves.
+    - **The recap goes to each player privately**, because Chert's group chats can't take pictures. Before, it was one text in the group chat.
+    - **A clue, vote or answer that counted gets a thumbs up** instead of a "received" text.
+    - **If a picture can't be sent**, that player gets the same thing as text. Only a player who gets neither sits out (decision 8).

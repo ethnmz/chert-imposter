@@ -24,7 +24,7 @@ async def test_the_clues_start_after_a_short_pause_with_no_replies():
     session, messenger, call, pause = await started(), AsyncMock(), AsyncMock(), AsyncMock()
     await host_agent.texted_words(session, messenger, sleep=pause)(
         session.game, call, session.run)
-    assert messenger.send_private.await_count == 3
+    assert messenger.send_card.await_count == 3
     assert [c.args[0] for c in call.say.await_args_list] == [game.script.words_sent()]
     pause.assert_awaited_once_with(host_agent.WORD_PAUSE)
     assert session.game.phase == game.Phase.CLUES
@@ -179,11 +179,11 @@ def refusing(*phones):
     """A messenger whose private texts to these numbers fail."""
     from imessage.client import ChertError
 
-    async def send_private(phone, text):
+    async def send_card(phone, picture, text):
         if phone in phones:
             raise ChertError(422, "recipient_not_joined", "not joined")
     messenger = AsyncMock()
-    messenger.send_private.side_effect = send_private
+    messenger.send_card.side_effect = send_card
     return messenger
 
 

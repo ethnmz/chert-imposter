@@ -107,7 +107,7 @@ else.
 | Case | What happens | Owner | Status |
 |---|---|---|---|
 | Claude's story names a word or fails | The plain story is used. Who won always comes from code. | game | Done (#9) |
-| The group text fails | Each player gets the recap privately. After an unclear error, nothing more is sent, to avoid repeats. | iMessage | Done (#8) |
+| A picture card can't be drawn or sent | That player gets the same thing as text. After an unclear error they may get both. If one of the two secret words can't be drawn, everyone gets text, so nobody stands out. | iMessage | Done (#8) |
 | Someone joins during the reveal | They play the next game. | game | Done |
 | Play again | Scores carry over. A new Impostor and pair are picked. | game | Done |
 

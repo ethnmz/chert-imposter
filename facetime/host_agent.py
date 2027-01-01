@@ -15,7 +15,7 @@ Two modes:
   players text their name and number, and are added to the file, which may
   start out missing. Words are texted
   (`deal_words`), texted clues and votes are read (`poll_forever`), and the recap goes
-  to the group (`send_recap`). GAME_STORE (optional) saves the game after
+  to each player (`send_recap`). GAME_STORE (optional) saves the game after
   every change so a restarted host resumes it.
 - **Rehearsal** otherwise: names are collected by voice, nothing is texted, and
   the host says so out loud.
@@ -401,19 +401,22 @@ async def run_call(ctx: JobContext) -> None:
         stage.follow(director.scene)
         call = director.watch(call)
     pick_pair, questions, story = claude_helpers(claude(), random.Random(), played_pairs())
-    recap = None
+    recap = ballot = None
     if messenger:
-        from imessage.play import send_recap
+        from imessage.play import send_ballots, send_recap
 
         async def recap():
             log.info("recap sent: %s", await send_recap(session, messenger))
+
+        async def ballot():
+            await send_ballots(session, messenger)
 
     try:
         result = await until_closed(voice_session, host_session(
             game, call,
             pick_pair=pick_pair,
             deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
-            questions=questions, story=story, recap=recap,
+            questions=questions, story=story, recap=recap, ballot=ballot,
             act=hint_names(stt, game, session.run), room=ctx.room,
             checkin=roster is not None, call_limit=CALL_LIMIT,
             text_votes=messenger is not None, veterans=veterans,

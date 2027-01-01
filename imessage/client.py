@@ -2,6 +2,7 @@
 
     messenger = ChertMessenger.from_settings(settings)
     await messenger.send_private("+15551230001", "Your word is: Sour Patch Kids")
+    await messenger.send_card("+15551230001", picture, "Your word is: Sour Patch Kids")
     await messenger.send_group(["+15551230001", "+15551230002"], "Ana was the Impostor!")
     for text in await messenger.new_inbound():
         print(text.sender_last4, text.text)
@@ -11,15 +12,19 @@ Things the Shared plan decides for us:
   returns the newest 50 messages, so poll every few seconds during a game.
 - An incoming text only shows the sender's last four digits.
 - A phone must text `join <code>` to the line once before we can text it.
-- 100 messages an hour for the whole project.
+- 100 messages an hour for the whole project. Reactions are free.
+- Group chats take plain text only: pictures and reactions are one-to-one.
 
 A send is never retried here. If Chert answers with an error, `ChertError` is
 raised and the caller decides. After a 502 the text may have gone out anyway,
-so do not send it again blindly.
+so do not send it again blindly. The one exception is `send_card`, whose text says
+the same as its picture: seeing both is better than seeing neither.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import uuid
 from dataclasses import dataclass
 
@@ -27,6 +32,10 @@ import httpx
 
 BASE_URL = "https://app.trychert.com/api/v1"
 MAX_TEXT = 4000
+UPLOAD_SECONDS = 8  # a picture that takes longer than this to upload goes out as text
+CARDS_AT_ONCE = 4  # as many as were tested sending together (CHE-76)
+
+logger = logging.getLogger(__name__)
 
 
 class ChertError(Exception):
@@ -68,6 +77,7 @@ class ChertMessenger:
             {"Authorization": f"Bearer {api_key}", "X-Chert-Project-Id": project_id}
         )
         self._seen: set[str] = set()
+        self._sending_cards = asyncio.Semaphore(CARDS_AT_ONCE)
         self._groups: dict[frozenset[str], str] = {}  # recipients -> Chert group id
 
     @classmethod
@@ -90,6 +100,34 @@ class ChertMessenger:
             "shared-messages",
             {"line_id": self._line_id, "recipient": phone, "text": _checked(text)},
         )
+
+    async def send_card(self, phone: str, picture: bytes | None, text: str) -> None:
+        """Send one player a picture (a JPEG), or `text` if the picture can't be sent.
+
+        `text` must say everything the picture does. None for `picture` sends the text.
+        """
+        text = _checked(text)
+        if picture is not None:
+            try:
+                async with self._sending_cards:
+                    data = await self._post(
+                        "shared-messages/attachments", content=picture, timeout=UPLOAD_SECONDS,
+                        params={"line_id": self._line_id, "filename": "card.jpg",
+                                "content_type": "image/jpeg"},
+                        headers={"Content-Type": "image/jpeg"})
+                    await self._post("shared-messages", {
+                        "line_id": self._line_id, "recipient": phone,
+                        "attachments": [data["attachment_id"]]})
+                return
+            except (ChertError, KeyError) as error:
+                # Never log the text: it can hold a secret word.
+                logger.warning("A picture could not be sent, so it goes as text: %s", error)
+        await self.send_private(phone, text)
+
+    async def react(self, message_id: str, reaction: str = "like") -> None:
+        """Put a tapback (a thumbs up) on a text a player sent: "got it", without a new text."""
+        await self._post(f"shared-messages/{message_id}/reactions",
+                         {"reaction": reaction, "action": "add"})
 
     async def send_group(self, phones: list[str], text: str) -> None:
         """Text every player in one group chat. The first call creates the chat."""
@@ -117,7 +155,7 @@ class ChertMessenger:
 
     async def new_inbound(self) -> list[Inbound]:
         """Texts from players that this messenger has not returned before, oldest first."""
-        response = await self._client.get("shared-messages")
+        response = await self._request("GET", "shared-messages")
         items = _data(response).get("items", [])
         fresh = [
             Inbound(
@@ -138,12 +176,20 @@ class ChertMessenger:
 
     # ---- internals --------------------------------------------------------
 
-    async def _post(self, path: str, body: dict) -> dict:
+    async def _post(self, path: str, body: dict | None = None, headers=None, **options) -> dict:
         # Chert needs a fresh key of 8 to 200 characters on every POST.
-        response = await self._client.post(
-            path, json=body, headers={"Idempotency-Key": str(uuid.uuid4())}
-        )
+        response = await self._request(
+            "POST", path, json=body,
+            headers={"Idempotency-Key": str(uuid.uuid4()), **(headers or {})}, **options)
         return _data(response)
+
+    async def _request(self, method: str, path: str, **options) -> httpx.Response:
+        """A dropped connection or a timeout is a ChertError too, so callers handle it.
+        504: as after a 502, the text may have gone out anyway."""
+        try:
+            return await self._client.request(method, path, **options)
+        except httpx.TransportError as error:
+            raise ChertError(504, "no_answer", type(error).__name__) from error
 
 
 def _checked(text: str) -> str:
