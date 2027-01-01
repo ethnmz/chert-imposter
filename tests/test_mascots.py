@@ -77,6 +77,12 @@ def test_type_can_be_read_all_over_her_background(who):
         assert len(poor) < len(colours) * 0.02, (ink, poor[:3])  # a moon may be bright
 
 
+def test_every_mascot_has_her_own_voice():
+    voices = [who.voice for who in CAST.values()]
+    assert len(set(voices)) == len(voices) and all(len(voice) == 20 for voice in voices)
+    assert all(abs(who.volume) <= 6 for who in CAST.values())  # more would be a wrong voice
+
+
 def test_every_mascot_has_her_own_background_and_it_is_handed_out_fresh():
     means = [visualizer.backdrop(who).resize((1, 1), Image.BOX).getpixel((0, 0))
              for who in CAST.values()]

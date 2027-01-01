@@ -34,4 +34,5 @@ MASCOT = Character(
             *_kernel(-0.3, -0.66, 1.2), *_kernel(0.3, -0.66, 1.2), *_kernel(0.0, -0.72, 1.2, BUTTER)),
     sway=1.0,
     backdrop=Backdrop("#861322", "#b02335", "#d4586a", _folds),
+    voice="Q1QcmfZPmFDVUWmzASdy", volume=-0.5,  # Matt
 )

@@ -22,4 +22,5 @@ MASCOT = Character(
         Patch(LEAF, smooth((-0.17, -0.82), (0.17, -0.82), (0.13, -0.58), (0.0, -0.42), (-0.13, -0.58))),
     ),
     backdrop=Backdrop("#6d1459", "#932476", "#b9509d", strewn(_heart)),
+    voice="gE0owC0H9C8SzfDyIUtB",  # Ivanna
 )

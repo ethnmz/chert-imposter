@@ -488,7 +488,8 @@ async def test_the_worker_runs_kiss_marry_kill(monkeypatch, tmp_path):
     monkeypatch.setattr(host_agent, "GAME", "kmk")
     monkeypatch.setattr(host_agent, "MASCOT", None)
     monkeypatch.setattr(host_agent, "host_stt", lambda: None)
-    monkeypatch.setattr(host_agent, "host_tts", lambda: None)
+    voices = []
+    monkeypatch.setattr(host_agent, "host_tts", lambda who: voices.append(who.name))
     monkeypatch.setattr(host_agent, "AgentSession", FakeAgentSession)
     monkeypatch.setattr(host_agent, "observe", lambda *_: AsyncMock())
     monkeypatch.setattr(host_agent, "wait_for_bridge",
@@ -512,6 +513,7 @@ async def test_the_worker_runs_kiss_marry_kill(monkeypatch, tmp_path):
     job = FakeJob([])
     await asyncio.wait_for(host_agent.run_call(job), 10)
     assert tile.await_args.args[2].name == "Smooch"
+    assert voices == ["Smooch"]  # and she speaks with her own voice
     assert "9 out of 9!" in said and job.events[-1] == "shutdown"
 
 

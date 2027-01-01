@@ -42,4 +42,5 @@ MASCOT = Character(
     ),
     sway=1.5,
     backdrop=Backdrop("#045a66", "#0b7f8a", "#45aeb5", _bubbles + _weed),
+    voice="fBD19tfE58bkETeiwUoC", volume=0.5,  # Little Dude
 )
