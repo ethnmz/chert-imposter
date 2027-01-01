@@ -40,7 +40,7 @@ from game.script import without_fillers
 SETTLE_SECONDS = 0.8
 
 # Any words are a valid answer to these, so losing one is worse than a stray word.
-OPEN_ANSWERS = frozenset({"clue", "explanation"})
+OPEN_ANSWERS = frozenset({"clue", "explanation", "picks"})
 # Sounds some speech-to-text writes down: "(laughs)", "[music]".
 SOUND_TAG = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 

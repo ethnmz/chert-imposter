@@ -4,12 +4,14 @@ Decided Jan 1 (Ethan, CHE-76). This is the rule for Impostor and for **every gam
 
 ## The rules
 
-1. **Anything a player reads is a card.** A secret word, a question, a list of choices, the result. Use `imessage/cards.py` and don't draw your own, so every game looks the same:
+1. **Anything a player reads is a card.** A secret word, a question, a list of choices, the result. Use `imessage/cards.py` and don't draw your own, so every game looks the same. `who=mascot(session)` (`imessage.play.mascot`) puts whoever is on the tile on it, on her own background and in her colours, so the texts match the call:
 
    | Card | Use it for | In Impostor |
    |---|---|---|
    | `prompt_card` | one thing to read | the secret word |
    | `choice_card` | a question with numbered answers | the vote |
+   | `photo_card` | three people to pick from, with photos | Kiss, Marry, Kill |
+   | `photo_result_card` | who won, and a row of people per round | its recap |
    | `result_card` | who won, up to two facts, the scores | the recap |
 
 2. **Every card comes with a text that says the same.** `ChertMessenger.send_card(phone, picture, text)` sends the text if the picture fails. Without it a player could miss their word.

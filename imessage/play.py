@@ -24,6 +24,7 @@ import re
 from pathlib import Path
 
 from app.session import GameSession, Messenger
+from facetime.mascots import MELLOW, Character, pick
 from game import Choice, Game, GameError, Outcome, Phase, Result, name_key
 from imessage import cards
 from imessage.client import ChertError, ChertMessenger, Inbound
@@ -60,9 +61,9 @@ def word_text(game_number: int, category: str, word: str) -> str:
             f"Category: {category}\n{LEAVE_HINT}")
 
 
-def word_card(game_number: int, category: str, word: str) -> bytes:
+def word_card(game_number: int, category: str, word: str, who: Character = MELLOW) -> bytes:
     return cards.prompt_card(f"Game {game_number}: your secret word", word,
-                             chip=category, foot=LEAVE_HINT)
+                             chip=category, foot=LEAVE_HINT, who=who)
 
 
 def vote_text(options: list[tuple[int, str]]) -> str:
@@ -70,8 +71,8 @@ def vote_text(options: list[tuple[int, str]]) -> str:
                       *(f"{number}. {name}" for number, name in options), "", VOTE_HINT))
 
 
-def vote_card(options: list[tuple[int, str]]) -> bytes:
-    return cards.choice_card(VOTE_TITLE, options, foot=VOTE_HINT)
+def vote_card(options: list[tuple[int, str]], who: Character = MELLOW) -> bytes:
+    return cards.choice_card(VOTE_TITLE, options, foot=VOTE_HINT, who=who)
 
 
 def recap_text(result: Result) -> str:
@@ -89,12 +90,13 @@ def recap_text(result: Result) -> str:
         _scores_label(result), *scores))
 
 
-def recap_card(result: Result) -> bytes:
+def recap_card(result: Result, who: Character = MELLOW) -> bytes:
     title, subtitle = _headline(result)
     face = {Outcome.CREW_WINS: "laughing", Outcome.IMPOSTOR_WINS: "smug"}.get(result.outcome, "sad")
     return cards.result_card(
         title, subtitle, facts=[("Everyone", result.common_word), ("Impostor", result.odd_word)],
-        scores=result.scores, scores_label=_scores_label(result), face=face, party=_won(result))
+        scores=result.scores, scores_label=_scores_label(result), face=face, party=_won(result),
+        who=who)
 
 
 def _won(result: Result) -> bool:
@@ -114,6 +116,11 @@ def _headline(result: Result) -> tuple[str, str]:
 def _scores_label(result: Result) -> str:
     """Running totals for this call. Scores start again on the next call."""
     return f"Scores after {result.game_number} games" if result.game_number > 1 else "Scores"
+
+
+def mascot(session: GameSession) -> Character:
+    """Who is on the tile, and so on the cards."""
+    return pick(session.mascot or getattr(session.game, "kind", None))
 
 
 async def draw(make, *details) -> bytes | None:
@@ -290,7 +297,7 @@ async def deal_words(session: GameSession, messenger: Messenger) -> list[str]:
                 {name: game.word_for(name) for name in game.players})
 
     number, category, words = await session.run(collect)
-    pictures = {word: await draw(word_card, number, category, word)
+    pictures = {word: await draw(word_card, number, category, word, mascot(session))
                 for word in sorted(set(words.values()))}
     if None in pictures.values():  # all alike: the odd one out would be a hint
         pictures = dict.fromkeys(pictures)
@@ -357,7 +364,7 @@ async def send_ballots(session: GameSession, messenger: Messenger) -> None:
 
     async def send(voter: str) -> None:
         options = _options(session, voter)
-        picture = await draw(vote_card, options)
+        picture = await draw(vote_card, options, mascot(session))
         phone = session.phone_of(voter)
         if phone is None:
             return
@@ -496,26 +503,28 @@ async def poll_once(
     messenger: ChertMessenger,
     roster: dict[str, str] | None = None,
     roster_file: Path | None = None,
+    handle=handle_text,
 ) -> int:
     """Fetch new texts, apply each to the game, send the replies. Returns how many arrived.
 
     With a `roster` (players.json, maybe still empty), phones that are not
     playing yet can join while the host is still gathering players (LOBBY). New
-    players are saved to `roster_file`.
+    players are saved to `roster_file`. `handle` is how the game being played reads
+    a player's text.
     """
     texts: list[Inbound] = await messenger.new_inbound()
     replies = []
     for text in texts:
         # Look the number up first: LEAVE GAME removes it, and they still get a goodbye.
         phone = session.phone_of(session.player_for_phone(text.sender_last4) or "")
-        gathering = roster is not None and session.game.phase is Phase.LOBBY
+        gathering = roster is not None and session.game.phase == Phase.LOBBY  # every game has one
         # A full number means a sign-up, even if a player's number ends the same.
         given = parse_signup(text.text)[1] if gathering else None
         if gathering and (not phone or (given and _digits(given) != _digits(phone))):
             phone, reply = await check_in(
                 session, roster, text.sender_last4, text.text, roster_file)
         else:
-            reply = await handle_text(session, text.sender_last4, text.text)
+            reply = await handle(session, text.sender_last4, text.text)
         if reply and phone:
             replies.append(_answer(messenger, text, phone, reply))
     # After every text has been applied, so no vote waits for another's reply.
@@ -542,12 +551,13 @@ async def poll_forever(
     seconds: float = POLL_SECONDS,
     roster: dict[str, str] | None = None,
     roster_file: Path | None = None,
+    handle=handle_text,
 ) -> None:
     """Run alongside the call. Cancel the task to stop. A failed poll is retried next time."""
     await messenger.skip_existing()
     while True:
         try:
-            await poll_once(session, messenger, roster, roster_file)
+            await poll_once(session, messenger, roster, roster_file, handle)
         except ChertError as error:
             logger.warning("Could not check for texts: %s", error)
         await asyncio.sleep(seconds)
@@ -556,15 +566,16 @@ async def poll_forever(
 # ---- recap ---------------------------------------------------------------------
 
 
-async def send_recap(session: GameSession, messenger: Messenger) -> str:
-    """Send each player the recap card. Returns "private", or "none" if none went out.
+async def send_recap(session: GameSession, messenger: Messenger, card=recap_card,
+                     words=recap_text) -> str:
+    """Send each player the recap card (`card`, or `words` if it can't be sent). Returns "private", or "none" if none went out.
 
     Chert's group chats take plain text only, so the card goes to everyone one to one.
     """
     result = await session.run(lambda game: game.result)
     if result is None:
         raise GameError("There is no finished game to recap.")
-    picture, text = await draw(recap_card, result), recap_text(result)
+    picture, text = await draw(card, result, mascot(session)), words(result)
 
     async def send(phone: str) -> bool:
         try:

@@ -25,6 +25,10 @@ GAME_FORMAT picks how long a game runs: `full` (default: up to 3 rounds) or
 lets a call last: the host offers another game only if it still fits (CHE-32).
 See docs/RULES.md.
 
+GAME picks the game: `impostor` (default) or `kmk` for Kiss, Marry, Kill
+(docs/KISS_MARRY_KILL.md). KMK_FIELD keeps that one to one kind of celebrity ("athletes"),
+and KMK_HISTORY (default played_celebs.json) remembers who was up on earlier calls.
+
 PAIR_HISTORY (default played_pairs.json) remembers the word pairs already
 played, so the next call gets a fresh one (CHE-31).
 
@@ -48,6 +52,7 @@ from facetime.diagnostics import observe
 from facetime.greet import greet_on_bridge_ready
 from facetime.host import WORD_PAUSE, effect, host_session, texted
 from facetime.voice import VoiceCall
+from game.kmk import KIND as KISS_MARRY_KILL
 
 load_dotenv()
 
@@ -73,8 +78,11 @@ STABILITY, SIMILARITY = 0.5, 0.75
 # minutes since Dec 27, so the full game fits (CHE-32).
 GAME_FORMAT = os.environ.get("GAME_FORMAT") or "full"
 CALL_LIMIT = float(os.environ.get("CALL_LIMIT") or 900)
-# Who is on the tile, and whose voice it is: a game ("trivia") or a file in facetime/mascots ("egg").
-MASCOT = os.environ.get("MASCOT") or "impostor"
+# Which game this host runs: see `chosen_game`.
+GAME = os.environ.get("GAME") or "impostor"
+# Who is on the tile, and whose voice it is: a game ("trivia") or a file in facetime/mascots
+# ("egg"). By default, the mascot of the game being played.
+MASCOT = os.environ.get("MASCOT")
 CLOSE_ROOM_SECONDS = 5.0  # LiveKit kills a job whose shutdown takes 10 s
 
 server = AgentServer()
@@ -104,20 +112,36 @@ def game_format(name: str | None = None):
     return FORMATS.get(name, FULL)
 
 
-def open_session(store: Path | None, format=None):
+GAME_NAMES = {"impostor": "impostor", "kmk": KISS_MARRY_KILL, "kissmarrykill": KISS_MARRY_KILL}
+
+
+def chosen_game(name: str | None = None) -> str:
+    """The game named by GAME, as saves and mascots know it. An unknown name is Impostor."""
+    wanted = "".join(c for c in (name or GAME).casefold() if c.isalnum())
+    if wanted not in GAME_NAMES:
+        log.warning("unknown GAME %r; playing Impostor", name or GAME)
+    return GAME_NAMES.get(wanted, "impostor")
+
+
+def open_session(store: Path | None, format=None, kind: str = "impostor"):
     """The saved game, or a new one. A game whose call already ended is not
     resumed: the next call starts fresh (a crash mid-game still resumes, in
-    its saved format). New games use `format` (default: GAME_FORMAT)."""
-    from app.session import GameSession
+    its saved format). So does a saved game of another `kind` than this host
+    runs. New Impostor games use `format` (default: GAME_FORMAT)."""
+    from app.session import GAMES, GameSession
     from game import Game, Phase
 
     def fresh():
-        return GameSession(Game(format=format or game_format()), store=store)
+        game = Game(format=format or game_format()) if kind == "impostor" else GAMES[kind]()
+        return GameSession(game, store=store)
 
     if store is None or not store.exists():
         return fresh()
     session = GameSession.load(store)
     if session.game.phase == Phase.ENDED:
+        return fresh()
+    if not isinstance(session.game, GAMES[kind]):
+        log.warning("the saved game is another game; starting a new one")
         return fresh()
     return session
 
@@ -159,6 +183,28 @@ def claude_helpers(client, rng, played=None):
         return await asyncio.to_thread(script.reveal_story, result, unhurried)
 
     return pick_pair, questions, story
+
+
+def kiss_marry_kill(session, messenger, rng):
+    """What `facetime.kmk.host_session` needs: who is up, and the cards by text."""
+    from game.kmk.celebs import Deck, find_field
+    from imessage import kmk
+
+    wanted = os.environ.get("KMK_FIELD")
+    field = find_field(wanted)
+    if wanted and field is None:
+        log.warning("unknown KMK_FIELD %r; using everyone", wanted)
+    deck = Deck(rng, Path(os.environ.get("KMK_HISTORY") or "played_celebs.json"), field)
+
+    async def options():
+        await kmk.send_options(session, messenger)
+
+    async def recap():
+        log.info("recap sent: %s", await kmk.send_recap(session, messenger))
+
+    texting = messenger is not None
+    return {"deal": deck.deal, "options": options if texting else None,
+            "recap": recap if texting else None, "by_text": texting}
 
 
 async def rehearsal_words(game, call, act):
@@ -333,6 +379,26 @@ def line_direction():
     return direct if not cartesia and takes_directions(ELEVEN_MODEL) else None
 
 
+def impostor(session, messenger, call, **options):
+    """The Impostor host for this call, with its Claude helpers and texts."""
+    pick_pair, questions, story = claude_helpers(claude(), random.Random(), played_pairs())
+    recap = ballot = None
+    if messenger:
+        from imessage.play import send_ballots, send_recap
+
+        async def recap():
+            log.info("recap sent: %s", await send_recap(session, messenger))
+
+        async def ballot():
+            await send_ballots(session, messenger)
+
+    return host_session(
+        session.game, call, pick_pair=pick_pair,
+        deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
+        questions=questions, story=story, recap=recap, ballot=ballot, call_limit=CALL_LIMIT,
+        text_votes=messenger is not None, **options)
+
+
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: JobContext) -> None:
     try:
@@ -343,7 +409,8 @@ async def entrypoint(ctx: JobContext) -> None:
 
 async def run_call(ctx: JobContext) -> None:
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
-    stt, who = host_stt(), mascots.pick(MASCOT)
+    kind = chosen_game()
+    stt, who = host_stt(), mascots.pick(MASCOT or kind)
     voice_session = AgentSession(stt=stt, tts=host_tts(who))  # no LLM: scripted host
     ctx.add_shutdown_callback(observe(ctx.room, voice_session))
 
@@ -380,14 +447,16 @@ async def run_call(ctx: JobContext) -> None:
         ctx.add_shutdown_callback(stage.aclose)
 
     store = os.environ.get("GAME_STORE")
-    session = open_session(Path(store) if store else None)
+    session = open_session(Path(store) if store else None, kind=kind)
+    session.mascot = MASCOT  # the cards by text have whoever is on the tile
     roster_file = os.environ.get("PLAYERS_FILE")
     messenger = poller = roster = None
     veterans = ()
     if roster_file:
         from app.config import Settings
         from imessage.client import ChertMessenger
-        from imessage.play import load_roster, poll_forever
+        from imessage import kmk as kmk_texts
+        from imessage.play import handle_text, load_roster, poll_forever
 
         messenger = ChertMessenger.from_settings(Settings.from_env())
         # Nobody is joined up front: the host can't see who is on the call, so
@@ -395,7 +464,8 @@ async def run_call(ctx: JobContext) -> None:
         roster = load_roster(Path(roster_file))
         veterans = tuple(roster)  # a copy: check-in adds this call's new players to `roster`
         poller = asyncio.create_task(poll_forever(
-            session, messenger, roster=roster, roster_file=Path(roster_file)))
+            session, messenger, roster=roster, roster_file=Path(roster_file),
+            handle=handle_text if kind == "impostor" else kmk_texts.handle_text))
 
     async def on_shutdown() -> None:
         stop_waiting()
@@ -412,37 +482,30 @@ async def run_call(ctx: JobContext) -> None:
     game = session.game
     if sounds.missing():
         log.warning("no sound effect files for: %s", ", ".join(sounds.missing()))
-    voice = VoiceCall(voice_session, text=texted(game) if messenger else None,
+    voice = VoiceCall(voice_session, text=texted(game) if messenger and kind == "impostor" else None,
                       direct=line_direction())
     call = voice.call
     if stage is not None:  # the tile follows the game: names, icons, the countdown
+        from facetime.kmk import KissMarryKillDirector
         from facetime.scenes import Director
 
-        director = Director(game)
+        director = (Director if kind == "impostor" else KissMarryKillDirector)(game)
         stage.follow(director.scene)
         call = director.watch(call)
-    pick_pair, questions, story = claude_helpers(claude(), random.Random(), played_pairs())
-    recap = ballot = None
-    if messenger:
-        from imessage.play import send_ballots, send_recap
+    act = hint_names(stt, game, session.run)
+    if kind == "impostor":
+        playing = impostor(session, messenger, call, act=act, room=ctx.room,
+                           checkin=roster is not None, veterans=veterans)
+    else:
+        from facetime import kmk
 
-        async def recap():
-            log.info("recap sent: %s", await send_recap(session, messenger))
-
-        async def ballot():
-            await send_ballots(session, messenger)
+        playing = kmk.host_session(
+            game, call, act=act, room=ctx.room, checkin=roster is not None, veterans=veterans,
+            call_limit=CALL_LIMIT, **kiss_marry_kill(session, messenger, random.Random()))
 
     try:
-        result = await until_closed(voice_session, host_session(
-            game, call,
-            pick_pair=pick_pair,
-            deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
-            questions=questions, story=story, recap=recap, ballot=ballot,
-            act=hint_names(stt, game, session.run), room=ctx.room,
-            checkin=roster is not None, call_limit=CALL_LIMIT,
-            text_votes=messenger is not None, veterans=veterans,
-        ), room=ctx.room)
-        log.info("session over: %s", result.outcome if result else "no game")
+        result = await until_closed(voice_session, playing, room=ctx.room)
+        log.info("session over: %s", getattr(result, "outcome", "played") if result else "no game")
     finally:
         voice.close()
     ctx.shutdown(reason="game over")

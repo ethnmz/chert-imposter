@@ -1,13 +1,17 @@
 """The picture cards texted to players (CHE-76)."""
 import io
+import math
 
 import numpy as np
 import pytest
 from PIL import Image, ImageColor, ImageDraw
 
+from facetime import look, mascots
 from facetime.look import PANEL
+from facetime.mascots import CAST
 from game.words import MAX_WORD_LENGTH
 from imessage import cards
+from tests.test_look import contrast
 
 
 def opened(data: bytes) -> Image.Image:
@@ -77,3 +81,53 @@ def test_a_win_has_rays_and_a_stopped_game_does_not():
         image = opened(cards.result_card("Done", "Yes", party=party)).crop((0, 0, 900, 300))
         return (np.abs(np.asarray(image).astype(int) - gold).max(axis=2) < 20).sum()
     assert near_gold(True) > 5000 and near_gold(False) == 0
+
+
+def side(data, who):
+    """How far the strip down the card's left side is from `who`'s background colours."""
+    image = opened(data)
+    mean = image.crop((0, 0, 36, image.height)).resize((1, 1), Image.BOX).getpixel((0, 0))
+    edge, centre = (ImageColor.getrgb(c) for c in (who.backdrop.edge, who.backdrop.centre))
+    return min(math.dist(mean, [a + (b - a) * part / 10 for a, b in zip(edge, centre)])
+               for part in range(11))
+
+
+@pytest.mark.parametrize("who", CAST.values(), ids=CAST)
+def test_every_card_is_on_the_background_of_the_mascot_on_the_call(who):
+    people = [(1, "Ana", None), (2, "Ben", None), (3, "Cy", None)]
+    for data in (cards.prompt_card("Your secret word", "Mint", chip="Candy", foot="Bye", who=who),
+                 cards.choice_card("Who?", [(1, "Ana"), (2, "Ben")], foot="Bye", who=who),
+                 cards.photo_card("Who?", people, foot="Bye", who=who),
+                 cards.photo_result_card("Done", "Yes", "", [[("Ana", None, [("Kiss", "Ben")])] * 3] * 3,
+                                         party=False, who=who),
+                 cards.result_card("Done", "Yes", facts=[("A", "b")], scores={"Ana": 1},
+                                   party=False, who=who)):
+        assert side(data, who) < 26
+        others = [side(data, other) for other in CAST.values() if other is not who]
+        assert side(data, who) < min(others)
+
+
+@pytest.mark.parametrize("who", CAST.values(), ids=CAST)
+def test_type_can_be_read_on_every_background(who):
+    for height in (698, 900, 1130, 2200):
+        page = cards._stage(who, height).resize((60, height // 20), Image.BOX)
+        colours = ["#%02x%02x%02x" % page.getpixel((x, y))
+                   for x in range(page.width) for y in range(page.height)]
+        poor = [c for c in colours if contrast(look.INK, c) < 2.8 or contrast(look.SOFT, c) < 2.8]
+        assert len(poor) < len(colours) * 0.03, (height, poor[:3])  # a moon may be bright
+    panel = "#%02x%02x%02x" % PANEL
+    assert contrast(who.backdrop.idle or who.backdrop.light, panel) >= 3  # the places
+    assert contrast(look.SCORE, "#%02x%02x%02x" % cards._leader(who)) >= 4.5
+
+
+def test_a_tall_card_has_more_hearts_not_bigger_ones():
+    who = mascots.pick("kiss marry kill")
+    short, tall = (np.asarray(cards._stage(who, height)).astype(int) for height in (1130, 2200))
+
+    def heart_rows(page):  # along the left edge: runs of rows where a heart is
+        strip = page[:, 0:60, 1].max(axis=1) > page[:, 0:60, 1].min(axis=1) + 8
+        runs = np.diff(np.concatenate(([0], strip.astype(int), [0])))
+        return np.flatnonzero(runs == -1) - np.flatnonzero(runs == 1)
+    assert len(heart_rows(tall)) > len(heart_rows(short))
+    # They come in sizes from 0.8 to 1.2. Stretched to the tall card they'd be twice as big.
+    assert max(heart_rows(tall)) < max(heart_rows(short)) * 1.5

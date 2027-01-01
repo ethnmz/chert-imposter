@@ -22,13 +22,14 @@ from functools import lru_cache
 import numpy as np
 from livekit import rtc
 from livekit.agents.voice import io
-from PIL import Image, ImageColor, ImageDraw
+from PIL import Image, ImageColor, ImageDraw, ImageOps
 
 from facetime.look import ACCENT, INK, PANEL, RAYS, font as type_at
 from facetime.mascot import AWAY, FACES, ICONS, LOOKS, Look, Mascot, draw as draw_mascot, lids, \
-    look_for
+    look_for, scenery
 from facetime.mascots import MELLOW, Character
 from facetime.motion import Glide, dice, ease, mix, ramp
+from game.kmk.celebs import photo
 
 log = logging.getLogger("facetime.visualizer")
 
@@ -156,14 +157,7 @@ def _backdrop(who: Character) -> Image.Image:
     glow = np.clip(1.0 - distance / 1.25, 0.0, 1.0)[..., None] ** 2
     edge, centre = (np.array(ImageColor.getrgb(c)) for c in (behind.edge, behind.centre))
     image = Image.fromarray((edge + (centre - edge) * glow).astype(np.uint8), "RGB")
-    if behind.pattern:  # drawn at twice the size, for smooth edges
-        image = image.resize((WIDTH * 2, HEIGHT * 2), Image.BILINEAR)
-        draw = ImageDraw.Draw(image, "RGBA")
-        for patch in behind.pattern:
-            draw.polygon([((MIDDLE[0] + x * RADIUS) * 2, (MIDDLE[1] + y * RADIUS) * 2)
-                          for x, y in patch.points], fill=patch.colour)
-        image = image.reduce(2)
-    return image
+    return scenery(image, who, *MIDDLE, RADIUS)
 
 
 @dataclass(frozen=True)
@@ -175,6 +169,8 @@ class Scene:
     name: str | None = None  # whose turn it is: shown on a card, the mascot tucked in a corner
     label: str = ""  # small line above the name: what they are asked for
     clues: tuple[tuple[str, str], ...] = ()  # the round's (player, clue) pairs, on one card
+    title: str = ""  # a line beside the photos
+    photos: tuple[tuple[int, str], ...] = ()  # (number, celebrity): one fills the card, three share it
     dots: tuple[int, int] | None = None  # (done, of): a row of dots along the bottom
     left: float | None = None  # part of the time still left, 1 to 0: a ring round the mascot
     seconds: int | None = None  # the seconds left, shown with that ring
@@ -230,6 +226,70 @@ def clue_board(clues) -> Image.Image:
     return card
 
 
+def _two_lines(draw, text: str, size: int, width: int, smallest: int = 22):
+    """The font and lines for a name: on two lines if one would make it much smaller."""
+    words = text.split()
+    splits = [[text]] + [[" ".join(words[:i]), " ".join(words[i:])] for i in range(1, len(words))]
+    best = {}
+    for lines in splits:
+        longest = max(lines, key=lambda line: draw.textlength(line, font=type_at(size)))
+        best[tuple(lines)] = _fit(draw, longest, size, width, smallest)[1]
+    one = best[text,]
+    if one.size >= size * 0.8 or len(best) == 1:
+        return one, [_fit(draw, text, one.size, width, smallest)[0]]
+    lines = max(list(best)[1:], key=lambda key: best[key].size)
+    return best[lines], [_fit(draw, line, best[lines].size, width, smallest)[0] for line in lines]
+
+
+def _photo(card, box, number: int, name: str, corner: int = 30) -> None:
+    """A celebrity's photo, filling `box`, with the number to text in its corner."""
+    left, top, right, bottom = box
+    draw, size = ImageDraw.Draw(card), (right - left, bottom - top)
+    draw.rounded_rectangle(box, corner, fill=PANEL + (255,))
+    if path := photo(name):
+        mask = Image.new("L", size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), corner, fill=255)
+        with Image.open(path) as picture:
+            card.paste(ImageOps.fit(picture.convert("RGB"), size, Image.LANCZOS,
+                                    centering=(0.5, 0.38)), (left, top), mask)
+    draw.ellipse((left + 10, top + 10, left + 62, top + 62), fill=ACCENT)
+    draw.text((left + 36, top + 36), str(number), font=type_at(36), fill=PANEL, anchor="mm")
+
+
+def photo_board(photos, title: str = "") -> Image.Image:
+    """The celebrities of a round, as a picture the size of the square. One of them gets all
+    of it. Three get a corner each, and the mascot has the fourth, under the `title`."""
+    card = Image.new("RGBA", (HEIGHT, HEIGHT), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(card)
+    if len(photos) == 1:
+        number, name = photos[0]
+        _photo(card, (36, 30, HEIGHT - 36, 392), number, name, 44)
+        draw.rounded_rectangle((36, 402, 374, 510), 36, fill=PANEL + (255,))
+        font, lines = _two_lines(draw, name, 60, 300, 26)
+        size = min(font.size, 46) if len(lines) > 1 else font.size
+        for index, line in enumerate(lines):
+            draw.text((205, 456 + (index - (len(lines) - 1) / 2) * size), line,
+                      font=type_at(size), fill=INK, anchor="mm")
+        return card
+    side, strip = 228, 58
+    for index, (number, name) in enumerate(photos[:3]):
+        x, y = 36 + index % 2 * (side + 12), 30 + index // 2 * (side + 14)
+        _photo(card, (x, y, x + side, y + side), number, name)
+        font, lines = _two_lines(draw, name, 32, side - 24)
+        high = strip if len(lines) > 1 else 42
+        draw.rounded_rectangle((x, y + side - high, x + side, y + side), 22, fill=PANEL + (255,))
+        for row, line in enumerate(lines):
+            size = min(font.size, 27) if len(lines) > 1 else font.size
+            draw.text((x + side / 2, y + side - high / 2 + (row - (len(lines) - 1) / 2) * size),
+                      line, font=type_at(size), fill=INK, anchor="mm")
+    if title:
+        font, lines = _two_lines(draw, _plain(title), 40, 210)
+        for row, line in enumerate(lines):
+            draw.text((390, 322 + (row - (len(lines) - 1) / 2) * font.size * 1.1), line, font=font,
+                      fill=INK, anchor="mm")
+    return card
+
+
 def _eye(half_wide: float, half_tall: float, arch: float) -> list[tuple[float, float]]:
     """An eye's outline round (0, 0): tall and rounded, or bent into a smile."""
     points = []
@@ -262,12 +322,16 @@ class Painter:
         self._way = (np.arctan2(down, across) / (2 * math.pi) * 4096).astype(np.int32) & 4095
 
     def _card(self, name, label: str) -> Image.Image:
-        """The card for a name or, given a round's (player, clue) pairs, for its clues."""
+        """The card for a name or, given a round's (player, clue) pairs, for its clues.
+        Given (number, celebrity) pairs, for their photos, with `label` beside them."""
         if (name, label) not in self._cards:
             if len(self._cards) > 32:
                 self._cards.clear()
-            self._cards[name, label] = (name_card(name, label) if isinstance(name, str)
-                                        else clue_board(name))
+            if isinstance(name, str):
+                drawn = name_card(name, label)
+            else:
+                drawn = photo_board(name, label) if isinstance(name[0][0], int) else clue_board(name)
+            self._cards[name, label] = drawn
         return self._cards[name, label]
 
     def picture(self, mascot: Mascot, *, scene: Scene | None = None,
@@ -276,7 +340,7 @@ class Painter:
                 old_card: tuple[str, str] | None = None, swap: float = 1.0) -> bytes:
         """RGBA bytes of the tile with `mascot` on it.
 
-        `card`, a (name, label) or (clues, "") pair, shows as `tuck` goes from 0 to 1, coming
+        `card`, a (name, label) or (clues, title) pair, shows as `tuck` goes from 0 to 1, coming
         from `old_card` as `swap` does. `scene` gives the dots and the countdown,
         faded by `marks`; `halo` from 0 to 1 puts the countdown round the
         mascot. `base` replaces the background (the winner card).
@@ -538,7 +602,7 @@ class Stage:
         if moment - self._glad < GLAD_SECONDS:  # someone is in: she looks at their dot
             seen, look = "glad", Look(0, 15, 0, tall=0.4, wide=0.27, smile=0.05, broad=0.16,
                                 lower=0.1)
-        elif self._tucking and (scene.face == "listening" or scene.clues):  # up at the card
+        elif self._tucking and (scene.face == "listening" or scene.clues or scene.photos):  # up at the card
             seen, look = "card", Look(-20, -15, 5, tall=0.41, wide=0.25, broad=0.14)
         else:
             face = "laughing" if scene.hop and self._party > 0.0 else scene.face
@@ -560,7 +624,7 @@ class Stage:
                 self._turn.jump(self._turn.value + (-360 if tucking else 360))
 
     def _card_up(self) -> bool:
-        return bool(self._scene.name or self._scene.clues) or self._backdrop is not None
+        return bool(self._scene.name or self._scene.clues or self._scene.photos) or self._backdrop is not None
 
     def _reshape(self, wanted: str | None, dt: float) -> None:
         """Turn into an icon for a moment when the game first calls for it, then
@@ -628,7 +692,8 @@ class Stage:
         if self._card_up():
             # A new name takes over in place; the mascot stays tucked between turns.
             card = ((scene.name, scene.label) if scene.name
-                    else (scene.clues, "") if scene.clues else None)
+                    else (scene.clues or scene.photos, scene.title)
+                    if scene.clues or scene.photos else None)
             if card != self._card:
                 self._old_card, self._card, self._swap = self._card, card, 0.0
                 self._blinked = self._clock()
