@@ -1,18 +1,18 @@
 # Mascots
 
-One file per mascot in [`facetime/mascots`](../facetime/mascots). The face, blinking, talking, icons, countdown and win animation are shared, so a mascot is only a body, colours and outlines, and the background behind her.
+One file per mascot in [`facetime/mascots`](../facetime/mascots). The face, blinking, talking, icons, countdown and win animation are shared, so a mascot is only a body, colours and outlines, the background behind her and the voice she speaks with.
 
 ![Every mascot in several moods](mascots.png)
 
-| Game | Mascot | Background | File |
-| --- | --- | --- | --- |
-| Impostor | Mellow, a marshmallow | Plain blue | `mellow.py` |
-| Kiss, Marry, Kill | Smooch, a heart-shaped strawberry | Plum, with hearts | `strawberry.py` |
-| This or That | Dewey, a twin ice pop with two flavours | Half day, half night | `popsicle.py` |
-| Who's Most Likely To | Poppins, a bucket of popcorn | A red theatre curtain | `popcorn.py` |
-| Trivia | Professor Egg, an egghead | Purple, with question marks | `egg.py` |
-| Would You Rather | Scampi, a shrimp curled like a question mark | Under the sea | `shrimp.py` |
-| How Well Do You Know Me | Avi, half an avocado | Orange, with slanted stripes | `avocado.py` |
+| Game | Mascot | Background | Voice | File |
+| --- | --- | --- | --- | --- |
+| Impostor | Mellow, a marshmallow | Plain blue | Jessica | `mellow.py` |
+| Kiss, Marry, Kill | Smooch, a heart-shaped strawberry | Plum, with hearts | Ivanna | `strawberry.py` |
+| This or That | Dewey, a twin ice pop with two flavours | Half day, half night | Sheldon | `popsicle.py` |
+| Who's Most Likely To | Poppins, a bucket of popcorn | A red theatre curtain | Matt | `popcorn.py` |
+| Trivia | Professor Egg, an egghead | Purple, with question marks | Odd Todd | `egg.py` |
+| Would You Rather | Scampi, a shrimp curled like a question mark | Under the sea | Little Dude | `shrimp.py` |
+| How Well Do You Know Me | Avi, half an avocado | Orange, with slanted stripes | Killian | `avocado.py` |
 
 All but Mellow are proposals. To give a game another mascot, change `game=` in the mascots' files; nothing else refers to them.
 
@@ -30,6 +30,8 @@ stage.who = mascots.pick("this or that")  # the group picked another game
 ```
 
 `pick` takes the text in `game=` or a file name, and gives Mellow for anything it doesn't know.
+
+`MASCOT=` also picks the voice. Changing `stage.who` during a call changes only the picture.
 
 ## See it without a call
 
@@ -75,4 +77,5 @@ MASCOT = Character(
 - From the middle, every point of `edge` must be in plain sight: no hooks or holes. Put those in `behind`.
 - Pick a light `body`: the face is navy.
 - Without a `backdrop` she gets Mellow's blue. Keep it deep, for the white and yellow type on the winner card, and its pattern faint: the last two digits of `#ffffff1c` are how strong it is.
+- `voice` is an ElevenLabs voice ID; without one she has Mellow's. `volume` is the decibels to add so she is as loud as the others, about -19 LUFS.
 - `pytest tests/test_mascots.py` checks all of this for every file in the folder.

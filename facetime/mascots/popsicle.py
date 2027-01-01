@@ -31,4 +31,5 @@ MASCOT = Character(
     backdrop=Backdrop("#0f6fb5", "#1b82cb", "#5aaee6", (
         _cloud(-1.3, -1.25, 1.0), _cloud(-1.42, 0.75, 0.8), _cloud(-0.4, -1.5, 0.6), _cloud(-2.4, -0.4, 1.2),
         _cloud(-2.3, 1.2, 0.9), _night, *_moon, *_stars)),
+    voice="ujcXHLWtGPYXnqBoMBgg", volume=3.5,  # Sheldon
 )

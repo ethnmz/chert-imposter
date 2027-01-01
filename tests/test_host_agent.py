@@ -3,10 +3,11 @@ import random
 from unittest.mock import AsyncMock
 
 import pytest
+from livekit import rtc
 
 import game
 from app.session import GameSession
-from facetime import host_agent
+from facetime import host_agent, mascots
 
 pytestmark = pytest.mark.asyncio
 PHONES = {"Ana": "+15550000001", "Ben": "+15550000002", "Cy": "+15550000003"}
@@ -434,14 +435,46 @@ def test_the_host_speaks_with_the_expressive_elevenlabs_voice_by_default(monkeyp
 
     monkeypatch.delenv("HOST_VOICE", raising=False)
     monkeypatch.setattr(host_agent, "ELEVEN_MODEL", "eleven_v4_turbo")
-    monkeypatch.setattr(host_agent, "ELEVEN_VOICE_ID", "xctasy8XvGp2cVO9HL9k")
+    monkeypatch.setattr(host_agent, "ELEVEN_VOICE_ID", None)
     monkeypatch.setenv("ELEVEN_API_KEY", "test-key")  # no real key in CI; nothing is sent
     tts = host_agent.host_tts()
     assert type(tts).__name__ == "TTS"
     assert tts._opts.model == "eleven_v4_turbo"
-    assert tts._opts.voice_id == "xctasy8XvGp2cVO9HL9k"
+    assert tts._opts.voice_id == mascots.MELLOW.voice
     assert tts._opts.voice_settings.stability == 0.5
     assert host_agent.line_direction()("Ben!").startswith("[")
+
+
+def test_the_host_speaks_in_the_mascots_voice_unless_one_is_set_for_all(monkeypatch):
+    from facetime import host_agent
+
+    egg = mascots.pick("trivia")
+    monkeypatch.delenv("HOST_VOICE", raising=False)
+    monkeypatch.setenv("ELEVEN_API_KEY", "test-key")
+    monkeypatch.setattr(host_agent, "ELEVEN_VOICE_ID", None)
+    assert host_agent.host_tts(egg)._opts.voice_id == egg.voice
+    assert host_agent.host_volume(egg) == egg.volume != 0
+    monkeypatch.setattr(host_agent, "ELEVEN_VOICE_ID", "another")
+    assert host_agent.host_tts(egg)._opts.voice_id == "another"
+    assert host_agent.host_volume(egg) == 0  # the volume was for her own voice
+    monkeypatch.setattr(host_agent, "ELEVEN_VOICE_ID", None)
+    monkeypatch.setenv("HOST_VOICE", "cartesia")
+    assert host_agent.host_volume(egg) == 0
+
+
+async def test_every_line_the_host_speaks_gets_the_mascots_volume(monkeypatch):
+    from facetime import host_agent
+
+    quiet = rtc.AudioFrame(data=b"\x00\x10" * 480, sample_rate=24000, num_channels=1,
+                           samples_per_channel=480)
+
+    async def spoken(*_args):
+        yield quiet
+        yield quiet
+    monkeypatch.setattr(host_agent.Agent.default, "tts_node", spoken)
+    frames = [frame async for frame in host_agent.Host(6.0).tts_node(None, None)]
+    assert len(frames) == 2 and all(frame.data[0] == pytest.approx(0x1000 * 2, rel=0.01) for frame in frames)
+    assert [frame async for frame in host_agent.Host().tts_node(None, None)] == [quiet, quiet]
 
 
 def test_a_voice_that_cannot_act_gets_no_directions(monkeypatch):
@@ -529,7 +562,7 @@ def a_call(monkeypatch):
     for name in ("PLAYERS_FILE", "GAME_STORE", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(host_agent, "host_stt", lambda: None)
-    monkeypatch.setattr(host_agent, "host_tts", lambda: None)
+    monkeypatch.setattr(host_agent, "host_tts", lambda who: None)
     monkeypatch.setattr(host_agent, "AgentSession", FakeAgentSession)
     monkeypatch.setattr(host_agent, "observe", lambda *_: AsyncMock())
     monkeypatch.setattr(host_agent, "wait_for_bridge",
