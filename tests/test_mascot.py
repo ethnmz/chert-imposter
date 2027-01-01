@@ -175,7 +175,7 @@ def test_the_seconds_never_poke_past_her_edge_as_she_turns():
             assert all(sum(page.getpixel((x, y))) > 200 for y in range(120, 420, 6)), turn
 
 
-def test_ribbons_and_a_tumble_stay_on_the_tile():
+def test_sparkles_and_a_lean_stay_on_the_tile():
     for moment in range(20):
         page = drawn(party=1.0, tumble=moment * 40.0, moment=moment / 7)
         edge = [page.getpixel((x, y)) for x in range(540) for y in (0, 539)] \

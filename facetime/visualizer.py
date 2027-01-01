@@ -1,10 +1,11 @@
-"""The host's FaceTime video tile: a marshmallow mascot that looks about and talks with the host.
+"""The host's FaceTime video tile: a mascot that looks about and talks with the host.
 
 On a FaceTime Video call the host would otherwise show the line's default
 picture until the winner card. `start` publishes one camera track for the whole
 call and moves the mascot with the host's own outgoing audio. The winner card
 (`facetime.camera.show_winner`) is shown on the same track, then the mascot returns.
-What she looks like is in `facetime.mascot`; this module says when she does what.
+What she looks like is in `facetime.mascot` and `facetime.mascots`; this module says when
+she does what.
 
 The picture is decoration. Nothing here may break the call: `start` returns
 None instead of raising, and the audio tap passes every frame on untouched
@@ -22,9 +23,10 @@ from livekit import rtc
 from livekit.agents.voice import io
 from PIL import Image, ImageColor, ImageDraw
 
-from facetime.look import ACCENT, BODY, CENTRE, EDGE, IDLE, INK, PANEL, font as type_at
+from facetime.look import ACCENT, CENTRE, EDGE, IDLE, INK, PANEL, RAYS, font as type_at
 from facetime.mascot import AWAY, FACES, ICONS, LOOKS, Look, Mascot, draw as draw_mascot, lids, \
     look_for
+from facetime.mascots import MELLOW, Character
 from facetime.motion import Glide, dice, ease, mix, ramp
 
 log = logging.getLogger("facetime.visualizer")
@@ -48,7 +50,9 @@ MOVE = 9.0  # how quickly she goes to the corner and back
 ICON_SECONDS = 1.1  # how long she stays an icon before she is herself again
 HELLO_SECONDS = 1.2  # at the start of the call she is herself this long before any icon
 GLAD_SECONDS = 1.0  # how long she looks at the dots when someone joins
-PARTY_SECONDS = 3.0  # how long the ribbons circle her when someone wins
+PARTY_SECONDS = 3.0  # how long she dances in front of the rays when someone wins
+DANCE_LEAN, DANCE_LIFT, DANCE_PACE = 13.0, 20.0, 5.2  # degrees, pixels, how fast
+RAY_COUNT, RAY_TURN = 12, 0.45  # how many rays, and how fast they turn
 SMALL = 0.36  # her size once tucked into the corner beside a name card
 CORNER = (WIDTH / 2 + 172, HEIGHT - 86)  # where she tucks to: bottom right of the square
 CORNER_ROOM = 154  # height of the strip along the bottom that the tucked mascot needs
@@ -159,7 +163,7 @@ class Scene:
     left: float | None = None  # part of the time still left, 1 to 0: a ring round the mascot
     seconds: int | None = None  # the seconds left, shown with that ring
     shake: bool = False  # suspense: her eyes are restless
-    hop: bool = False  # someone won: she tumbles, with ribbons circling her
+    hop: bool = False  # someone won: she dances, with rays turning behind her
     hush: bool = False  # a sound effect is playing: the mascot isn't talking, so she keeps still
 
 
@@ -236,6 +240,11 @@ class Painter:
         # group call, so nothing is ever drawn outside it.
         self._left = (WIDTH - HEIGHT) // 2
         self._cards: dict[tuple, Image.Image] = {}
+        ys, xs = np.mgrid[0:HEIGHT, 0:WIDTH]
+        across, down = xs + 0.5 - MIDDLE[0], ys + 0.5 - MIDDLE[1]
+        self._far = np.hypot(across, down).astype(np.float32)
+        # Which way each pixel lies from the middle, in 4096ths of a turn.
+        self._way = (np.arctan2(down, across) / (2 * math.pi) * 4096).astype(np.int32) & 4095
 
     def _card(self, name, label: str) -> Image.Image:
         """The card for a name or, given a round's (player, clue) pairs, for its clues."""
@@ -266,8 +275,10 @@ class Painter:
                 panel = Image.blend(self._card(*old_card), panel, ease(swap))
             see = panel.getchannel("A").point(lambda value: int(value * tucked * 0.94))
             image.paste(panel, (self._left, round(-24 * (1.0 - tucked))), see)
+        if mascot.party > 0.0 and tucked < 1.0:  # gone once a card is up: it would be hard to read
+            self._rays(image, mascot.moment, mascot.party, 1.0 - tucked)
         if scene.dots and marks > 0.0:
-            self._dots(image, scene.dots, marks * (1.0 - tucked))
+            self._dots(image, scene.dots, marks * (1.0 - tucked), mascot.who.body)
         if mascot.size > 0.01:
             if halo > 0.0 and scene.left is not None:
                 self._countdown(image, mascot, scene, halo)
@@ -286,10 +297,24 @@ class Painter:
         mask = layer if see >= 1.0 else layer.getchannel("A").point(lambda v: int(v * see))
         image.paste(layer, (left, top), mask)
 
-    def _dots(self, image, dots, see: float) -> None:
+    def _rays(self, image, moment: float, grown: float, see: float) -> None:
+        """Rays behind her, turning slowly, that shoot out as `grown` goes from 0 to 1.
+        They fill the whole tile, as the background does."""
+        turns = np.arange(4096) / 4096 - moment * RAY_TURN / (2 * math.pi)
+        apart = np.abs((turns * RAY_COUNT) % 1.0 - 0.5) / RAY_COUNT * 360  # degrees off a ray's middle
+        which = np.floor(turns * RAY_COUNT) % 2
+        tip = np.clip(grown * (math.hypot(*MIDDLE) + 1) - self._far, 0.0, 1.0) if grown < 1.0 else None
+        for index, (colour, strength) in enumerate(zip(RAYS, (1.0, 0.9))):
+            edge = np.clip((7.5 - apart) / 0.3 + 0.5, 0.0, 1.0) * (which == index)
+            mask = (edge * 255 * strength * see).astype(np.uint8)[self._way]
+            if tip is not None:
+                mask = (mask * tip).astype(np.uint8)
+            image.paste(ImageColor.getrgb(colour), (0, 0), Image.fromarray(mask))
+
+    def _dots(self, image, dots, see: float, colour: str) -> None:
         """One dot per player; each swells and fills as they come in."""
         done, total = dots[0], max(1, min(8, dots[1]))
-        idle, full = (ImageColor.getrgb(colour) for colour in (IDLE, BODY))
+        idle, full = (ImageColor.getrgb(colour) for colour in (IDLE, colour))
 
         def drawing(draw, at):
             for index in range(total):
@@ -351,7 +376,8 @@ class Painter:
 class Stage:
     """The host's one video track. Draws the mascot, or a card while `hold` runs."""
 
-    def __init__(self, room, meter: Meter, clock=time.monotonic):
+    def __init__(self, room, meter: Meter, clock=time.monotonic, who: Character = MELLOW):
+        self.who = who  # may be changed while she is on screen
         self._room = room
         self._meter = meter
         self._clock = clock
@@ -381,7 +407,6 @@ class Stage:
         # The celebration.
         self._won = False
         self._party_at = -99.0
-        self._tumble = Glide(0.0, 2.9)
         self._party = 0.0
         self._laugh = 0.0  # how much she is bobbing with laughter
         # What goes with her.
@@ -441,14 +466,16 @@ class Stage:
         y -= LAUGH_LIFT * size * ease(self._laugh) * (0.5 - 0.5 * math.cos(moment * LAUGH_PACE))
         look = self._glance(moment, dt)
         self._celebrate(moment, dt)
+        dance = math.sin(moment * DANCE_PACE) * ease(self._party)
+        y -= DANCE_LIFT * size * abs(dance)
         mascot = Mascot(
             x=x, y=y, size=max(0.0, size), look=look, open=lids(moment - self._blinked),
-            turn=self._turn.value, tumble=self._tumble.value, icon=self._icon,
+            turn=self._turn.value, tumble=DANCE_LEAN * dance, icon=self._icon,
             grown=self._shape.value, core=tuple(part.value for part in self._core),
             rest=min(1.0, max(0.0, self._rest.value)),
             party=ease(self._party),
             seconds=self._time[1] if self._time and self._icon == "ring" else None,
-            voice=voice, moment=moment)
+            voice=voice, moment=moment, who=self.who)
 
         filled = self._filled.step(self._dots[0] if self._dots else 0.0, dt)
         left, seconds = self._time or (None, None)
@@ -495,8 +522,9 @@ class Stage:
         elif self._tucking and (scene.face == "listening" or scene.clues):  # up at the card
             seen, look = "card", Look(-20, -15, 5, tall=0.41, wide=0.25, broad=0.14)
         else:
-            slot, look = look_for(scene.face, moment * (1.35 if scene.shake else 1.0))
-            seen = (scene.face, slot)
+            face = "laughing" if scene.hop and self._party > 0.0 else scene.face
+            slot, look = look_for(face, moment * (1.35 if scene.shake else 1.0))
+            seen = (face, slot)
         if seen != self._seen:
             self._seen, self._blinked = seen, moment
         elif moment - self._blinked > 2.4 + 1.6 * dice(math.floor(moment / 2), 8.0):
@@ -547,14 +575,12 @@ class Stage:
             self._turn.step(0.0, dt)
 
     def _celebrate(self, moment: float, dt: float) -> None:
-        """Someone won: she tumbles over twice with ribbons circling her."""
+        """Someone won: she dances from side to side in front of the rays."""
         won = self._scene.hop
         if won and not self._won and moment - self._party_at > PARTY_SECONDS:
             self._party_at = moment
-            self._tumble.jump(self._tumble.value - 720.0)
         self._won = won
         since = moment - self._party_at if won else 99.0
-        self._tumble.step(0.0, dt)
         self._party = ramp(self._party, 1.0 if since < PARTY_SECONDS else 0.0, dt, 0.6)
 
     # -- what goes with her ----------------------------------------------------------
@@ -675,8 +701,8 @@ def stage_of(room) -> Stage | None:
     return _stages.get(id(room))
 
 
-async def start(room, voice_session) -> Stage | None:
-    """Publish the host's tile and tap the voice session's audio for it.
+async def start(room, voice_session, who: Character = MELLOW) -> Stage | None:
+    """Publish the host's tile, with `who` on it, and tap the voice session's audio for it.
 
     Call after `voice_session.start`. Returns None, with a warning logged, if
     anything fails: the game goes on with the line's default picture.
@@ -684,7 +710,7 @@ async def start(room, voice_session) -> Stage | None:
     stage = None
     try:
         meter = Meter()
-        stage = Stage(room, meter)
+        stage = Stage(room, meter, who=who)
         # Bounded: the greeting comes after this and has 10 s from bridge_ready.
         await asyncio.wait_for(stage.open(), PUBLISH_SECONDS)
         output = voice_session.output.audio

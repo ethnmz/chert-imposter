@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from livekit import rtc
 from livekit.agents.voice import io
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageColor, ImageDraw
 
 from facetime import camera, visualizer
 from facetime.visualizer import HEIGHT, WIDTH, LevelTap, Meter, Stage
@@ -502,13 +502,32 @@ def test_someone_joining_makes_her_look_at_their_dot_as_it_fills():
     assert done == sorted(done) and done[-1] == pytest.approx(2, abs=0.01)
 
 
-def test_winning_is_a_tumble_with_ribbons_then_she_is_still_again():
+def test_winning_is_a_dance_in_front_of_the_rays_then_she_is_still_again():
     win = visualizer.Scene(face="happy", hop=True)
     mascots = [call["mascot"] for call in played(lambda t: win if t > 1 else None, 8.0)]
     assert max(mascot.party for mascot in mascots) == 1.0
-    assert max(abs(mascot.tumble) for mascot in mascots) > 600
+    leans = [mascot.tumble for mascot in mascots]
+    assert min(leans) < -10 and 10 < max(leans) <= visualizer.DANCE_LEAN  # both ways, never over
+    assert max(abs(a - b) for a, b in zip(leans, leans[1:])) < 4
     last = mascots[-1]
-    assert last.party == 0.0 and abs(last.tumble) < 0.5
+    assert last.party == 0.0 and last.tumble == 0.0
+
+
+def test_the_rays_turn_behind_her_and_are_gone_once_a_card_is_up():
+    painter = visualizer.Painter()
+    ray = ImageColor.getrgb(visualizer.RAYS[0])
+
+    def rays(party, moment=1.0, **kwargs):
+        data = painter.picture(visualizer.Mascot(*visualizer.MIDDLE, party=party, moment=moment),
+                               **kwargs)
+        page = Image.frombytes("RGBA", (WIDTH, HEIGHT), data).convert("RGB")
+        return page, sum(n for n, seen in page.getcolors(1 << 20) if seen == ray)
+    page, full = rays(1.0)
+    assert full > WIDTH * HEIGHT * 0.15 and rays(0.0)[1] < full / 50
+    assert 0 < rays(0.5)[1] < full  # they shoot out from behind her
+    assert rays(1.0, 1.5)[0].tobytes() != page.tobytes()
+    card = visualizer.backdrop()
+    assert rays(1.0, tuck=1.0, base=card)[1] < full / 50
 
 
 def test_she_hangs_almost_still_and_only_her_eyes_move():
