@@ -50,12 +50,14 @@ def card(result):
     return rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA, image.convert("RGBA").tobytes())
 
 
-def card_image(result, foot=0):
+def card_image(result, foot=0, who=None):
     """The winner card as a picture. `foot` pixels along the bottom are left
-    empty (for the mascot, when the card is shown on the host's tile)."""
+    empty (for the mascot, when the card is shown on the host's tile). It is on
+    `who`'s background, or Mellow's."""
+    from facetime.mascots import MELLOW
     from facetime.visualizer import backdrop
 
-    image = backdrop()
+    image = backdrop(who or MELLOW)
     draw = ImageDraw.Draw(image)
     top = sorted(result.scores.items(), key=lambda kv: (-kv[1], name_key(kv[0])))[:3]  # same order as script.scoreboard
     shrink = 0.8 if foot else 1.0  # less room: the smaller lines give some up
@@ -95,7 +97,7 @@ async def show_winner(room, result):
         from facetime.visualizer import CORNER_ROOM, Scene
         from game import Outcome
 
-        image = await asyncio.to_thread(card_image, result, CORNER_ROOM)
+        image = await asyncio.to_thread(card_image, result, CORNER_ROOM, stage.who)
         won = result.outcome in (Outcome.CREW_WINS, Outcome.IMPOSTOR_WINS)
         mood = Scene(face="happy", hop=True) if won else Scene(face="sad")
         await stage.hold_card(image, WINNER_SECONDS, mood)

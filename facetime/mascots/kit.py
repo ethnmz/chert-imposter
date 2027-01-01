@@ -9,7 +9,7 @@ everything within REACH of the middle, or the countdown ring cuts through it.
 import math
 from dataclasses import dataclass
 
-from facetime.look import BLUSH
+from facetime.look import BLUSH, CENTRE, EDGE, IDLE, RAYS
 
 REACH = 1.17
 
@@ -21,6 +21,20 @@ class Patch:
     """One flat shape in one colour. The shading is added for you."""
     colour: str
     points: Points
+
+
+@dataclass(frozen=True, eq=False)
+class Backdrop:
+    """What is behind a mascot on the tile. Names, scores and the winner are written on
+    it in white and yellow, so keep it deep, and its pattern faint."""
+    edge: str  # the colour at the edges
+    centre: str  # a little lighter, in the middle
+    light: str  # lighter still: every second ray when someone wins
+    pattern: tuple[Patch, ...] = ()  # same lengths as the mascot; the tile is 6.4 by 3.6
+    idle: str | None = None  # a dot for someone who isn't in yet; None is `light`
+
+
+SKY = Backdrop(EDGE, CENTRE, RAYS[1], idle=IDLE)
 
 
 @dataclass(frozen=True, eq=False)
@@ -38,6 +52,7 @@ class Character:
     behind: tuple[Patch, ...] = ()  # sticks out from behind her (tail, feelers)
     front: tuple[Patch, ...] = ()  # sits on top of her (hat, leaves)
     sway: float = 0.0  # how far what is behind her rocks, in degrees
+    backdrop: Backdrop = SKY
 
 
 def oval(x: float, y: float, wide: float, tall: float | None = None, turn: float = 0.0) -> Points:
@@ -74,6 +89,20 @@ def mirrored(*right: tuple[float, float]) -> Points:
 def flipped(points: Points) -> Points:
     """The same shape on the other side."""
     return tuple((-x, y) for x, y in points)
+
+
+def strewn(*parts: Patch, apart: float = 0.9) -> tuple[Patch, ...]:
+    """These patches, drawn round (0, 0), repeated all over the tile, each a bit different."""
+    out = []
+    for row in range(-3, 4):
+        for column in range(-5, 6):
+            x, y = (column + row % 2 / 2) * apart, row * apart * 0.8
+            turn = math.radians((column * 37 + row * 53) % 50 - 25)
+            size = 0.8 + 0.2 * ((column + 2 * row) % 3)
+            cos, sin = math.cos(turn) * size, math.sin(turn) * size
+            out += [Patch(part.colour, tuple((x + a * cos - b * sin, y + a * sin + b * cos)
+                                             for a, b in part.points)) for part in parts]
+    return tuple(out)
 
 
 def line(thick: float, *points: tuple[float, float], tip: float | None = None) -> Points:
