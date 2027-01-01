@@ -30,6 +30,31 @@ def decision(text: str | None) -> str | None:
     return "continue" if more else "vote"
 
 
+# "Round or vote?" shouted out (CHE-49). Each phrase is one answer: "another round" and
+# "let's vote" count once, "round, round!" twice. Several voices can land in one transcript.
+_ROUND_SAID = re.compile(
+    r"\b(?:another round|one more round|one more|another one|another|more rounds?|round|"
+    r"keep going|continue|again)\b")
+_VOTE_SAID = re.compile(r"\b(?:let'?s vote|let'?s guess|vote|voting|guess)\b")
+_NOT_THAT = {"no", "not", "don't", "dont", "never", "stop", "enough"}
+
+
+def count_decisions(text: str | None) -> tuple[int, int]:
+    """(rounds, votes): how many times "another round" and "vote" were said in `text`.
+
+    "No more rounds" and "don't vote" don't count, and neither does anything after "no"
+    in the same phrase. Plain code: anyone's voice counts, since the call is one track.
+    """
+    said = " ".join(words((text or "").replace("\u2019", "'")))
+    counts = [0, 0]
+    for index, pattern in enumerate((_ROUND_SAID, _VOTE_SAID)):
+        for match in pattern.finditer(said):
+            before = said[:match.start()].split()[-2:]
+            if not _NOT_THAT & set(before):
+                counts[index] += 1
+    return counts[0], counts[1]
+
+
 # Asking outright. A "no" or "don't" nearby is about something else:
 # "I don't know, let's vote". Only putting it off ("let's vote later") cancels it.
 _ASK_VOTE = re.compile(r"\b(let'?s|let us|can we)( just| go)? vote\b(?!.*\b(later|after|when|once)\b)")

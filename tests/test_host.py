@@ -53,7 +53,9 @@ async def test_two_rounds():
     timer = AsyncMock()
     choose = AsyncMock(return_value=[{"player": "Ana", "question": "Ana, why cool?"}])
     result = await play(state, call, choose, sleep=timer, story=AsyncMock(return_value=""))
-    assert [c.args[0] for c in timer.await_args_list] == [50, 10]
+    from facetime.host import DECISION_SECONDS
+    # Two 5 s windows for "round or vote?" (CHE-49), then the discussion cap and its warning.
+    assert [c.args[0] for c in timer.await_args_list] == [DECISION_SECONDS, DECISION_SECONDS, 50, 10]
     assert state.order == first[1:] + first[:1]
     assert len(result.votes) == 3 and len(result.interrogations) == 2
     assert len(result.clues) == 6

@@ -100,6 +100,7 @@ def new_session(phase: Phase = Phase.WORDS) -> GameSession:
     game.end_interrogation()
     if phase is Phase.DECISION:
         return session
+    game.hear_decision(Choice.VOTE)  # guess: a tie or silence means another round
     game.close_decision()
     if phase is Phase.DISCUSSION:
         return session
@@ -663,6 +664,7 @@ def test_a_player_who_sat_out_is_dealt_in_at_the_next_game():
     while game.current_speaker:
         game.skip_clue(game.current_speaker)
     game.end_interrogation()
+    game.hear_decision(Choice.VOTE)  # guess: a tie or silence means another round
     game.close_decision()
     game.end_discussion()
     game.close_voting()

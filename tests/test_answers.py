@@ -1,6 +1,6 @@
 import pytest
 
-from facetime.answers import calls_vote, confirmed, decision, roster_name, spoken_name
+from facetime.answers import calls_vote, confirmed, count_decisions, decision, roster_name, spoken_name
 
 
 @pytest.mark.parametrize("text,ok", [
@@ -89,3 +89,18 @@ def test_a_no_about_something_else_does_not_hide_a_vote_call(text):
 def test_talk_about_voting_does_not_call_the_vote(text):
     from facetime.answers import calls_vote
     assert not calls_vote(text)
+
+
+# ---- "round or vote?" shouted out (CHE-49) ------------------------------------
+
+
+@pytest.mark.parametrize("said, counted", [
+    ("Round!", (1, 0)), ("another round", (1, 0)), ("one more round please", (1, 0)),
+    ("round, round!", (2, 0)), ("again", (1, 0)), ("keep going", (1, 0)),
+    ("Vote", (0, 1)), ("let's vote", (0, 1)), ("Let’s vote, let’s vote!", (0, 2)),
+    ("guess the impostor", (0, 1)), ("I think we should vote", (0, 1)),
+    ("round! vote! round!", (2, 1)),  # several voices in one transcript
+    ("no more rounds", (0, 0)), ("don't vote", (0, 0)), ("um", (0, 0)), ("", (0, 0)), (None, (0, 0)),
+])
+def test_counting_round_and_vote(said, counted):
+    assert count_decisions(said) == counted

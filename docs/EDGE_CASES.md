@@ -79,9 +79,10 @@ else.
 
 | Case | What happens | Owner | Status |
 |---|---|---|---|
-| Split decision | Majority wins. A tie means vote. | game | Done |
-| Nobody answers | The host times out and calls `close_decision`, which means vote. | game, host | Done |
-| A player changes their answer | The latest answer counts. | game | Done |
+| Split decision | Whatever was said or texted most wins. A tie means another round (decision 31). | game | Done |
+| Nobody answers | After 5 s the host calls `close_decision`: another round. After round 3 nobody is asked. | game, host | Done |
+| A player changes their answer | By text, the latest counts. Said out loud, everything heard counts. | game | Done |
+| One player shouts twice, or says "round" in passing | It counts twice, or as a round: the call is one track (decision 31). | host | Accepted |
 | The group keeps picking "another round" | After round 3 (`MAX_ROUNDS`) the question is skipped and the game goes straight to discussion. | game | Done |
 
 ## Voting

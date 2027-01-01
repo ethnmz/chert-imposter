@@ -132,15 +132,18 @@ def test_texted_votes_show_how_many_are_in_and_never_whose():
     assert director.scene().dots is None
 
 
-def test_round_or_guess_by_text_shows_a_dot_per_answer():
+@pytest.mark.parametrize("by_text", [False, True])
+def test_round_or_vote_shows_two_ways_and_listens_to_everyone(by_text):
+    """CHE-49: everyone shouts it at once, so no name goes on a card."""
     game = table(upto=Phase.DECISION)
     director, call, _, _ = directed(game)
-    asyncio.run(call.say(script.decision_by_text()))
-    assert (director.scene().icon, director.scene().dots) == ("two ways", (0, 4))
-    game.record_decision("Ana", Choice.CONTINUE)
-    assert director.scene().dots == (1, 4) and director.scene().name is None
+    assert director.scene().face == "plain"
+    asyncio.run(call.say(script.decision_prompt(by_text)))
+    scene = director.scene()
+    assert (scene.icon, scene.face, scene.name, scene.dots) == ("two ways", "listening", None, None)
+    game.hear_decision(Choice.VOTE)
     game.close_decision()
-    assert director.scene().dots is None
+    assert director.scene().icon != "two ways"
 
 
 def test_listening_for_lets_vote_keeps_the_countdown_up():
@@ -157,7 +160,6 @@ def test_listening_for_lets_vote_keeps_the_countdown_up():
     (Phase.CLUES, "clue", "voice", "Your clue", None),
     (Phase.CLUES, "clue", "text", "Say it or text it", None),
     (Phase.INTERROGATION, "explanation", "voice", "Question", None),
-    (Phase.DECISION, "decision", "voice", "Round or guess?", None),
     (Phase.VOTING, "vote", "voice", "Your vote", "question"),
     (Phase.VOTING, "vote", "text", "Text your vote", "question"),
 ])
