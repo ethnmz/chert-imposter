@@ -1,0 +1,50 @@
+{
+ "Food": [
+  ["Pizza", "Tacos"], ["Sweet", "Savory"], ["Breakfast for dinner", "Dinner for breakfast"],
+  ["Fries", "Onion rings"], ["Sushi", "Burgers"], ["Cooking", "Takeout"],
+  ["Ice cream", "Cake"], ["Chipotle", "Taco Bell"], ["Spicy", "Mild"],
+  ["Pancakes", "Waffles"], ["Coffee", "Tea"], ["Cereal first", "Milk first"],
+  ["Ranch", "Ketchup"], ["Pineapple on pizza", "No pineapple"], ["Brunch", "Late-night food"],
+  ["Chocolate", "Candy"], ["Crunchy", "Chewy"], ["Boba", "Smoothie"],
+  ["Mac and cheese", "Grilled cheese"], ["Chicken nuggets", "Chicken tenders"],
+  ["Dining hall", "Ramen in your room"], ["Salty snacks", "Sweet snacks"],
+  ["Hot Cheetos", "Takis"], ["Share your fries", "Guard your fries"]
+ ],
+ "Dating": [
+  ["Texting", "Calling"], ["Dinner date", "Coffee date"], ["Dating app", "Meet in person"],
+  ["Big gesture", "Small surprises"], ["Early bird", "Night owl"], ["Beach trip", "Ski trip"],
+  ["Matching outfits", "Never"], ["Plan the date", "Be surprised"], ["Funny", "Smart"],
+  ["Cuddle", "Own side of the bed"], ["Love letter", "Playlist"], ["Dog person", "Cat person"],
+  ["Movie night in", "Night out"], ["First move", "Wait for them"],
+  ["PDA", "Save it for later"], ["Slow texter", "Double texter"],
+  ["Meet the parents early", "Wait a year"], ["Split the bill", "Take turns"],
+  ["Road trip", "Fly there"], ["Cooking together", "Going out to eat"],
+  ["Surprise party", "Quiet birthday"], ["Good listener", "Great storyteller"],
+  ["Couple selfies", "No couple posts"], ["Say it first", "Say it back"]
+ ],
+ "Hot Takes": [
+  ["Hot dog is a sandwich", "Hot dog is not"], ["Water is wet", "Water makes things wet"],
+  ["Books", "Movies of the book"], ["Summer", "Winter"], ["Android", "iPhone"],
+  ["Shower at night", "Shower in the morning"], ["Socks in bed", "Never socks in bed"],
+  ["Sequels", "Leave it alone"], ["Plans", "Go with the flow"], ["Aisle seat", "Window seat"],
+  ["Sneakers with a suit", "Dress shoes only"], ["Birthdays matter", "Just another day"],
+  ["Cold pizza", "Reheated pizza"], ["Fake tan", "Sunburn"], ["Pets in bed", "No pets in bed"],
+  ["Ghosting is fine", "Always reply"], ["Audiobooks count", "Audiobooks don't count"],
+  ["Tip at the counter", "Only tip at tables"], ["Read the ending first", "No spoilers"],
+  ["Reply-all", "Reply to one"], ["Half the fridge is sauce", "Sauce is optional"],
+  ["Cargo shorts", "Never"], ["Alarm on time", "Snooze three times"],
+  ["Crocs are fashion", "Crocs are for gardens"]
+ ],
+ "Campus": [
+  ["8 a.m. class", "Night class"], ["Library", "Coffee shop"], ["Group project", "Solo paper"],
+  ["Front row", "Back row"], ["Dorm", "Apartment"], ["Frat party", "Kickback"],
+  ["Laptop notes", "Paper notes"], ["Study all night", "Sleep and hope"],
+  ["Gym", "Nap"], ["Big lecture", "Small seminar"], ["Roommate", "Single"],
+  ["Dining hall", "Cook at home"], ["Skip class", "Never skip"],
+  ["Office hours", "Email the professor"], ["Game day", "Stay in"],
+  ["Study abroad", "Summer internship"], ["Bike", "Scooter"], ["Club sports", "Intramurals"],
+  ["Open book", "Cheat sheet"], ["Textbook", "YouTube tutorial"],
+  ["Spring break trip", "Go home"], ["Major you love", "Major that pays"],
+  ["Finish early", "Use the whole time"], ["Sweatpants to class", "Dress up"]
+ ]
+}

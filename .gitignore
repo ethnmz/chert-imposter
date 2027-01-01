@@ -20,3 +20,5 @@ played_celebs.json.tmp
 
 # Sound effects: ElevenLabs does not allow publishing them as loose files
 facetime/effects/
+played_prompts.json
+played_prompts.json.tmp
