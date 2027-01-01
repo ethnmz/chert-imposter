@@ -14,7 +14,7 @@ the game. `Game()` defaults to `FULL`. The format is saved with the game, so a r
 | | Quick | Full |
 |---|---|---|
 | Clue rounds | 1, no "another round or guess?" step | up to 3 |
-| Interrogation questions per round | 1 | 2 |
+| Players grilled per round | 0 or 1, usually 0 (decision 29) | same |
 | Discussion | until a player calls the vote, at most 60 s | same |
 | Said about the game at the start | `rules(QUICK)`: just the premise, 13 words | `RULES`: the premise and the choice after each round, 27 words |
 | Line before the reveal | 1 or 2 sentences, under 25 words | 1 or 2 sentences, under 35 words |
@@ -58,11 +58,11 @@ The sections below describe the full game. Quick differs only as shown in the ta
 
 ## Mini-round interrogation
 
-- After each clue round, the host asks up to **2** questions. Each roasts the clue, never the person, and goes equally hard on everyone, so a roast means nothing by itself (decision 19).
-- Who gets asked is decided in code, vaguest clue first: a skipped clue, then a clue someone else also gave, then the shortest. Anyone can be asked, the Impostor included, so being questioned means nothing by itself.
-- At least one question is about a clue the host heard, if there is one (CHE-30). So in a quick game, with its single question, a missed clue doesn't use up the questioning.
-- Claude may phrase the questions, but it is never told the words or who the Impostor is. A question that names either word, or doesn't address the right player, or runs past 30 words, is replaced by a ready-made one.
-- The host reacts to the round (`clues_heard`) while Claude writes the questions, and answers the round's last explanation with a `comeback`.
+- After each clue round, the host grills **at most one** player, and most rounds nobody (decision 29). A grilling roasts the clue, never the person, and goes equally hard on everyone, so it means nothing by itself (decision 19).
+- Claude decides whether any clue deserves it: so vague it could fit anything, off-topic, the same as someone else's, or missing. It sees the category and the clues only. Anyone can be picked, the Impostor included.
+- Without Claude, or if Claude fails or names someone who gave no clue this round, code decides: only a clue two players both gave gets grilled (the first of them, in speaking order). A missed clue isn't grilled in code, since it may be the transcription's fault (CHE-30).
+- Claude is never told the words or who the Impostor is. If its line names either word, doesn't address the player it picked, or runs past 30 words, the same player gets a ready-made line instead.
+- The host reacts to the round (`clues_heard`) while Claude decides, and answers the explanation with a `comeback`. With nobody grilled, the game goes straight on.
 
 ## Another round or vote
 
@@ -210,3 +210,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
     - **The recap goes to each player privately**, because Chert's group chats can't take pictures. Before, it was one text in the group chat.
     - **A clue, vote or answer that counted gets a thumbs up** instead of a "received" text.
     - **If a picture can't be sent**, that player gets the same thing as text. Only a player who gets neither sits out (decision 8).
+
+## Decided Dec 30 (Ethan): grill nobody by default, one player at most (CHE-47)
+
+29. **Grilling is the exception.** On the Dec 29 call the host questioned two players every round, which slowed the game and stopped meaning anything. Now Claude grills one player only when a clue really stands out, and otherwise nobody. Without Claude, code grills only a clue two players both gave, which is the one sign of vagueness it can see for sure. `game.script.interrogation_questions`, `grill_target`, `MAX_QUESTIONS_PER_ROUND`; `Format.questions_per_round` is gone. The time model still counts the old two questions a round, so "play again?" is now slightly cautious.

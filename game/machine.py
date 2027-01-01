@@ -81,7 +81,6 @@ class Format:
     name: str
     max_rounds: int  # 1 means no "another round or guess?" step
     discussion_seconds: int
-    questions_per_round: int  # interrogation questions after each clue round
     story_words: int  # upper bound for Claude's line before the reveal
     play_again: bool = True  # False: one game per call, then "call me back"
     # Worst case for one more game in the same call, in seconds: base + per player
@@ -98,11 +97,11 @@ class Format:
 
 # Calls last up to 15 minutes (Dec 27): the full game is the default, and a
 # second one is offered only if it still fits (CHE-32).
-FULL = Format("full", MAX_ROUNDS, DISCUSSION_SECONDS, questions_per_round=2, story_words=35,
+FULL = Format("full", MAX_ROUNDS, DISCUSSION_SECONDS, story_words=35,
               game_seconds=(419, 24))
 # One clue round, one game per call. Made for Chert's old 5-minute limit (CHE-7,
 # Dec 18); still available with GAME_FORMAT=quick.
-QUICK = Format("quick", max_rounds=1, discussion_seconds=DISCUSSION_SECONDS, questions_per_round=1,
+QUICK = Format("quick", max_rounds=1, discussion_seconds=DISCUSSION_SECONDS,
                story_words=25, play_again=False, game_seconds=(257, 10))
 FORMATS = {f.name: f for f in (FULL, QUICK)}
 
