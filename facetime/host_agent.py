@@ -60,19 +60,20 @@ AGENT_NAME = os.environ.get("AGENT_NAME") or "chert-imposter-host"
 STT_MODEL = os.environ.get("STT_MODEL") or "scribe_v2_realtime"
 TTS_MODEL = "cartesia/sonic-3"
 # The host's voice. Default: ElevenLabs v4 Turbo, the expressive model made for
-# live calls, which follows the directions in `facetime.delivery`, with Allison
-# (library voice xctasy8XvGp2cVO9HL9k; Lauren was DODLEQrClDo8wCz460ld). ELEVEN_VOICE_ID and ELEVEN_MODEL change
-# them (eleven_flash_v2_5 is flatter but about 20% shorter). HOST_VOICE=cartesia
+# live calls, which follows the directions in `facetime.delivery`, in the
+# voice of the mascot on the tile (`voice=` in facetime/mascots). ELEVEN_VOICE_ID gives
+# every mascot one voice instead (xctasy8XvGp2cVO9HL9k is Allison, the host until Jan 1),
+# and ELEVEN_MODEL changes the model (eleven_flash_v2_5 is flatter but about 20% shorter). HOST_VOICE=cartesia
 # switches to sonic-3. ELEVEN_API_KEY must be in .env for the default.
 ELEVEN_MODEL = os.environ.get("ELEVEN_MODEL") or "eleven_v4_turbo"
-ELEVEN_VOICE_ID = os.environ.get("ELEVEN_VOICE_ID") or "xctasy8XvGp2cVO9HL9k"
+ELEVEN_VOICE_ID = os.environ.get("ELEVEN_VOICE_ID")
 # 0.5: as lively as 0.0 in tests, with less room for an odd reading of a line (CHE-44).
 STABILITY, SIMILARITY = 0.5, 0.75
 # "full" is up to 3 rounds; "quick" is one (docs/RULES.md). Calls last up to 15
 # minutes since Dec 27, so the full game fits (CHE-32).
 GAME_FORMAT = os.environ.get("GAME_FORMAT") or "full"
 CALL_LIMIT = float(os.environ.get("CALL_LIMIT") or 900)
-# Who is on the tile: a game ("trivia") or a file in facetime/mascots ("egg").
+# Who is on the tile, and whose voice it is: a game ("trivia") or a file in facetime/mascots ("egg").
 MASCOT = os.environ.get("MASCOT") or "impostor"
 CLOSE_ROOM_SECONDS = 5.0  # LiveKit kills a job whose shutdown takes 10 s
 
@@ -293,8 +294,8 @@ async def close_room(ctx) -> None:
         log.warning("could not close the room; the host may still be on the call", exc_info=True)
 
 
-def host_tts():
-    """The host's text-to-speech: ElevenLabs by default, Cartesia with HOST_VOICE=cartesia."""
+def host_tts(who=mascots.MELLOW):
+    """Text-to-speech in `who`'s voice: ElevenLabs by default, Cartesia with HOST_VOICE=cartesia."""
     if os.environ.get("HOST_VOICE", "elevenlabs").lower() == "cartesia":
         return TTS_MODEL
     from livekit.plugins import elevenlabs
@@ -304,8 +305,26 @@ def host_tts():
     if takes_directions(ELEVEN_MODEL):
         options["voice_settings"] = elevenlabs.VoiceSettings(stability=STABILITY,
                                                              similarity_boost=SIMILARITY)
-    return elevenlabs.TTS(voice_id=ELEVEN_VOICE_ID, model=ELEVEN_MODEL,
+    return elevenlabs.TTS(voice_id=ELEVEN_VOICE_ID or who.voice, model=ELEVEN_MODEL,
                           apply_text_normalization="on", **options)
+
+
+def host_volume(who) -> float:
+    """The decibels to add to the voice `host_tts` gives `who`."""
+    cartesia = os.environ.get("HOST_VOICE", "elevenlabs").lower() == "cartesia"
+    return 0.0 if cartesia or ELEVEN_VOICE_ID else who.volume
+
+
+class Host(Agent):
+    """The scripted host. Its voice, but not its sound effects, is made `volume` decibels louder."""
+
+    def __init__(self, volume: float = 0.0):
+        super().__init__(instructions="Scripted game host. Never reply on your own.")
+        self._volume = volume
+
+    async def tts_node(self, text, model_settings):
+        async for frame in Agent.default.tts_node(self, text, model_settings):
+            yield sounds.louder(frame, self._volume)
 
 
 def line_direction():
@@ -324,13 +343,13 @@ async def entrypoint(ctx: JobContext) -> None:
 
 async def run_call(ctx: JobContext) -> None:
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
-    stt = host_stt()
-    voice_session = AgentSession(stt=stt, tts=host_tts())  # no LLM: scripted host
+    stt, who = host_stt(), mascots.pick(MASCOT)
+    voice_session = AgentSession(stt=stt, tts=host_tts(who))  # no LLM: scripted host
     ctx.add_shutdown_callback(observe(ctx.room, voice_session))
 
     caller = await wait_for_bridge(ctx.room)
     await voice_session.start(
-        agent=Agent(instructions="Scripted game host. Never reply on your own."),
+        agent=Host(host_volume(who)),
         room=ctx.room,
         # Player privacy: upload no call audio, transcript, traces or logs to
         # LiveKit Cloud (the SDK default uploads all four).
@@ -356,7 +375,7 @@ async def run_call(ctx: JobContext) -> None:
 
     # The host's FaceTime tile: a mascot that floats and talks with its voice. Decoration only, so
     # a failure is logged inside `visualizer.start` and the call goes on.
-    stage = await visualizer.start(ctx.room, voice_session, mascots.pick(MASCOT))
+    stage = await visualizer.start(ctx.room, voice_session, who)
     if stage is not None:
         ctx.add_shutdown_callback(stage.aclose)
 

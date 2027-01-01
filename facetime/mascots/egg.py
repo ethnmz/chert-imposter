@@ -24,4 +24,5 @@ MASCOT = Character(
            Patch(TASSEL, line(0.04, (0, -0.87), (0.4, -0.84), (0.6, -0.74), (0.62, -0.5))),
            Patch(TASSEL, oval(0.62, -0.46, 0.055, 0.09))),
     backdrop=Backdrop("#3a12a8", "#5527cf", "#8560ea", strewn(*_ask)),
+    voice="SDARFhQygpPvpLh7Ad1B", volume=5.0,  # Odd Todd
 )

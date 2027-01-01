@@ -338,3 +338,17 @@ async def test_the_tile_hushes_the_mascot_and_keeps_up_with_the_reveal():
     assert seen["drumroll"].shake and seen["drumroll"].icon == "waiting"
     assert seen[f"{game.result.impostor}!"].icon == seen["reveal"].icon == "exclamation"
     assert seen["crew_wins"].face == "happy" and seen["crew_wins"].hop
+
+
+def test_a_louder_voice_keeps_its_shape_and_never_wraps_round():
+    import numpy as np
+    from livekit import rtc
+
+    wave_ = np.array([0, 1000, -1000, 30000, -32768, 32767], dtype=np.int16)
+    frame = rtc.AudioFrame(data=wave_.tobytes(), sample_rate=24000, num_channels=1,
+                           samples_per_channel=len(wave_))
+    loud = np.array(sounds.louder(frame, 6.0).data)
+    assert abs(loud[1] - 1995) <= 2 and loud[2] == -loud[1] and loud[0] == 0
+    assert (np.sign(loud) == np.sign(wave_)).all() and loud[3] > 30000
+    assert abs(np.array(sounds.louder(frame, -6.0).data)[1] - 501) <= 2
+    assert sounds.louder(frame, 0.0) is frame

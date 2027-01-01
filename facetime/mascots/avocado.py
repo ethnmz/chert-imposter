@@ -23,4 +23,5 @@ MASCOT = Character(
            Patch(STONE, mirrored((0, 0.5), (0.07, 0.44), (0.17, 0.43), (0.23, 0.52), (0.17, 0.64),
                                  (0.06, 0.75), (0, 0.79)))),
     backdrop=Backdrop("#99400f", "#bb5519", "#dd8a52", _stripes),
+    voice="Whez8hBysHW6IVGRgjGA", volume=4.0,  # Killian
 )

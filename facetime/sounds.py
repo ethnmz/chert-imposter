@@ -15,6 +15,7 @@ import os
 import wave
 from pathlib import Path
 
+import numpy as np
 from livekit import rtc
 
 log = logging.getLogger(__name__)
@@ -38,6 +39,18 @@ EFFECTS = {
     "scores": "before the scores",
     "bye": "after the host's last line",
 }
+
+
+def louder(frame: rtc.AudioFrame, decibels: float) -> rtc.AudioFrame:
+    """`frame` with its volume changed. Peaks are rounded off instead of cut, so they don't crackle."""
+    if not decibels:
+        return frame
+    wave_ = np.frombuffer(frame.data, dtype=np.int16) / 32768 * 10 ** (decibels / 20)
+    size, knee = np.abs(wave_), 0.8
+    size = np.where(size > knee, knee + (1 - knee) * np.tanh((size - knee) / (1 - knee)), size)
+    return rtc.AudioFrame(data=(np.copysign(size, wave_) * 32767).astype(np.int16).tobytes(),
+                          sample_rate=frame.sample_rate, num_channels=frame.num_channels,
+                          samples_per_channel=frame.samples_per_channel)
 
 
 def folder() -> Path:

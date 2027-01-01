@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from facetime.look import BLUSH, CENTRE, EDGE, IDLE, RAYS
 
 REACH = 1.17
+JESSICA = "cgSgspJ2msm6clMCkdW9"  # Mellow's voice, and anyone's without their own
 
 Points = tuple[tuple[float, float], ...]
 
@@ -53,6 +54,8 @@ class Character:
     front: tuple[Patch, ...] = ()  # sits on top of her (hat, leaves)
     sway: float = 0.0  # how far what is behind her rocks, in degrees
     backdrop: Backdrop = SKY
+    voice: str = JESSICA  # the ElevenLabs voice she speaks with
+    volume: float = 0.0  # decibels added to it, so that all of them are equally loud
 
 
 def oval(x: float, y: float, wide: float, tall: float | None = None, turn: float = 0.0) -> Points:
