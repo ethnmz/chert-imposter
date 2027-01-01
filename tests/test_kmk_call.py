@@ -13,7 +13,7 @@ from app.session import GameSession
 from facetime import host_agent, kmk, mascots, visualizer
 from facetime.voice import VoiceCall
 from game import Game, script as shared
-from game.kmk import ACTIONS, ROUNDS, KissMarryKill, Phase, Trio, script
+from game.kmk import ACTIONS, ROUNDS, KissMarryKill, Phase, Trio, celebs, script
 from imessage import kmk as texts
 from imessage.client import ChertError, Inbound
 from imessage.play import ACK, poll_once
@@ -35,7 +35,7 @@ class Table:
     def __init__(self, names=("Ana", "Ben", "Cy"), answers=None, spoken=None, game=None):
         self.session = GameSession(game or KissMarryKill())
         self.names, self.answers = names, answers or {}
-        self.spoken = {"explanation": "It had to be done.", "again": "we're done", **(spoken or {})}
+        self.spoken = {"again": "we're done", **(spoken or {})}
         self.said, self.effects, self.asked, self.now = [], [], [], 0.0
         self.messenger = AsyncMock()
         self.call = SimpleNamespace(say=self.say, effect=self.effect, receive=self.receive)
@@ -47,7 +47,7 @@ class Table:
     async def say(self, line):
         self.said.append(line)
         self.now += len(line.split()) / 2.6
-        if line.endswith("Go!") and self.messenger.send_card.side_effect is None:
+        if line in (script.how_to_answer(1), script.how_to_answer(2)) and self.messenger.send_card.side_effect is None:
             sent = self.messenger.send_card.await_count  # drawn on a thread, in real time
             for _ in range(300):
                 if self.messenger.send_card.await_count >= sent + len(self.game.pending):
@@ -98,10 +98,11 @@ async def test_a_call_from_hello_to_goodbye():
     result = await t.run()
     assert t.game.phase is Phase.ENDED and len(result.rounds) == ROUNDS
     assert t.said[0] == script.greeting() and script.RULES in t.said
-    for trio in DECK:
-        assert script.options(trio) in t.said
-    assert "Ana and Ben would kiss Shrek, marry Batman and kill Dracula." in t.said
-    assert sum(kind == "explanation" for _, kind in t.asked) == 2 * ROUNDS
+    assert "one at a time" not in " ".join(t.said)  # talking over each other is the game
+    shown = [script.reveal(trio, index) for trio in DECK for index in range(3)]
+    assert [line for line in t.said if line in shown] == shown
+    assert t.said.count(script.everyone_in()) == ROUNDS
+    assert [kind for _, kind in t.asked] == ["again"]  # nobody is put on the spot
     order = [t.said.index(line) for line in (
         script.result_start(result), "Ana and Ben!", script.result_rest(result),
         script.goodbye())]
@@ -111,61 +112,77 @@ async def test_a_call_from_hello_to_goodbye():
     assert t.messenger.send_card.await_count == 3 * ROUNDS + 3  # the options, then the recap
 
 
-async def test_nobody_s_picks_are_said_before_everyone_is_in():
-    t = Table(names=("Ana", "Ben"), answers={
-        "Ben": lambda t: "2 1 3" if t.said[-1].startswith("Still waiting on Ben.") else None})
-    await t.run()
-    first = next(i for i, line in enumerate(t.said) if "would kiss" in line)
-    assert any(line.startswith("Still waiting on Ben.") for line in t.said[:first])
-    assert "I didn't get your text" not in " ".join(t.said)
-
-
-async def test_someone_who_never_texts_is_asked_out_loud():
-    t = Table(answers={"Cy": None}, spoken={"picks": "kiss number two, marry one, kill three"})
+async def test_the_host_never_says_what_anyone_picked_before_the_ending():
+    t = Table(answers={"Cy": "3 1 2"})
     result = await t.run()
-    assert ("Cy", "picks") in t.asked and ("Ana", "picks") not in t.asked
-    assert script.ask_picks("Cy", late=True) in t.said
-    assert all(done["picks"]["Cy"]["kiss"] == done["options"][1] for done in result.rounds)
+    before = t.said[t.said.index(script.RULES) + 1:t.said.index(script.result_start(result))]
+    assert not any(name in line for line in before for name in t.names)
 
 
-async def test_a_half_answer_is_finished_with_one_more_question():
-    replies = iter(["I'd kiss Batman", "Shrek"])
-    t = Table(names=("Ana", "Ben"), answers={"Ben": None},
-              spoken={"picks": lambda _: next(replies)})
+async def test_the_host_stays_quiet_while_the_group_talks():
+    """Everyone takes a minute over it, and nobody is rushed."""
+    began = {}
+
+    def slowly(t):
+        began.setdefault(t.game.round, t.now)
+        return "1 2 3" if t.now > began[t.game.round] + 60 else None
+    t = Table(answers=dict.fromkeys(PHONES, slowly))
+    result = await t.run()
+    assert all(len(done["picks"]) == 3 for done in result.rounds)
+    assert not any(line.startswith(("No rush", "Last call")) for line in t.said)
+
+
+@pytest.mark.parametrize("names, after", [(("Ana", "Ben"), 30), (("Ana", "Ben", "Cy"), 90)])
+async def test_one_reminder_then_a_last_call_then_on_without_them(names, after):
+    """`after`: sooner if everyone is waiting for one person."""
+    t = Table(names=names, answers=dict.fromkeys(names[1:]))
+    times = {}
+    say = t.say
+
+    async def timed(line):
+        times.setdefault(line, t.now)
+        await say(line)
+    t.call.say = timed
+    missing = list(names[1:])
+    result = await t.run(deal=lambda _: [ONE], call_limit=None)
+    asked = times[script.how_to_answer(1)]
+    assert after <= times[script.still_waiting(missing)] - asked < after + 15
+    assert times[script.last_call(missing)] - asked > kmk.LONGEST_TALK - 30
+    assert t.said.count(script.still_waiting(missing)) == 1
+    assert t.said.count(script.last_call(missing)) == 1
+    assert script.no_picks(missing) in t.said and list(result.rounds[0]["picks"]) == ["Ana"]
+
+
+async def test_picks_that_come_after_the_last_call_still_count():
+    t = Table(names=("Ana", "Ben"), answers={
+        "Ben": lambda t: "2 1 3" if t.said[-1].startswith("Last call") else None})
     result = await t.run(deal=lambda _: [ONE])
     assert result.rounds[0]["picks"]["Ben"] == picks(ONE, "213")
-    assert "Got it, kiss Batman. Ben, who do you marry?" in t.said
+    assert script.everyone_in() in t.said
 
 
-async def test_silence_skips_a_player_and_the_round_goes_on():
-    t = Table(answers={"Cy": None}, spoken={"picks": None})
-    result = await t.run()
-    assert t.said.count(script.no_picks(["Cy"])) == ROUNDS
-    assert all(set(done["picks"]) == {"Ana", "Ben"} for done in result.rounds)
+async def test_a_half_answer_in_a_rehearsal_is_finished_with_one_more_question():
+    game, call = table("Ana", "Ben"), AsyncMock()
+    session = GameSession(game)
+    call.receive.side_effect = ["I'd kiss Batman", "Shrek"]
+    await kmk.ask_aloud(game, call, "Ben", session.run)
+    assert game.picks["Ben"] == picks(ONE, "213")
+    assert call.say.await_args.args[0] == "Got it, kiss Batman. Ben, who do you marry?"
+
+
+async def test_silence_in_a_rehearsal_skips_the_player():
+    game, call = table("Ana", "Ben"), AsyncMock()
+    call.receive.return_value = None
+    await kmk.ask_aloud(game, call, "Ben", GameSession(game).run)
+    assert game.pending == ["Ana", "Ben"] and call.say.await_count == 1
 
 
 async def test_a_group_that_never_answers_still_gets_a_goodbye_and_no_recap():
-    t = Table(answers=dict.fromkeys(PHONES), spoken={"picks": None})
+    t = Table(answers=dict.fromkeys(PHONES))
     result = await t.run()
     assert t.said.count(script.nobody_picked()) == ROUNDS and not result.pairs
     assert script.nothing_to_tell() in t.said and "recap" not in t.said[-1]
     assert t.messenger.send_card.await_count == 3 * ROUNDS
-
-
-async def test_a_text_that_lands_while_someone_is_being_asked_ends_the_wait():
-    session = GameSession(table("Ana", "Ben"))
-    session.phones = dict(PHONES)
-    session.game.record_picks("Ana", picks(ONE))
-    call = AsyncMock()
-
-    async def never(*_):
-        await texts.handle_text(session, "0002", "3 2 1")
-        await asyncio.Event().wait()
-    call.receive.side_effect = never
-    await asyncio.wait_for(kmk.ask_aloud(
-        session.game, call, "Ben", session.run, late=True, poll=0), 1)
-    assert session.game.history[0]["picks"]["Ben"] == picks(ONE, "321")
-    assert call.say.await_count == 1
 
 
 async def test_play_again_deals_new_names_without_the_rules():
@@ -189,16 +206,9 @@ async def test_too_few_players_at_the_start():
 
 
 async def test_a_duo_that_loses_one_wraps_up():
-    async def leave(t):
-        await texts.handle_text(t.session, "0002", "LEAVE GAME")
-    t = Table(names=("Ana", "Ben"))
-    usual = t.receive
-
-    async def receive(player, kind, source):
-        if kind == "explanation":
-            await leave(t)
-        return await usual(player, kind, source)
-    t.call.receive = receive
+    def leave(t):
+        return "LEAVE GAME" if t.game.round == 2 else "1 2 3"
+    t = Table(names=("Ana", "Ben"), answers={"Ben": leave})
     result = await t.run()
     assert result.stopped and script.stopped() in t.said
     assert "3 out of 3!" in t.said and len(result.rounds) == 1
@@ -219,37 +229,40 @@ async def test_a_rehearsal_needs_no_texts():
 
 async def test_a_game_gets_only_the_rounds_that_fit():
     assert kmk.rounds_that_fit(None, 4) == ROUNDS
-    assert kmk.rounds_that_fit(800, 4) == ROUNDS  # a first game, after a slow check-in
-    assert [kmk.rounds_that_fit(left, 4) for left in (500, 300, 100, 0)] == [2, 1, 0, 0]
+    assert kmk.rounds_that_fit(700) == ROUNDS  # a first game, after a slow check-in
+    assert [kmk.rounds_that_fit(left) for left in (300, 200, 100, 0)] == [2, 1, 0, 0]
+    assert kmk.rounds_that_fit(300, asked=4) == 1
+
+
+async def test_talking_gets_all_the_time_the_call_has():
+    assert kmk.talk_seconds(None, 3) == kmk.LONGEST_TALK
+    assert 180 < kmk.talk_seconds(800, 3) < kmk.talk_seconds(800, 2) == kmk.LONGEST_TALK
+    assert kmk.talk_seconds(100, 3) == kmk.SHORTEST_TALK
 
 
 @pytest.mark.parametrize("names", [("Ana", "Ben"), ("Ana", "Ben", "Cy")])
 async def test_even_the_slowest_games_end_before_chert_ends_the_call(names):
-    """Nobody ever texts, everyone half answers out loud, and they always want another."""
-    def half(_):
-        return "2" if t.said[-1].startswith("Got it") else "kiss 1"
-    t = Table(names=names, answers=dict.fromkeys(PHONES), spoken={"picks": half,
-              "again": "play again", "explanation": "x"})
+    """Somebody never texts, and they always want another."""
+    t = Table(names=names, answers={names[-1]: None}, spoken={"again": "play again"})
     await t.run()
     assert t.now < 900 and t.game.phase is Phase.ENDED
-    assert t.said[-1] == shared.call_back(True)
+    assert t.said[-1].startswith(("That's a wrap", shared.call_back(False)[:12]))
 
 
 # ---- a restarted host -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("saved", ["picks", "roasts", "result"])
+@pytest.mark.parametrize("saved", ["picks", "picked", "result"])
 async def test_a_restarted_host_goes_on_where_it_was(saved, tmp_path):
     session = GameSession(table("Ana", "Ben"), store=tmp_path / "game.json")
     session.phones = {name: PHONES[name] for name in ("Ana", "Ben")}
     if saved != "picks":
         play_round(session.game, "123", "213")
-        session.game.record_defense("Ana", "Why?", "Because.")
     if saved == "result":
         for _ in range(2):
-            session.game.end_roasts()
+            session.game.next_round()
             play_round(session.game, "123", "123")
-        session.game.end_roasts()
+        session.game.next_round()
     await session.run(lambda g: None)
     t = Table()
     t.session = GameSession.load(tmp_path / "game.json")
@@ -257,8 +270,8 @@ async def test_a_restarted_host_goes_on_where_it_was(saved, tmp_path):
     result = await t.run()
     assert len(result.rounds) == ROUNDS and script.greeting() not in t.said
     assert t.said[0] == (script.back_for_result() if saved == "result" else script.back_mid_round())
-    asked = [player for player, kind in t.asked if kind == "explanation"]
-    assert len(asked) == {"picks": 6, "roasts": 5, "result": 0}[saved]
+    shown = t.said.count(script.everyone_in())
+    assert shown == {"picks": 3, "picked": 2, "result": 0}[saved]
 
 
 # ---- texts ---------------------------------------------------------------------------------
@@ -320,7 +333,7 @@ async def test_the_shared_poller_signs_people_up_then_reads_their_picks(tmp_path
     assert session.game.players == ["Ana", "Ben"]
     await session.run(lambda g: g.start_game([ONE]))
     await arrive(("0001", "1 2 3"), ("0002", "2 1 3"))
-    assert session.game.phase is Phase.ROASTS and messenger.react.await_count == 2
+    assert session.game.phase is Phase.PICKED and messenger.react.await_count == 2
 
 
 async def test_the_options_go_to_whoever_still_has_to_pick(session):
@@ -338,10 +351,11 @@ async def test_a_failed_card_or_recap_never_stops_the_game():
     assert (await t.run()).pairs
 
 
-LONG = Trio("Campus", ("The friend with a van", "The library sleeper", "The deadline denier"))
+REAL = Trio(("Timothée Chalamet", "Giannis", "Anya Taylor-Joy"))
+LONG = Trio(("Bartholomew Montgomery-Smythe", "Al", "Christopher Alexander Worthington"))
 
 
-@pytest.mark.parametrize("trio", [ONE, TWO, LONG])
+@pytest.mark.parametrize("trio", [ONE, TWO, REAL, LONG])
 async def test_the_options_card_draws_and_its_text_says_the_same(trio):
     assert Image.open(io.BytesIO(texts.options_card(trio))).width == 900
     text = texts.options_text(trio)
@@ -359,7 +373,11 @@ async def test_the_recap_and_the_last_card_draw_for_every_ending(result):
     assert Image.open(io.BytesIO(texts.recap_card(result))).width == 900
     text = texts.recap_text(result)
     assert script.caption(result) in text and script.subtitle(result) in text
-    assert all(value in text for value in result.favorites.values())
+    assert script.least_alike(result) in text
+    for done in result.rounds:  # everything anyone picked
+        for option in done["options"]:
+            line = next(line for line in text.splitlines() if line.startswith(f"{option}: "))
+            assert all(names in line for _, names in script.who_picked(done, option))
     image = kmk.card_image(result, visualizer.CORNER_ROOM)
     assert image.size == (visualizer.WIDTH, visualizer.HEIGHT)
 
@@ -380,20 +398,17 @@ async def test_the_tile_follows_a_whole_call():
     t.call = director.watch(t.call)
     result = await t.run()
     seen = {args[0]: scene for args, scene in scenes if len(args) == 1}
-    options = seen[script.options(ONE)]
-    assert options.clues == (("1", "Shrek"), ("2", "Batman"), ("3", "Dracula"))
-    told = seen["Ana and Ben would kiss Shrek, marry Batman and kill Dracula."]
-    assert told.title == "Ana & Ben" and told.clues[0] == ("Kiss", "Shrek")
+    for index, name in enumerate(ONE.options):
+        assert seen[script.reveal(ONE, index)].photos == ((index + 1, name),)
+    assert seen[script.how_to_answer(1)].photos == ((1, "Shrek"), (2, "Batman"), (3, "Dracula"))
+    assert seen[script.everyone_in()].icon == "tick"
     assert seen[script.greeting()].icon == "phone"
     assert seen["drumroll"].hold and seen[script.result_answer(result)].icon == "exclamation"
     assert seen[script.result_rest(result)].hop
-    turns = [scene for args, scene in scenes if args[1:2] == ("explanation",)]
-    assert turns and all(scene.label == "Defend it" and scene.name for scene in turns)
-    # No scene names what someone picked before it is read out.
     painter = visualizer.Painter()
     for _, scene in scenes:
         card = ((scene.name, scene.label) if scene.name else
-                (scene.clues, scene.title) if scene.clues else None)
+                (scene.photos, scene.title) if scene.photos else None)
         painter.picture(visualizer.Mascot(480, 270), scene=scene, card=card, tuck=1.0)
 
 
@@ -403,7 +418,15 @@ async def test_while_picking_the_tile_counts_and_never_tells_who_or_what():
     before = director.scene()
     game.record_picks("Ana", picks(ONE, "321"))
     after = director.scene()
-    assert after.title == "1 of 3 picked" and after.clues == before.clues and not after.name
+    assert after.title == "1 of 3 in" and after.photos == before.photos and not after.name
+
+
+@pytest.mark.parametrize("trio", [REAL, LONG])
+@pytest.mark.parametrize("title", ["", "Kiss, marry, kill?", "Maximiliano Alejandr"])
+async def test_the_photo_board_draws(trio, title):
+    three = tuple(enumerate(trio.options, 1))
+    for photos in (three, three[:1]):
+        assert visualizer.photo_board(photos, title).size == (540, 540)
 
 
 async def test_the_last_card_is_shown_without_an_impostor(monkeypatch):
@@ -444,24 +467,22 @@ async def test_a_saved_game_of_the_other_kind_is_not_resumed(tmp_path):
     assert host_agent.open_session(store, kind=kind).game.players == []
 
 
-async def test_the_helpers_work_without_claude_or_texts(tmp_path, monkeypatch):
-    monkeypatch.setenv("KMK_HISTORY", str(tmp_path / "prompts.json"))
-    monkeypatch.setenv("KMK_PACK", "wildcard")
-    game = table("Ana", "Ben")
-    kit = host_agent.kiss_marry_kill(GameSession(game), None, None, random.Random(1))
-    assert {trio.pack for trio in kit["deal"](3)} == {"Wildcard"}
-    assert (tmp_path / "prompts.json").exists()
+async def test_the_helpers_work_without_texts(tmp_path, monkeypatch):
+    monkeypatch.setenv("KMK_HISTORY", str(tmp_path / "celebs.json"))
+    monkeypatch.setenv("KMK_FIELD", "music")
+    kit = host_agent.kiss_marry_kill(GameSession(table("Ana", "Ben")), None, random.Random(1))
+    names = [name for trio in kit["deal"](3) for name in trio.options]
+    assert {p.field for p in celebs.everyone().values() if p.name in names} == {"Musicians"}
+    assert (tmp_path / "celebs.json").exists()
     assert kit["options"] is None and kit["recap"] is None and kit["by_text"] is False
-    play_round(game, "123", "321")
-    assert len(await kit["roasts"](game)) == 2
 
 
 async def test_the_worker_runs_kiss_marry_kill(monkeypatch, tmp_path):
     from tests.test_host_agent import FakeAgentSession, FakeJob
 
-    for name in ("PLAYERS_FILE", "GAME_STORE", "ANTHROPIC_API_KEY", "KMK_PACK"):
+    for name in ("PLAYERS_FILE", "GAME_STORE", "ANTHROPIC_API_KEY", "KMK_FIELD"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("KMK_HISTORY", str(tmp_path / "prompts.json"))
+    monkeypatch.setenv("KMK_HISTORY", str(tmp_path / "celebs.json"))
     monkeypatch.setattr(host_agent, "GAME", "kmk")
     monkeypatch.setattr(host_agent, "MASCOT", None)
     monkeypatch.setattr(host_agent, "host_stt", lambda: None)
@@ -483,7 +504,7 @@ async def test_the_worker_runs_kiss_marry_kill(monkeypatch, tmp_path):
 
     async def receive(self, player, kind, source):
         return {"count": "two", "name": next(names) if kind == "name" else "",
-                "confirmation": "yes", "picks": "1 2 3", "explanation": "Love.",
+                "confirmation": "yes", "picks": "1 2 3",
                 "again": "no"}[kind]
     monkeypatch.setattr("facetime.turns.TurnCall.receive", receive)
     job = FakeJob([])
@@ -492,5 +513,6 @@ async def test_the_worker_runs_kiss_marry_kill(monkeypatch, tmp_path):
     assert "9 out of 9!" in said and job.events[-1] == "shutdown"
 
 
-async def test_the_game_is_in_the_package_that_gets_installed():
-    assert '"game.kmk"' in (Path(__file__).parent.parent / "pyproject.toml").read_text()
+async def test_the_game_and_its_photos_are_in_the_package_that_gets_installed():
+    text = (Path(__file__).parent.parent / "pyproject.toml").read_text()
+    assert '"game.kmk", ' in text and '"game.kmk" = ["people/*", "people/photos/*"]' in text

@@ -26,8 +26,8 @@ lets a call last: the host offers another game only if it still fits (CHE-32).
 See docs/RULES.md.
 
 GAME picks the game: `impostor` (default) or `kmk` for Kiss, Marry, Kill
-(docs/KISS_MARRY_KILL.md). KMK_PACK keeps that one to a single prompt pack, and
-KMK_HISTORY (default played_prompts.json) remembers the prompts already played.
+(docs/KISS_MARRY_KILL.md). KMK_FIELD keeps that one to one kind of celebrity ("athletes"),
+and KMK_HISTORY (default played_celebs.json) remembers who was up on earlier calls.
 
 PAIR_HISTORY (default played_pairs.json) remembers the word pairs already
 played, so the next call gets a fresh one (CHE-31).
@@ -184,23 +184,16 @@ def claude_helpers(client, rng, played=None):
     return pick_pair, questions, story
 
 
-def kiss_marry_kill(session, messenger, client, rng):
-    """What `facetime.kmk.host_session` needs: prompts, questions and the cards by text."""
-    from game.kmk import KissMarryKill, script
-    from game.kmk.packs import Deck, find_pack
+def kiss_marry_kill(session, messenger, rng):
+    """What `facetime.kmk.host_session` needs: who is up, and the cards by text."""
+    from game.kmk.celebs import Deck, find_field
     from imessage import kmk
 
-    wanted = os.environ.get("KMK_PACK")
-    pack = find_pack(wanted)
-    if wanted and pack is None:
-        log.warning("unknown KMK_PACK %r; using all the packs", wanted)
-    deck = Deck(rng, Path(os.environ.get("KMK_HISTORY") or "played_prompts.json"), pack)
-    # Players wait for the questions, so no retry: one timeout, then the ready-made line.
-    live = client.with_options(max_retries=0) if client is not None else None
-
-    async def roasts(game):
-        snapshot = KissMarryKill.from_dict(game.to_dict())  # texts may change the live game
-        return await asyncio.to_thread(script.roasts, snapshot, live)
+    wanted = os.environ.get("KMK_FIELD")
+    field = find_field(wanted)
+    if wanted and field is None:
+        log.warning("unknown KMK_FIELD %r; using everyone", wanted)
+    deck = Deck(rng, Path(os.environ.get("KMK_HISTORY") or "played_celebs.json"), field)
 
     async def options():
         await kmk.send_options(session, messenger)
@@ -209,7 +202,7 @@ def kiss_marry_kill(session, messenger, client, rng):
         log.info("recap sent: %s", await kmk.send_recap(session, messenger))
 
     texting = messenger is not None
-    return {"deal": deck.deal, "roasts": roasts, "options": options if texting else None,
+    return {"deal": deck.deal, "options": options if texting else None,
             "recap": recap if texting else None, "by_text": texting}
 
 
@@ -488,7 +481,7 @@ async def run_call(ctx: JobContext) -> None:
 
         playing = kmk.host_session(
             game, call, act=act, room=ctx.room, checkin=roster is not None, veterans=veterans,
-            call_limit=CALL_LIMIT, **kiss_marry_kill(session, messenger, claude(), random.Random()))
+            call_limit=CALL_LIMIT, **kiss_marry_kill(session, messenger, random.Random()))
 
     try:
         result = await until_closed(voice_session, playing, room=ctx.room)

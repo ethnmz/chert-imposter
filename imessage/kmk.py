@@ -17,6 +17,7 @@ from app.session import GameSession, Messenger
 from facetime import mascots
 from game import GameError
 from game.kmk import ACTIONS, KIND, KissMarryKill, Phase, Result, Trio, script
+from game.kmk.celebs import photo
 from game.kmk.picks import read_picks
 from imessage import cards, play
 from imessage.client import ChertError
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 TITLE = "Kiss, marry, kill?"
 HINT = "Reply in that order, like 2 1 3"
+NICE = {"Kiss": "💋", "Marry": "💍", "Kill": "🔪"}
 TOO_LATE = "⏱ Too late for that one.\nThe next one's coming up."
 
 
@@ -39,8 +41,8 @@ def options_text(trio: Trio) -> str:
 
 
 def options_card(trio: Trio) -> bytes:
-    return cards.choice_card(TITLE, list(enumerate(trio.options, 1)), foot=HINT, face="smug",
-                             who=mascots.pick(KIND))
+    return cards.photo_card(TITLE, [(n, o, photo(o)) for n, o in enumerate(trio.options, 1)],
+                            foot=HINT, face="smug", who=mascots.pick(KIND))
 
 
 def unclear_text(trio: Trio) -> str:
@@ -52,32 +54,25 @@ def unclear_text(trio: Trio) -> str:
                       f"Kill {trio.options[2]}"))
 
 
-def _facts(result: Result) -> list[tuple[str, str]]:
-    return [(f"Most {word}", result.favorites[action])
-            for action, word in (("marry", "married"), ("kill", "killed"))
-            if action in result.favorites]
-
-
-def _table(result: Result) -> dict[str, int]:
-    """Every pair and how often they agreed. With two players it's the headline already."""
-    if len(result.pairs) == 1:
-        return {}
-    return {" & ".join(pair["players"]): pair["matches"] for pair in result.pairs}
-
-
 def recap_text(result: Result) -> str:
     lines = [f"🎉 {script.caption(result)}", script.subtitle(result)]
-    if facts := _facts(result):
-        lines += ["", *(f"{label}: {value}" for label, value in facts)]
-    if table := _table(result):
-        lines += ["", "Same picks", *(f"{name}  {n}" for _, name, n in cards.ranked(table))]
+    if least := script.least_alike(result):
+        lines.append(least)
+    for done in result.rounds:
+        if done["picks"]:
+            lines.append("")
+            lines += [f"{option}: " + "  ".join(f"{NICE[action]} {names}" for action, names
+                                                in script.who_picked(done, option))
+                      for option in done["options"]]
     return "\n".join(lines)
 
 
 def recap_card(result: Result) -> bytes:
-    return cards.result_card(
-        script.caption(result), script.subtitle(result), facts=_facts(result),
-        scores=_table(result), scores_label="Same picks",
+    """Who thinks alike, and under every face what each player did with them."""
+    return cards.photo_result_card(
+        script.caption(result), script.subtitle(result), script.least_alike(result),
+        [[(option, photo(option), script.who_picked(done, option)) for option in done["options"]]
+         for done in result.rounds if done["picks"]],
         face="laughing" if result.best else "unimpressed", party=bool(result.best),
         who=mascots.pick(KIND))
 
@@ -136,7 +131,7 @@ async def handle_text(session: GameSession, sender_last4: str, text: str) -> str
                 return None if player in game.picks else unclear_text(game.trio)
             game.record_picks(player, picks)
             return ACK
-        if game.phase is Phase.ROASTS and player not in game.picks \
+        if game.phase is Phase.PICKED and player not in game.picks \
                 and len(read_picks(text, game.trio.options)) == len(ACTIONS):
             return TOO_LATE
         return None

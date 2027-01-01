@@ -137,14 +137,14 @@ def spoken_list(names):
 
 
 async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5, *,
-                   low=None, high=None, greeting=None):
+                   low=None, high=None, greeting=None, note=ONE_AT_A_TIME):
     """Players join by text (`imessage.play.check_in` adds them).
 
     The host can't know how many are coming: a saved player may be absent and a
     new one may still be typing. So it starts once enough have joined and nobody
     new has for CHECKIN_QUIET seconds, and never waits past CHECKIN_SECONDS.
     True once at least `low` have joined (default: MIN_PLAYERS), up to `high`.
-    `greeting` is another game's first line.
+    `greeting` is another game's first line, and `note` what follows the names, if anything.
     """
     from game import MAX_PLAYERS, MIN_PLAYERS
 
@@ -175,7 +175,7 @@ async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5, *,
     if len(game.players) < low:
         await call.say(script.too_few_checked_in(len(game.players), low))
         return False
-    await call.say(script.checked_in(list(game.players)) + " " + ONE_AT_A_TIME)
+    await call.say(f"{script.checked_in(list(game.players))} {note}".strip())
     return True
 
 

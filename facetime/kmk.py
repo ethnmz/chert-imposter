@@ -16,7 +16,7 @@ from facetime.answers import play_again
 from facetime.camera import lines_image, show_winner
 from facetime.host import (CALL_MARGIN, ONE_AT_A_TIME, all_known, ask, check_in, direct, effect,
                            names_by_voice, read_back)
-from facetime.look import ACCENT, SCORE, SOFT
+from facetime.look import ACCENT, SOFT
 from facetime.scenes import Director
 from facetime.visualizer import Scene
 from game import script as shared
@@ -25,23 +25,36 @@ from game.kmk.picks import read_picks
 
 log = logging.getLogger(__name__)
 
-PICK_SECONDS = 30  # how long players have to text their picks, from "Go!"
-PICK_REMINDER = 15  # one spoken reminder if someone is still missing by then
-ANSWER_SECONDS = 15  # how long someone has to say theirs out loud
+# The group talks for as long as it likes. These only keep one person who has wandered off
+# from holding up the rest, and the last round from running into the end of the call.
+LONGEST_TALK, SHORTEST_TALK = 240, 60  # seconds: see `talk_seconds`
+REMINDER = 90  # the first time the host speaks up...
+REMINDER_FOR_ONE = 30  # ...or this long after only one is left
+LAST_CALL = 20  # the host's last word, this long before moving on
+ANSWER_SECONDS = 15  # in a rehearsal: how long someone has to say theirs out loud
 
-# The longest a round can take, for knowing how many still fit in the call: the host's own
-# lines, the full wait and two long defenses, then for each player their picks read out
-# and, if they never texted, asking them out loud.
-ROUND_SECONDS, ROUND_SECONDS_EACH = 105, 26
+ROUND_SECONDS = 30  # the host's own lines in a round
+ASK_SECONDS = 26  # a rehearsal: asking one player, twice if need be
 ENDING_SECONDS = 45
 
 
-def rounds_that_fit(left: float | None, players: int) -> int:
-    """How many rounds fit in the `left` seconds of the call, in the worst case."""
+def rounds_that_fit(left: float | None, asked: int = 0) -> int:
+    """How many rounds fit in the `left` seconds of the call, if the group has to hurry.
+    `asked`: how many players are asked out loud, in a rehearsal."""
     if left is None:
         return ROUNDS
     spare = left - ENDING_SECONDS - CALL_MARGIN
-    return max(0, min(ROUNDS, int(spare // (ROUND_SECONDS + ROUND_SECONDS_EACH * players))))
+    return max(0, min(ROUNDS, int(spare // (ROUND_SECONDS + max(SHORTEST_TALK,
+                                                                ASK_SECONDS * asked)))))
+
+
+def talk_seconds(left: float | None, rounds: int) -> float:
+    """The longest this round may wait for picks, with `rounds` still to play, this one
+    included. Time a quick round doesn't use goes to the next ones."""
+    if left is None:
+        return LONGEST_TALK
+    share = (left - ENDING_SECONDS - CALL_MARGIN) / max(1, rounds) - ROUND_SECONDS
+    return max(SHORTEST_TALK, min(LONGEST_TALK, share))
 
 
 # ---- the start ------------------------------------------------------------------
@@ -52,7 +65,7 @@ async def welcome(game: KissMarryKill, call, act, *, checkin=False, by_text=Fals
     """Greet, find out who is playing, and say the rules in one line."""
     if checkin and not game.players:
         if not await check_in(game, call, sleep, low=MIN_PLAYERS, high=MAX_PLAYERS,
-                              greeting=script.greeting()):
+                              greeting=script.greeting(), note=""):  # they all talk at once
             return False
     elif game.players:
         if not await read_back(call, script.welcome_back(game.players)):
@@ -71,71 +84,61 @@ async def welcome(game: KissMarryKill, call, act, *, checkin=False, by_text=Fals
 # ---- a round ----------------------------------------------------------------------
 
 
-async def text_picks(game: KissMarryKill, call, sleep=asyncio.sleep, poll=0.5) -> None:
-    """Everyone texts their picks at once (`imessage.kmk.handle_text` records them).
+async def talk(game: KissMarryKill, call, sleep=asyncio.sleep, seconds: float = LONGEST_TALK,
+               poll=0.5) -> None:
+    """The group talks, and texts its picks (`imessage.kmk.handle_text` records them).
 
-    Returns when the last are in or after PICK_SECONDS, with a pop for each player
-    and one spoken reminder."""
-    waited, reminded, heard = 0.0, False, 0
-    while game.phase is Phase.PICKS and waited < PICK_SECONDS:
+    The host keeps quiet: a pop for each player who is in, one reminder, and a last call.
+    Returns when everyone is in, or after `seconds`."""
+    waited, heard, reminded, alone = 0.0, 0, False, None
+    while game.phase is Phase.PICKS and waited < seconds:
         if len(game.picks) > heard:
             heard += 1
             await effect(call, "clue_in")
-        if not reminded and waited >= PICK_REMINDER:
+        missing = game.pending
+        if len(missing) == 1 and alone is None:
+            alone = waited
+        if missing and waited >= seconds - LAST_CALL:
+            await call.say(script.last_call(missing))
+            seconds, reminded = min(seconds, waited + LAST_CALL), True
+            while game.phase is Phase.PICKS and waited < seconds:
+                await sleep(poll)
+                waited += poll
+            return
+        if missing and not reminded and (waited >= REMINDER or alone is not None
+                                         and waited >= alone + REMINDER_FOR_ONE):
             reminded = True
-            if missing := game.pending:  # not settled during the pop
-                await call.say(script.waiting_for_picks(missing))
+            await call.say(script.still_waiting(missing))
         await sleep(poll)
         waited += poll
 
 
-async def ask_aloud(game: KissMarryKill, call, player: str, act, *, late: bool,
-                    poll=0.5) -> None:
-    """Ask one player for their picks out loud: everyone in a rehearsal, and on a real call
-    whoever never texted. If only part of it was clear, ask once more for the rest.
-
-    Their text still counts, and ends the wait."""
-    number = game.round
-
-    def waiting() -> bool:
-        return game.phase is Phase.PICKS and game.round == number and player in game.pending
-
-    async def answer() -> str | None:
-        listening = asyncio.ensure_future(call.receive(player, "picks", "voice"))
-
-        async def settled():
-            while waiting():
-                await asyncio.sleep(poll)
-        texted = asyncio.ensure_future(settled())
-        try:
-            await asyncio.wait([listening, texted], timeout=ANSWER_SECONDS,
-                               return_when=asyncio.FIRST_COMPLETED)
-            return listening.result() if listening.done() else None
-        finally:
-            listening.cancel()
-            texted.cancel()
-            await asyncio.gather(listening, texted, return_exceptions=True)
-
+async def ask_aloud(game: KissMarryKill, call, player: str, act) -> None:
+    """A rehearsal, where nobody can text: ask one player out loud. If only part of it was
+    clear, ask once more for the rest."""
     trio, picks = game.trio, {}
-    prompt = script.ask_picks(player, late)
+    prompt = script.ask_picks(player)
     for _ in range(2):
-        if not waiting():
-            return
         await call.say(prompt)
-        heard = await answer()
+        try:
+            heard = await asyncio.wait_for(call.receive(player, "picks", "voice"), ANSWER_SECONDS)
+        except asyncio.TimeoutError:
+            return
         if not heard:
             return
         picks = read_picks(heard, trio.options, picks)
         if len(picks) == len(ACTIONS):
-            await act(lambda g: g.record_picks(player, picks) if waiting() else None)
+            await act(lambda g: g.record_picks(player, picks)
+                      if g.phase is Phase.PICKS and player in g.players else None)
             await effect(call, "clue_in")
             return
         prompt = script.ask_rest(player, trio, picks)
 
 
-async def pick(game: KissMarryKill, call, act, sleep, *, options=None, by_text=False) -> None:
-    """Name the three, and get everyone's picks. Leaves the game in ROASTS, or in RESULT
-    if too few players are left.
+async def play_round(game: KissMarryKill, call, act, sleep, *, options=None, by_text=False,
+                     seconds: float = LONGEST_TALK) -> None:
+    """Show the three, wait for everyone's picks, and move on. Leaves the game in the next
+    round's PICKS, or in RESULT.
 
     `options()` texts them the card. It goes out while the host talks, and never holds
     up or breaks the round."""
@@ -143,13 +146,16 @@ async def pick(game: KissMarryKill, call, act, sleep, *, options=None, by_text=F
     await effect(call, "round")
     sending = asyncio.ensure_future(options()) if options is not None and by_text else None
     try:
-        await call.say(script.round_start(game.round, len(game.deck), trio))
-        await call.say(script.options(trio))
+        await call.say(script.round_start(game.round, len(game.deck)))
+        for index in range(len(trio.options)):
+            await call.say(script.reveal(trio, index))
         await call.say(script.how_to_answer(game.round, by_text))
         if by_text:
-            await text_picks(game, call, sleep)
-        for player in list(game.pending):
-            await ask_aloud(game, call, player, act, late=by_text)
+            await talk(game, call, sleep, seconds)
+        else:
+            for player in list(game.pending):
+                if player in game.pending:  # may have left while another was asked
+                    await ask_aloud(game, call, player, act)
         silent = list(game.pending)
         await act(lambda g: g.close_picks() if g.phase is Phase.PICKS else None)
     finally:
@@ -158,46 +164,14 @@ async def pick(game: KissMarryKill, call, act, sleep, *, options=None, by_text=F
             for problem in await asyncio.gather(sending, return_exceptions=True):
                 if isinstance(problem, Exception):
                     log.warning("The options could not be texted: %s", type(problem).__name__)
-    if game.phase is Phase.ROASTS and silent and len(silent) < len(game.players):
-        await call.say(script.no_picks(silent))
-
-
-async def roast(game: KissMarryKill, call, act, roasts) -> None:
-    """Read out everyone's picks, then make a player or two defend theirs."""
-    picks = dict(game.history[-1]["picks"])
-    if not picks:
+    if game.phase is not Phase.PICKED:
+        return  # too few players left
+    await effect(call, "votes_done")
+    if not game.history[-1]["picks"]:
         await call.say(script.nobody_picked())
-        await act(lambda g: g.end_roasts() if g.phase is Phase.ROASTS else None)
-        return
-    # Claude writes while the host reads, so nobody waits in silence.
-    drafting = asyncio.ensure_future(roasts(game))
-    try:
-        await effect(call, "votes_done")
-        await call.say(script.picks_in())
-        for names, chosen in script.groups(picks):
-            await call.say(script.read_out(names, chosen))
-        if line := script.verdict(picks, game.round):
-            await call.say(line)
-        asked = await drafting
-    finally:
-        drafting.cancel()
-    before = {d["player"] for d in game.defenses if d["round"] == game.round}
-    answered = False
-    for item in asked:
-        player, question = item["player"], item["question"]
-        if game.phase is not Phase.ROASTS:
-            break
-        if player not in game.players or player in before:
-            continue  # left while waiting, or answered before a restart
-        await effect(call, "question")
-        answer, _ = await ask(call, player, "explanation", question)
-        if answer:
-            answered = True
-            await act(lambda g, p=player, q=question, a=answer: g.record_defense(p, q, a)
-                      if g.phase is Phase.ROASTS and p in g.players else None)
-    if answered and game.phase is Phase.ROASTS:
-        await call.say(script.comeback(game.round, script.variety(game.deck)))
-    await act(lambda g: g.end_roasts() if g.phase is Phase.ROASTS else None)
+    else:
+        await call.say(script.no_picks(silent) if silent else script.everyone_in())
+    await act(lambda g: g.next_round() if g.phase is Phase.PICKED else None)
 
 
 # ---- the ending -----------------------------------------------------------------------
@@ -235,10 +209,9 @@ def card_image(result, foot=0):
     favorites = [(f"Most {word}: {result.favorites[action]}", 34, SOFT, 8)
                  for action, word in (("marry", "married"), ("kill", "killed"))
                  if action in result.favorites]
-    top = [] if len(result.pairs) < 2 or len(result.best) != 1 else [
-        (f"{result.best[0]['matches']} out of {result.best[0]['of']}", 40, SCORE, 20)]
     return lines_image(script.caption(result).upper(),
-                       [(script.subtitle(result), 42, ACCENT, 22), *top, *favorites], foot)
+                       [(script.subtitle(result), 42, ACCENT, 22),
+                        (script.least_alike(result), 34, SOFT, 8), *favorites], foot)
 
 
 async def show_card(room, result) -> None:
@@ -252,14 +225,13 @@ async def show_card(room, result) -> None:
 # ---- a whole call -----------------------------------------------------------------------
 
 
-async def host_session(game: KissMarryKill, call, *, deal, roasts=None, options=None,
+async def host_session(game: KissMarryKill, call, *, deal, options=None,
                        recap=None, act=None, room=None, sleep=asyncio.sleep, checkin=False,
                        by_text=False, call_limit=None, clock=time.monotonic, veterans=(),
                        max_games=10):
     """A whole call: who is playing, then games until they stop.
 
-    `deal(rounds)` returns that many prompts (`game.kmk.packs.Deck.deal`).
-    `roasts(game)` writes the questions; without it they are the ready-made ones.
+    `deal(rounds)` returns three celebrities for each round (`game.kmk.celebs.Deck.deal`).
     `options()` and `recap()` text everyone the cards (`imessage.kmk`).
     `by_text`: picks are texted. Without it (rehearsals) the host asks out loud.
     `call_limit`: seconds until Chert ends the call, counted from now. A game gets only
@@ -269,13 +241,12 @@ async def host_session(game: KissMarryKill, call, *, deal, roasts=None, options=
     """
     act = act or direct(game)
     started = clock()
-    if roasts is None:
-        async def roasts(g):
-            return script.roasts(g)
+
+    def left() -> float | None:
+        return None if call_limit is None else call_limit - (clock() - started)
 
     def fit() -> int:
-        left = None if call_limit is None else call_limit - (clock() - started)
-        return rounds_that_fit(left, len(game.players) + len(game.waiting))
+        return rounds_that_fit(left(), 0 if by_text else len(game.players) + len(game.waiting))
 
     if game.phase is Phase.ENDED:
         return game.result
@@ -284,7 +255,7 @@ async def host_session(game: KissMarryKill, call, *, deal, roasts=None, options=
                              sleep=sleep, veterans=veterans):
             await act(lambda g: g.end_session())
             return None
-    elif game.phase in (Phase.PICKS, Phase.ROASTS):
+    elif game.phase in (Phase.PICKS, Phase.PICKED):
         await call.say(script.back_mid_round())
     elif game.reveal_pending:
         await call.say(script.back_for_result())
@@ -298,11 +269,13 @@ async def host_session(game: KissMarryKill, call, *, deal, roasts=None, options=
             await act(lambda g: g.start_game(deck))
             if game.game_number > 1:
                 await call.say(script.next_game(game.game_number))
-        while game.phase in (Phase.PICKS, Phase.ROASTS):
-            if game.phase is Phase.PICKS:
-                await pick(game, call, act, sleep, options=options, by_text=by_text)
-            if game.phase is Phase.ROASTS:
-                await roast(game, call, act, roasts)
+        while game.phase in (Phase.PICKS, Phase.PICKED):
+            if game.phase is Phase.PICKED:  # the host restarted between two rounds
+                await act(lambda g: g.next_round() if g.phase is Phase.PICKED else None)
+                continue
+            rounds = len(game.deck) - game.round + 1
+            await play_round(game, call, act, sleep, options=options, by_text=by_text,
+                             seconds=talk_seconds(left(), rounds))
         await tell(game, call, act, recap)
         result = game.result
         # The card stays up while the host talks, as in Impostor (CHE-26).
@@ -342,11 +315,10 @@ class KissMarryKillDirector(Director):
     moment                          the tile shows
     ------------------------------  ------------------------------------------------
     joining by text                 a phone; a dot per player joined
-    the options, and while picking  the three options, numbered, and how many are in
-    someone asked out loud          their name on a card
-    a player's picks read out       their kiss, marry and kill
-    defending a pick                a smug look, then their name on a card
-    after the answers               the mascot laughing
+    each of the three, as named     their photo, as big as it goes
+    while the group talks           all three photos, numbered, and how many are in
+    someone asked out loud          the same photos, with that player's name
+    everyone is in                  a tick
     the ending                      a drum roll, then a dance
     """
 
@@ -376,28 +348,21 @@ class KissMarryKillDirector(Director):
                 return Scene(icon="phone", dots=(joined, max(MIN_PLAYERS, joined)))
             return Scene(face="listening") if self._waiting else Scene()
         if game.phase is Phase.PICKS:
-            if player:
-                return Scene(name=player, label="Kiss, marry, kill?", face="listening")
             if saying == script.back_mid_round():
                 return Scene(face="nervous")
-            return Scene(clues=tuple((str(n), o) for n, o in enumerate(game.trio.options, 1)),
-                         title=(f"{len(game.picks)} of {len(game.players)} picked" if game.picks
-                                else "Kiss, marry, kill?"), face="smug")
-        if game.phase is Phase.ROASTS:
-            if player:
-                return Scene(name=player, label="Defend it", face="listening")
-            picks = game.history[-1]["picks"]
-            for names, chosen in script.groups(picks):
-                if saying == script.read_out(names, chosen):
-                    return Scene(clues=tuple((a.title(), chosen[a]) for a in ACTIONS),
-                                 title=" & ".join(names), face="suspicious")
-            if self._effect == "votes_done" or saying == script.picks_in():
-                return Scene(icon="tick", face="happy")
-            if saying == script.comeback(game.round, script.variety(game.deck)):
-                return Scene(face="laughing")
-            if not picks:
+            three = tuple(enumerate(game.trio.options, 1))
+            for index, one in enumerate(three):
+                if saying == script.reveal(game.trio, index):
+                    return Scene(photos=(one,), face="happy")
+            if saying == script.round_start(game.round, len(game.deck)) or self._effect == "round":
+                return Scene(face="suspicious", shake=True)
+            title = (player or (f"{len(game.picks)} of {len(game.players)} in" if game.picks
+                                else "Kiss, marry, kill?"))
+            return Scene(photos=three, title=title, face="listening" if player else "smug")
+        if game.phase is Phase.PICKED:
+            if not game.history[-1]["picks"]:
                 return Scene(face="unimpressed")
-            return Scene(face="smug" if saying or self._effect else "thinking")
+            return Scene(icon="tick", face="happy")
         result = game.result
         if game.phase is Phase.RESULT and result is not None:
             if self._waiting and kind == "again":

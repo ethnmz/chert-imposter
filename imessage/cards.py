@@ -4,6 +4,7 @@ Every game that texts its players uses these, so they all look alike:
 
     prompt_card("Your secret word", "Mint", chip="Candy", foot="Have to go? ...")
     choice_card("Who's the Impostor?", [(1, "Ben"), (2, "Cy")], foot="Reply with ...")
+    photo_card("Kiss, marry, kill?", [(1, "Cher", path), ...], foot="Reply ...")
     result_card("The group wins!", "Cy was the Impostor", facts=[...], scores={...})
 
 Each returns a small JPEG. Send it with `ChertMessenger.send_card`, always with a
@@ -13,9 +14,10 @@ Colours, typeface and mascots are the video tile's.
 """
 import io
 import math
+from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageColor, ImageDraw
+from PIL import Image, ImageColor, ImageDraw, ImageOps
 
 from facetime.look import ACCENT, CENTRE, EDGE, IDLE, INK, PANEL, SCORE, SOFT, font
 from facetime.mascot import FACES, Mascot, draw as draw_mascot
@@ -47,7 +49,7 @@ def drawable(text: str) -> str:
     return kept
 
 
-# ---- the three cards -----------------------------------------------------------
+# ---- the cards -----------------------------------------------------------------
 
 
 def prompt_card(label: str, text: str, *, chip: str = "", foot: str = "",
@@ -90,6 +92,58 @@ def choice_card(title: str, options: list[tuple[int, str]], *, foot: str = "",
         _line(draw, x + 150, y + 75, name, 66, 335, INK, "lm")
     if foot:
         _line(draw, WIDTH / 2, image.height - 55, foot, 40, 1040, SOFT)
+    return _jpeg(image)
+
+
+def photo_card(title: str, options: list[tuple[int, str, Path | None]], *, foot: str = "",
+               face: str = "smug", who: Character = MELLOW) -> bytes:
+    """A question with three numbered answers, each a person: (number, name, their photo)."""
+    image = _stage(1130)
+    draw = ImageDraw.Draw(image)
+    _mascot(image, 200, 145, face, who)
+    _line(draw, WIDTH / 2, 405, title, 92, 1040, INK)
+    for index, (number, name, photo) in enumerate(options):
+        x = 60 + index * 370
+        draw.rounded_rectangle((x, 480, x + 340, 1020), 50, fill=PANEL)
+        _photo(image, (x, 480, x + 340, 905), photo, 50)
+        draw.ellipse((x + 18, 498, x + 102, 582), fill=ACCENT)
+        draw.text((x + 60, 540), str(number), font=font(54), fill=PANEL, anchor="mm")
+        _name(draw, x + 170, 962, name, 52, 310)
+    if foot:
+        _line(draw, WIDTH / 2, 1078, foot, 40, 1040, SOFT)
+    return _jpeg(image)
+
+
+def photo_result_card(title: str, subtitle: str, note: str,
+                      rows: list[list[tuple[str, Path | None, list[tuple[str, str]]]]], *,
+                      face: str = "laughing", party: bool = True,
+                      who: Character = MELLOW) -> bytes:
+    """How it ended, then a row of three people for each round: (name, their photo, what
+    players did with them: [("Kiss", "Ana, Ben")])."""
+    top = 720 if note else 660
+    tall = [300 + 46 * max(len(told) for _, _, told in row) for row in rows]
+    image = _stage(top + sum(tall) + 70, rays=party)
+    draw = ImageDraw.Draw(image)
+    _mascot(image, 240, 165, face, who)
+    draw.rounded_rectangle((60, 440, WIDTH - 60, image.height - 50), 70, fill=PANEL)
+    _line(draw, WIDTH / 2, 525, title, 96, 980, INK)
+    _line(draw, WIDTH / 2, 610, subtitle, 54, 980, ACCENT)
+    if note:
+        _line(draw, WIDTH / 2, 672, note, 40, 980, SOFT)
+    y = top
+    for row, height in zip(rows, tall):
+        for index, (name, photo, told) in enumerate(row):
+            middle = 253 + index * 347
+            _photo(image, (middle - 100, y, middle + 100, y + 200), photo, 100)
+            _line(draw, middle, y + 232, name, 38, 325, INK)
+            for line, (action, names) in enumerate(told):
+                text, at = f"{action}  {names}", y + 280 + 46 * line
+                size = _size(draw, drawable(text), 34, 325)
+                left = middle - draw.textlength(drawable(text), font=font(size)) / 2
+                draw.text((left, at), action, font=font(size), fill=ACCENT, anchor="lm")
+                draw.text((left + draw.textlength(f"{action} ", font=font(size)), at),
+                          drawable(names), font=font(size), fill=SOFT, anchor="lm")
+        y += height
     return _jpeg(image)
 
 
@@ -148,6 +202,34 @@ def _stage(height: int, rays: bool = False) -> Image.Image:
 def _mascot(image, y: float, radius: float, face: str, who: Character) -> None:
     picture, corner = draw_mascot(Mascot(WIDTH / 2, y, look=FACES[face][0], who=who), radius)
     image.paste(picture, corner, picture)
+
+
+def _photo(image, box, path: Path | None, corner: int) -> None:
+    """A photo filling `box`. Without one, a plain shape."""
+    left, top, right, bottom = box
+    size = (right - left, bottom - top)
+    if path is None:
+        ImageDraw.Draw(image).rounded_rectangle(box, corner, fill=EDGE)
+        return
+    mask = Image.new("L", size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), corner, fill=255)
+    with Image.open(path) as picture:
+        image.paste(ImageOps.fit(picture.convert("RGB"), size, Image.LANCZOS,
+                                 centering=(0.5, 0.38)), (left, top), mask)
+
+
+def _name(draw, x, y, text: str, size: int, width: float) -> None:
+    """A person's name in the middle of (x, y): on two lines if one would make it small."""
+    text = drawable(text)
+    words, fits = text.split(), _size(draw, text, size, width)
+    lines = [text]
+    if len(words) > 1 and fits < size * 0.8:
+        lines = list(min(((" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))),
+                         key=lambda pair: max(draw.textlength(p, font=font(size)) for p in pair)))
+        fits = min(_size(draw, line, round(size * 0.85), width) for line in lines)
+    for index, line in enumerate(lines):
+        draw.text((x, y + (index - (len(lines) - 1) / 2) * fits * 1.05), line, font=font(fits),
+                  fill=INK, anchor="mm")
 
 
 def _size(draw, text: str, size: int, width: float) -> int:

@@ -14,10 +14,10 @@ Plain code, no model. Anything unclear is left out, so the host can ask again.
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Sequence
 from difflib import SequenceMatcher
 
+from game.kmk.celebs import nicknames, words
 from game.kmk.machine import ACTIONS
 
 _ACTIONS = {word: action for action, words in {
@@ -30,19 +30,12 @@ _SMALL = {"the", "and", "for", "who", "with", "your", "that", "you", "from"}
 _CLOSE = 0.8  # how alike a misspelled or misheard name has to be, 0 to 1
 
 
-def words(text: str) -> list[str]:
-    """Lowercase words with no accents or punctuation: "Beyoncé's" is "beyonce"."""
-    plain = unicodedata.normalize("NFKD", text.replace("\u2019", "'"))
-    plain = "".join(c for c in plain if not unicodedata.combining(c)).casefold()
-    return [re.sub(r"'s?$", "", w).replace("'", "") for w in re.findall(r"[a-z0-9']+", plain)
-            if w.strip("'")]
-
-
 def _names(options: Sequence[str]) -> dict[str, int]:
-    """Words that mean just one of the options: "rock" for The Rock. -> its index"""
+    """Words that mean just one of the options: "rock" for The Rock, or a
+    nickname from the database ("shaq"). -> its index"""
     found: dict[str, set[int]] = {}
     for index, option in enumerate(options):
-        for word in words(option):
+        for word in words(" ".join((option, *nicknames(option)))):
             found.setdefault(word, set()).add(index)
     return {word: next(iter(where)) for word, where in found.items()
             if len(where) == 1 and len(word) > 2 and word not in _SMALL and word not in _ACTIONS}

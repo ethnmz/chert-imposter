@@ -10,6 +10,8 @@ Decided Jan 1 (Ethan, CHE-76). This is the rule for Impostor and for **every gam
    |---|---|---|
    | `prompt_card` | one thing to read | the secret word |
    | `choice_card` | a question with numbered answers | the vote |
+   | `photo_card` | three people to pick from, with photos | Kiss, Marry, Kill |
+   | `photo_result_card` | who won, and a row of people per round | its recap |
    | `result_card` | who won, up to two facts, the scores | the recap |
 
 2. **Every card comes with a text that says the same.** `ChertMessenger.send_card(phone, picture, text)` sends the text if the picture fails. Without it a player could miss their word.

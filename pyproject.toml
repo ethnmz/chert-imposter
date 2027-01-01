@@ -26,3 +26,4 @@ packages = ["app", "game", "game.kmk", "facetime", "facetime.mascots", "imessage
 
 [tool.setuptools.package-data]
 facetime = ["fonts/*"]
+"game.kmk" = ["people/*", "people/photos/*"]

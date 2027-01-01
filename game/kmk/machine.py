@@ -1,12 +1,15 @@
 """Deterministic Kiss, Marry, Kill state machine (CHE-59).
 
 Plain code only, like `game.machine`: no clocks, no network, no AI, and here no
-randomness either, since the prompts are handed to `start_game`. The host calls a
+randomness either, since the celebrities are handed to `start_game`. The host calls a
 method for everything that happens, and reads `phase` to know what to do next.
 
-    LOBBY -> PICKS -> ROASTS -+-> RESULT -> start_game() again, or end_session() -> ENDED
+    LOBBY -> PICKS -> PICKED -+-> RESULT -> start_game() again, or end_session() -> ENDED
                ^              |
                +- next round -+
+
+PICKED is the moment between two rounds. Without it, a late text could count for three
+people the host hasn't shown yet.
 
 Timeouts belong to the host. When one fires it calls the matching close_*/end_*
 method, and the game moves on with what it has.
@@ -31,15 +34,14 @@ ACTIONS = ("kiss", "marry", "kill")  # the order of a numbered answer: "2 1 3"
 
 class Phase(StrEnum):
     LOBBY = "lobby"
-    PICKS = "picks"  # everyone texts who they'd kiss, marry and kill, in secret
-    ROASTS = "roasts"  # the picks are read out, and a player or two defends theirs
+    PICKS = "picks"  # three celebrities are up; players talk, and text their picks
+    PICKED = "picked"  # everyone is in, or time ran out
     RESULT = "result"
     ENDED = "ended"
 
 
 @dataclass(frozen=True)
 class Trio:
-    pack: str
     options: tuple[str, str, str]
 
 
@@ -48,7 +50,7 @@ class Result:
     """Everything the ending and the iMessage recap need."""
 
     game_number: int
-    rounds: list[dict]  # {"pack", "options", "picks": {player: {action: option}}}, as played
+    rounds: list[dict]  # {"options", "picks": {player: {action: option}}}, as played
     pairs: list[dict]  # {"players": [a, b], "matches": n, "of": n}, most alike first
     favorites: dict[str, str]  # "marry" and "kill" -> the option picked most for it
     stopped: bool = False  # players left and too few were left to go on
@@ -61,9 +63,11 @@ class Result:
         return [pair for pair in self.pairs if top and pair["matches"] == top]
 
     @property
-    def played(self) -> bool:
-        """Somebody's picks were read out, so there is something to tell."""
-        return any(done["picks"] for done in self.rounds)
+    def least(self) -> dict | None:
+        """The one pair that agreed least. None if it's a tie, or there is only one pair."""
+        low = min((pair["matches"] for pair in self.pairs), default=0)
+        pairs = [pair for pair in self.pairs if pair["matches"] == low]
+        return pairs[0] if len(pairs) == 1 and len(self.pairs) > 1 else None
 
 
 class KissMarryKill:
@@ -74,11 +78,10 @@ class KissMarryKill:
         self.players: list[str] = []
         self.waiting: list[str] = []  # joined mid-game; they play from the next game
         self.game_number = 0
-        self.deck: list[Trio] = []  # this game's prompts, one per round
+        self.deck: list[Trio] = []  # who is up, round by round
         self.round = 0  # 1 for the first
         self.picks: dict[str, dict[str, str]] = {}  # this round: player -> action -> option
         self.history: list[dict] = []  # finished picking: see Result.rounds
-        self.defenses: list[dict] = []  # {"round", "player", "question", "answer"}
         self.result: Result | None = None
         # False from the last round until the host has finished the ending, so a
         # restarted host knows to repeat it.
@@ -108,7 +111,7 @@ class KissMarryKill:
             return
         player = self._player(name)
         self.players.remove(player)
-        if self.phase not in (Phase.PICKS, Phase.ROASTS):
+        if self.phase not in (Phase.PICKS, Phase.PICKED):
             return
         if self.phase is Phase.PICKS:
             self.picks.pop(player, None)
@@ -136,7 +139,6 @@ class KissMarryKill:
         self.round = 1
         self.picks = {}
         self.history = []
-        self.defenses = []
         self.result = None
         self.revealed = True
         self.phase = Phase.PICKS
@@ -169,20 +171,13 @@ class KissMarryKill:
         """Everyone has picked, or time ran out: whoever is missing sits this round out."""
         self._require(Phase.PICKS)
         self.history.append({
-            "pack": self.trio.pack, "options": list(self.trio.options),
+            "options": list(self.trio.options),
             "picks": {p: dict(self.picks[p]) for p in self.players if p in self.picks}})
-        self.phase = Phase.ROASTS
+        self.phase = Phase.PICKED
 
-    # ---- defending ------------------------------------------------------------
-
-    def record_defense(self, name: str, question: str, answer: str) -> None:
-        self._require(Phase.ROASTS)
-        self.defenses.append({"round": self.round, "player": self._player(name),
-                              "question": question, "answer": answer})
-
-    def end_roasts(self) -> None:
-        """On to the next round, or to the ending after the last one."""
-        self._require(Phase.ROASTS)
+    def next_round(self) -> None:
+        """On to the next three, or to the ending after the last ones."""
+        self._require(Phase.PICKED)
         if self.round >= len(self.deck):
             self._finish()
             return
@@ -215,11 +210,10 @@ class KissMarryKill:
             "players": list(self.players),
             "waiting": list(self.waiting),
             "game_number": self.game_number,
-            "deck": [{"pack": t.pack, "options": list(t.options)} for t in self.deck],
+            "deck": [{"options": list(t.options)} for t in self.deck],
             "round": self.round,
             "picks": {p: dict(picks) for p, picks in self.picks.items()},
             "history": [_copied(done) for done in self.history],
-            "defenses": [dict(d) for d in self.defenses],
             "result": asdict(self.result) if self.result else None,
             "revealed": self.revealed,
         }
@@ -231,11 +225,10 @@ class KissMarryKill:
         game.players = list(data["players"])
         game.waiting = list(data["waiting"])
         game.game_number = data["game_number"]
-        game.deck = [Trio(t["pack"], tuple(t["options"])) for t in data["deck"]]
+        game.deck = [Trio(tuple(t["options"])) for t in data["deck"]]
         game.round = data["round"]
         game.picks = {p: dict(picks) for p, picks in data["picks"].items()}
         game.history = [_copied(done) for done in data["history"]]
-        game.defenses = [dict(d) for d in data["defenses"]]
         game.result = Result(**data["result"]) if data["result"] else None
         game.revealed = data["revealed"]
         return game
@@ -273,7 +266,7 @@ class KissMarryKill:
 
 
 def _copied(done: dict) -> dict:
-    return {"pack": done["pack"], "options": list(done["options"]),
+    return {"options": list(done["options"]),
             "picks": {p: dict(picks) for p, picks in done["picks"].items()}}
 
 
