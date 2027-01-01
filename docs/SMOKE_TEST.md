@@ -22,7 +22,7 @@ the v1 game flow in [PRD.md](PRD.md). Mark each step pass or fail and note what 
 | 3 | Host announces a speaking order and hears each verbal clue | | |
 | 3 | A clue sent by iMessage is accepted when audio fails | | |
 | 4 | Host questions a vague clue without exposing the Impostor | | |
-| 5 | After a round, everyone texts ROUND or VOTE at once. Nobody is asked out loud, and the host decides as soon as the last text lands (15 s at most) | | |
+| 5 | After a round, the host asks "round or vote?" once and everyone shouts it. It decides within about 5 s; a text counts too. Nobody is asked by name | | |
 | 5 | Speaking order rotates in the second round | | |
 | 6 | Discussion stays open until someone says "let's vote" or texts VOTE (60 s at most), then everyone is asked to text a name | | |
 | 6 | Every texted vote is counted, and nobody hears a vote before they are all in | | |
@@ -41,7 +41,7 @@ These check the rules in [RULES.md](RULES.md) and the cases in [EDGE_CASES.md](E
 | Step | How to trigger it | Pass? | Notes |
 |------|-------------------|-------|-------|
 | Round cap † (full only) | Text ROUND after rounds 1 and 2. After round 3 the host says it was the last round and starts the timer without asking. | | |
-| Majority on a split (full only) | 2 text ROUND, 2 text VOTE. The group votes (a tie means vote). Also try 1 ROUND and nobody else answering: after 15 s, another round starts. | | |
+| Majority on a split (full only) | 3 shout VOTE, 1 shouts ROUND: the group votes. Then 2 and 2: another round (a tie means another round). Then say nothing: another round. Note whether the 5 s window cuts anyone off mid-word. | | |
 | Quick game length (quick) | Time the call from answer to "play again" with 4–5 players. It must stay under Chert's 5:00 even when the talk runs the full 60 s; note when the vote starts. After the clues the host says "Clues are in", asks one question, and opens the discussion. The recap card arrives while the host reads the scores (never before the Impostor is named). The winner card goes up as the host says goodbye, and the host ends with "Just call me back" instead of asking to play again. | | |
 | Returning player | Someone already in `players.json` texts "hi" at the start. They join under their saved name. | | |
 | New player | Someone not in the file texts their name and number. They join, and on the next call "hi" is enough. | | |

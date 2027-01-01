@@ -22,8 +22,9 @@ the game. `Game()` defaults to `FULL`. The format is saved with the game, so a r
 
 **Estimated length on a real call** (CHE-32), from a time model of the host script that matched Akshi's
 measured first game to within 3 s, scaled up 15% to real-call speed. It assumes 40 s of talk and a 15 s
-text vote when typical, and the full 60 s and 30 s in the worst case. "Round or guess?" is texted
-(decision 18): 8 s when typical, the full 15 s in the worst case. The worst case also includes a tied
+text vote when typical, and the full 60 s and 30 s in the worst case. "Round or guess?" was texted
+then (decision 18): 8 s when typical, the full 15 s in the worst case. It is now a 5 s spoken window
+(decision 31), so these numbers are about 10 s a round on the cautious side. The worst case also includes a tied
 vote that the group argues over to the end (decision 27), about 45 s.
 
 | Players | First full game, 1 round | First full game, 3 rounds | Worst first game (3 rounds, 45 s check-in) | Worst for another game |
@@ -66,10 +67,9 @@ The sections below describe the full game. Quick differs only as shown in the ta
 
 ## Another round or vote
 
-- Everyone texts ROUND or VOTE at the same time, within 15 seconds (decision 18). The majority decides. Without texting (rehearsals), the host asks each player out loud instead.
-- Each answer gets a pop, and after 6 seconds the host says once who still has to answer (decision 25).
-- Nobody hears anyone else's answer, and a player who doesn't answer isn't counted.
-- A tie, or nobody answering, means **vote**, so the game can't loop forever on a split group.
+- The host asks once, and everyone shouts it at the same time: "round" or "vote" (decision 31). For 5 seconds (`DECISION_SECONDS`) the host listens to the whole call. With texting, a texted ROUND or VOTE counts too.
+- Every "round" or "vote" heard counts once, and so does each player's text. The call is one mixed track, so the host can't tell who said what: one player saying it twice counts twice. Each answer gets a pop.
+- More "vote" than "round" means vote. A tie, or nothing said, means **another round**.
 - There are at most **3** clue rounds. After the third, the host skips this question and the game goes straight to discussion.
 
 ## Discussion and voting
@@ -126,7 +126,7 @@ The iMessage recap is built by `imessage/play.py` (CHE-18).
 Ethan's draft of the state machine (PR #4) made these calls. They are written above as the current rules:
 
 1. 3 to 8 players.
-2. A tie on "another round or vote" means vote.
+2. A tie on "another round or vote", or silence, means another round (decision 31). The round cap ends the game.
 3. The group wins only if the Impostor alone has the most votes. A tie lets the Impostor win. (Since decision 27, only if the group can't break it.)
 4. 1 point per player on the winning side.
 5. Later rounds rotate the order by one.
@@ -210,3 +210,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
     - **The recap goes to each player privately**, because Chert's group chats can't take pictures. Before, it was one text in the group chat.
     - **A clue, vote or answer that counted gets a thumbs up** instead of a "received" text.
     - **If a picture can't be sent**, that player gets the same thing as text. Only a player who gets neither sits out (decision 8).
+
+## Decided Jan 1 (Aditri): "round or vote?" is shouted out (CHE-49)
+
+31. **"Round or vote?" is said out loud, all at once, in a 5-second window.** Ethan asked for it spoken (CHE-49), since texting it slowed the game even with the pops and reminder of decision 25. The host says "Another round, or guess the Impostor? Round, or vote? Go!" (with texting: "Say it or text it.") and listens to the whole call for 5 seconds (`facetime.host.collect_decisions`, `DECISION_SECONDS`). The call is one mixed track, so the host can't tell who said what. Every "round", "another round", "one more", "vote", "let's vote" or "guess" heard counts once (`facetime.answers.count_decisions`; "no more rounds" and "don't vote" don't), added to the texts (`Game.hear_decision`, saved with the game). More votes than rounds means vote; **a tie or silence now means another round**, replacing decision 18's tie rule. The 3-round cap still ends every game. Nobody is asked by name any more, rehearsals included. The trade-off, accepted by Aditri: one loud player can count more than once, and "what round is it?" said in the window counts as a round. Replaces decisions 18 and 25 for this step.

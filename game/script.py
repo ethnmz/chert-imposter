@@ -375,18 +375,10 @@ def _safe(text: str, pair: WordPair) -> bool:
 # ---- another round or vote -------------------------------------------------
 
 
-def decision_prompt() -> str:
-    return "Okay, what do you want to do: another round, or guess the Impostor?"
-
-
-def decision_by_text() -> str:
-    """After a round when players can text (CHE-29): everyone answers at once, unheard."""
-    return "Another round, or guess the Impostor? Text me ROUND or VOTE. A tie means we guess."
-
-
-def waiting_for_decisions(names: list[str]) -> str:
-    """Says who hasn't answered yet, never what anyone answered."""
-    return f"Still need a ROUND or VOTE from {_join(names)}."
+def decision_prompt(by_text: bool = False) -> str:
+    """After a round (CHE-49): everyone shouts it at once. With texting, a text counts too."""
+    also = " Say it or text it." if by_text else ""
+    return f"Another round, or guess the Impostor?{also} Round, or vote? Go!"
 
 
 def last_round_done(max_rounds: int = FULL.max_rounds) -> str:

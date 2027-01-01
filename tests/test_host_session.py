@@ -242,40 +242,53 @@ async def test_resume_in_interrogation_asks_only_who_hasnt_answered_then_carries
     assert result.votes and restored.phase == game.Phase.ENDED
 
 
+async def silent(player, kind, source):
+    await asyncio.Event().wait()
+
+
 @needs_game
-async def test_resume_in_decision_asks_round_or_guess_again_and_keeps_earlier_answers():
+async def test_resume_in_decision_asks_again_and_keeps_what_came_in_before():
+    """CHE-33, CHE-49: after a restart the question is asked again, and the texts and
+    voices from before it still count."""
     state = restored_after_clues()
     state.end_interrogation()
-    state.record_decision("Ana", game.Choice.CONTINUE)  # texted before the restart
+    state.record_decision("Ana", game.Choice.VOTE)  # texted before the restart
+    state.hear_decision(game.Choice.VOTE)  # and someone shouted it
     restored = game.Game.from_dict(state.to_dict())
     call = AsyncMock()
-    call.receive.side_effect = script(restored)
+    reply, shouted = script(restored), ["another round"]
+
+    async def receive(player, kind, source):
+        if kind != "decision":
+            return reply(player, kind, source)
+        if shouted:
+            return shouted.pop()
+        await asyncio.Event().wait()  # then nothing more is said
+    call.receive.side_effect = receive
 
     result = await host_session(restored, call, pick_pair=AsyncMock(), deliver_words=AsyncMock(),
                                 questions=AsyncMock(return_value=[]), sleep=AsyncMock())
 
-    asked = [c.args[0] for c in call.receive.await_args_list if c.args[1] == "decision"]
-    assert asked == ["Ben", "Cy"]  # Ana's answer was saved
     said = said_by(call)
     assert said.index(game.script.decision_prompt()) < said.index(game.script.decision_result(False))
-    assert result.rounds == 1 and result.votes
+    assert result.rounds == 1 and result.votes  # 2 votes from before beat the 1 round heard now
 
 
 @needs_game
-async def test_resume_in_decision_with_texting_waits_for_texts_again():
+async def test_resume_in_decision_with_texting_ends_once_everyone_has_texted():
     from facetime.host import DECISION_SECONDS
 
     state = restored_after_clues()
     state.end_interrogation()
     restored = game.Game.from_dict(state.to_dict())
     call = AsyncMock()
+    call.receive.side_effect = silent  # nobody speaks
     spent = []
 
     async def sleep(seconds):
         spent.append(seconds)
-        if restored.phase == game.Phase.DECISION and sum(spent) >= 3:
-            for name in restored.players:
-                restored.record_decision(name, game.Choice.CONTINUE)
+        for name in restored.players:
+            restored.record_decision(name, game.Choice.CONTINUE)
 
     async def say(text):
         if text == game.script.decision_result(True):
@@ -283,9 +296,10 @@ async def test_resume_in_decision_with_texting_waits_for_texts_again():
     call.say.side_effect = say
     with pytest.raises(Decided):
         await play(restored, call, AsyncMock(return_value=[]), sleep, text_votes=True)
-    assert game.script.decision_by_text() in said_by(call)
+    assert game.script.decision_prompt(by_text=True) in said_by(call)
     assert restored.phase == game.Phase.CLUES and restored.round == 2
-    assert sum(spent) < DECISION_SECONDS
+    assert spent == [DECISION_SECONDS]
+
 
 def lobby(*names):
     state = game.Game()
@@ -653,6 +667,7 @@ def in_discussion():
     for name in list(state.order):
         state.record_clue(name, "sweet")
     state.end_interrogation()
+    state.hear_decision(game.Choice.VOTE)  # guess: a tie or silence means another round
     state.close_decision()
     assert state.phase == game.Phase.DISCUSSION
     return state
@@ -868,7 +883,7 @@ async def test_a_called_vote_moves_straight_to_texted_votes():
     assert {c.args[1] for c in call.receive.await_args_list} == {"discussion"}
 
 
-# ---- "round or guess?" by text --------------------------------------------------
+# ---- "round or vote?" shouted out, texts count too (CHE-49) -------------------------
 
 
 class Decided(Exception):
@@ -885,144 +900,138 @@ def in_decision(*names):
     return state
 
 
-async def decide_by_text(state, at, early=()):
+async def decide(state, heard=(), texts=(), text_votes=True):
     """Play from the last clue until the host announces the decision.
 
-    `at`: (second into the wait, player, text). `early`: (player, text) that
-    arrive while the host is still asking.
+    `heard`: what the call's listener transcribes during the window, in order; then
+    silence. `texts`: (player, text) that arrive during the window.
     """
     from imessage.play import parse_choice
 
-    clock = {"now": 0.0}
+    spoken = list(heard)
+    waits = []
 
     async def sleep(seconds):
-        clock["now"] += seconds
-        for item in sorted(at):
-            moment, player, text = item
-            if moment <= clock["now"] and state.phase == game.Phase.DECISION:
-                at.remove(item)
+        waits.append(seconds)
+        if state.phase == game.Phase.DECISION:
+            for player, text in texts:
                 state.record_decision(player, parse_choice(text))
+        for _ in range(len(spoken) + 3):  # the listener gets its turn during the window
+            await asyncio.sleep(0)
+
+    async def receive(player, kind, source):
+        if kind == "clue":
+            return "sweet"
+        if kind == "decision" and spoken:
+            return spoken.pop(0)
+        await asyncio.Event().wait()
 
     async def say(text):
-        if text == game.script.decision_by_text():
-            for player, choice in early:
-                state.record_decision(player, parse_choice(choice))
         if text in (game.script.decision_result(True), game.script.decision_result(False)):
             raise Decided
     call = AsyncMock()
     call.say.side_effect = say
-    call.receive.side_effect = lambda p, k, s: "sweet" if k == "clue" else None
+    call.receive.side_effect = receive
     with pytest.raises(Decided):
-        await play(state, call, AsyncMock(return_value=[]), sleep=sleep, text_votes=True)
-    return call, clock["now"]
+        await play(state, call, AsyncMock(return_value=[]), sleep=sleep, text_votes=text_votes)
+    return call, waits
+
+
+def decision_turns(call):
+    return [c.args for c in call.receive.await_args_list if c.args[1] == "decision"]
 
 
 @needs_game
-async def test_round_or_guess_is_texted_by_everyone_at_once_and_never_asked_out_loud():
-    state = in_decision()
-    call, waited = await decide_by_text(
-        state, [(2, "Ana", "ROUND"), (3, "Ben", "another round"), (4, "Cy", "VOTE")])
+async def test_round_or_vote_is_asked_once_and_everyone_shouts_it():
+    from facetime.host import DECISION_SECONDS
 
-    assert {c.args[1] for c in call.receive.await_args_list} == {"clue"}
+    state = in_decision()
+    call, waits = await decide(state, heard=["Round!", "another round", "vote"])
+
     said = said_by(call)
-    assert game.script.decision_by_text() in said
-    assert game.script.decision_prompt() not in said
-    assert not any("round or guess?" in line for line in said)
+    assert said.count(game.script.decision_prompt(by_text=True)) == 1
+    assert not any("round or guess?" in line.lower() for line in said)  # nobody is singled out
+    assert all(player is None and source == "voice" for player, _, source in decision_turns(call))
     assert said[-1] == game.script.decision_result(True)
-    assert waited == 4  # no waiting once the last answer lands
     assert state.phase == game.Phase.CLUES and state.round == 2
+    assert DECISION_SECONDS in waits and DECISION_SECONDS == 5
+    effects = [c.args[0] for c in call.effect.await_args_list]
+    assert effects[effects.index("decide"):].count("clue_in") == 3  # a pop for each
 
 
 @needs_game
-async def test_nobody_texting_round_or_guess_means_guess_after_the_wait():
-    from facetime.host import DECISION_SECONDS
-
+async def test_more_votes_than_rounds_goes_to_the_discussion():
     state = in_decision()
-    call, waited = await decide_by_text(state, [])
-
-    assert waited == DECISION_SECONDS
+    call, _ = await decide(state, heard=["vote", "let's vote", "one more round"])
     assert said_by(call)[-1] == game.script.decision_result(False)
     assert state.phase == game.Phase.DISCUSSION
 
 
 @needs_game
-async def test_a_missing_round_or_guess_gets_one_reminder_naming_only_who_is_missing():
+async def test_silence_means_another_round():
     state = in_decision()
-    call, _ = await decide_by_text(state, [(2, "Ana", "ROUND"), (3, "Ben", "VOTE")])
-
-    reminders = [line for line in said_by(call) if line.startswith("Still need")]
-    assert reminders == [game.script.waiting_for_decisions(["Cy"])]
-    assert "Ana" not in reminders[0] and "Ben" not in reminders[0]
-
-
-@needs_game
-async def test_quick_round_or_guess_answers_get_a_pop_and_no_reminder():
-    state = in_decision()
-    call, waited = await decide_by_text(
-        state, [(2, "Ana", "ROUND"), (3, "Ben", "ROUND"), (4, "Cy", "ROUND")])
-
-    assert waited == 4
-    assert not any(line.startswith("Still need") for line in said_by(call))
-    names = [c.args[0] for c in call.effect.await_args_list]
-    assert names[names.index("decide"):].count("clue_in") == 2  # the last answer ends the step
-
-
-@needs_game
-async def test_an_answer_landing_during_the_pop_stops_the_reminder():
-    from facetime.host import collect_text_decisions
-
-    state = in_decision()
-    state.record_clue(state.current_speaker, "sweet")
-    state.end_interrogation()
-    clock = {"now": 0.0}
-
-    async def sleep(seconds):
-        clock["now"] += seconds
-        if clock["now"] == 6:
-            state.record_decision("Ana", game.Choice.VOTE)
-
-    async def effect(name):
-        for name in ("Ben", "Cy"):
-            state.record_decision(name, game.Choice.VOTE)
-    call = AsyncMock()
-    call.effect.side_effect = effect
-    await collect_text_decisions(state, call, sleep)
-
-    assert said_by(call) == [game.script.decision_by_text()]
-    assert state.phase == game.Phase.DISCUSSION
-
-
-@needs_game
-async def test_a_texted_round_or_guess_tie_means_guess():
-    state = in_decision("Ana", "Ben", "Cy", "Di")
-    call, waited = await decide_by_text(state, [
-        (1, "Ana", "ROUND"), (2, "Ben", "VOTE"), (3, "Cy", "round"), (4, "Di", "guess")])
-
-    assert waited == 4
-    assert said_by(call)[-1] == game.script.decision_result(False)
-    assert state.phase == game.Phase.DISCUSSION
-
-
-@needs_game
-async def test_missing_texts_dont_count_against_the_answers_that_came_in():
-    from facetime.host import DECISION_SECONDS
-
-    state = in_decision()
-    call, waited = await decide_by_text(state, [(2, "Ana", "ROUND"), (5, "Ben", "round")])
-
-    assert waited == DECISION_SECONDS  # Cy never answered
+    call, _ = await decide(state, heard=["um", "what's for dinner"])
     assert said_by(call)[-1] == game.script.decision_result(True)
     assert state.phase == game.Phase.CLUES
 
 
 @needs_game
-async def test_an_answer_texted_while_the_host_is_asking_still_counts():
+async def test_a_tie_means_another_round():
     state = in_decision()
-    call, waited = await decide_by_text(
-        state, [(1, "Ben", "ROUND"), (2, "Cy", "VOTE")], early=[("Ana", "ROUND")])
+    call, _ = await decide(state, heard=["vote!"], texts=[("Ana", "ROUND")])
+    assert state.phase == game.Phase.CLUES and state.round == 2
 
-    assert waited == 2
-    assert said_by(call)[-1] == game.script.decision_result(True)
+
+@needs_game
+async def test_voices_and_texts_are_counted_together():
+    state = in_decision()
+    call, _ = await decide(state, heard=["round", "round, round!"],
+                           texts=[("Ana", "VOTE"), ("Ben", "VOTE")])
+    assert state.phase == game.Phase.CLUES  # 3 rounds heard beat 2 texted votes
+
+
+@needs_game
+async def test_without_texting_the_host_still_asks_once_out_loud():
+    state = in_decision()
+    call, _ = await decide(state, heard=["let's vote"], text_votes=False)
+    said = said_by(call)
+    assert game.script.decision_prompt() in said and "text" not in game.script.decision_prompt()
+    assert state.phase == game.Phase.DISCUSSION
+
+
+@needs_game
+async def test_the_window_ends_as_soon_as_everyone_has_texted():
+    from facetime.host import collect_decisions
+
+    state = in_decision()
+    state.record_clue(state.current_speaker, "sweet")
+    state.end_interrogation()
+    call = AsyncMock()
+    call.receive.side_effect = silent
+
+    async def never(seconds):
+        for name in state.players:
+            state.record_decision(name, game.Choice.VOTE)
+        await asyncio.Event().wait()
+    await asyncio.wait_for(collect_decisions(state, call, sleep=never, by_text=True, poll=0.01), 2)
+    assert state.phase == game.Phase.DISCUSSION
+
+
+@needs_game
+async def test_a_broken_listener_still_lets_the_texts_decide():
+    from facetime.host import collect_decisions
+
+    state = in_decision()
+    state.record_clue(state.current_speaker, "sweet")
+    state.end_interrogation()
+    call = AsyncMock()
+    call.receive.side_effect = RuntimeError("speech-to-text is down")
+
+    async def sleep(seconds):
+        state.record_decision("Ana", game.Choice.VOTE)
+    await collect_decisions(state, call, sleep=sleep, by_text=True)
+    state.close_decision()
+    assert state.phase == game.Phase.DISCUSSION
 
 
 # ---- repeating an unfinished reveal (CHE-45) --------------------------------
@@ -1298,6 +1307,7 @@ async def test_the_early_story_does_not_close_the_voting_or_count_as_a_result():
     while state.current_speaker:
         state.record_clue(state.current_speaker, "sweet")
     state.end_interrogation()
+    state.hear_decision(game.Choice.VOTE)  # guess: a tie or silence means another round
     state.close_decision()
     state.end_discussion()
     before = state.to_dict()

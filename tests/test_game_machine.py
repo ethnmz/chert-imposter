@@ -246,24 +246,77 @@ def test_majority_for_vote_moves_to_discussion():
     assert game.phase is Phase.DISCUSSION
 
 
-def test_decision_tie_means_vote():
+def test_decision_tie_means_another_round():
+    """CHE-49: a split group plays on; the round cap ends it."""
     game = at_decision()
     game.record_decision("Ana", Choice.CONTINUE)
     game.record_decision("Ben", Choice.CONTINUE)
     game.record_decision("Cy", Choice.VOTE)
     game.record_decision("Di", Choice.VOTE)
-    assert game.phase is Phase.DISCUSSION
+    assert game.phase is Phase.CLUES and game.round == 2
 
 
 def test_close_decision_uses_the_answers_so_far():
     game = at_decision()
-    game.record_decision("Ana", Choice.CONTINUE)
+    game.record_decision("Ana", Choice.VOTE)
     game.close_decision()
-    assert game.phase is Phase.CLUES
+    assert game.phase is Phase.DISCUSSION
 
     silent = at_decision()
     silent.close_decision()
-    assert silent.phase is Phase.DISCUSSION
+    assert silent.phase is Phase.CLUES  # nothing said: another round
+
+
+# ---- "round or vote?" said out loud (CHE-49) -------------------------------------
+
+
+def test_what_was_said_counts_with_the_texts():
+    game = at_decision()
+    game.record_decision("Ana", Choice.CONTINUE)
+    game.hear_decision(Choice.VOTE, 2)
+    game.close_decision()
+    assert game.phase is Phase.DISCUSSION  # 2 votes heard beat 1 texted round
+
+
+def test_a_spoken_tie_means_another_round():
+    game = at_decision()
+    game.hear_decision(Choice.VOTE)
+    game.hear_decision(Choice.CONTINUE)
+    game.close_decision()
+    assert game.phase is Phase.CLUES
+
+
+def test_voices_never_settle_it_early():
+    """Nobody knows who spoke, so only the host's window closes it."""
+    game = at_decision()
+    game.hear_decision(Choice.VOTE, 10)
+    assert game.phase is Phase.DECISION
+
+
+def test_hearing_zero_times_or_after_the_question_changes_nothing():
+    game = at_decision()
+    game.hear_decision(Choice.VOTE, 0)
+    assert game.heard == []
+    game.close_decision()
+    with pytest.raises(GameError):
+        game.hear_decision(Choice.VOTE)
+
+
+def test_what_was_heard_is_forgotten_next_round_and_survives_a_restart():
+    game = at_decision()
+    game.hear_decision(Choice.CONTINUE, 2)
+    restored = Game.from_dict(json.loads(json.dumps(game.to_dict())))
+    assert restored.heard == [Choice.CONTINUE, Choice.CONTINUE]
+    game.close_decision()
+    play_round(game)
+    game.end_interrogation()
+    assert game.heard == []
+
+
+def test_a_save_from_before_voices_counted_restores():
+    data = at_decision().to_dict()
+    del data["heard"]
+    assert Game.from_dict(data).heard == []
 
 
 def test_a_player_can_change_their_decision_and_bad_choices_are_rejected():
@@ -290,6 +343,7 @@ def test_decisions_are_cleared_for_each_round():
 
 def test_discussion_ends_into_voting():
     game = at_decision()
+    game.hear_decision(Choice.VOTE)  # guess: a tie or silence means another round
     game.close_decision()
     with pytest.raises(GameError):
         game.record_vote("Ana", "Ben")
@@ -517,6 +571,7 @@ def test_play_again_keeps_scores_and_resets_the_round():
         game.confirm_word(name)
     play_round(game)
     game.end_interrogation()
+    game.hear_decision(Choice.VOTE)  # guess: a tie or silence means another round
     game.close_decision()
     game.end_discussion()
     game.close_voting()
@@ -572,6 +627,7 @@ def test_restored_game_plays_on_to_the_same_result():
     for g in (game, restored):
         play_round(g)
         g.end_interrogation()
+        g.hear_decision(Choice.VOTE)  # guess: a tie or silence means another round
         g.close_decision()
         g.end_discussion()
         vote_all_for(g, g.impostor, crew(g)[0])

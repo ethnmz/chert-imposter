@@ -67,7 +67,7 @@ class Director:
         self._revealed = False
         self._checking_in = False  # players are joining by text
         self._voting_by_text = False
-        self._deciding_by_text = False
+        self._deciding = False
         self._board: tuple[int, float] | None = None  # (round, since when) its clues are shown
         self._reaction: tuple[str, float] | None = None  # (face, until when)
         self._laughing = False
@@ -88,8 +88,9 @@ class Director:
                 self._checking_in = False
         elif game.phase is Phase.VOTING and text == script.vote_by_text():
             self._voting_by_text = True
-        elif game.phase is Phase.DECISION and text == script.decision_by_text():
-            self._deciding_by_text = True
+        elif game.phase is Phase.DECISION and text in (script.decision_prompt(),
+                                                       script.decision_prompt(by_text=True)):
+            self._deciding = True
         elif game.phase is Phase.CLUES:
             # The next player is asked: she is all ears again.
             skipped = [script.clue_skipped(player) for player in game.players]
@@ -158,7 +159,7 @@ class Director:
         if phase is not Phase.VOTING:
             self._voting_by_text = False
         if phase is not Phase.DECISION:
-            self._deciding_by_text = False
+            self._deciding = False
         if phase is not Phase.INTERROGATION:
             self._laughing = False
         player, kind, source = self._waiting or (None, "", "")
@@ -189,11 +190,8 @@ class Director:
                 return Scene(face=self._reacting())
             return Scene(face="smug" if self._saying else "thinking")
         if phase is Phase.DECISION:
-            if self._deciding_by_text:
-                return Scene(icon="two ways", dots=(len(game.decisions), len(game.players)))
-            if player:
-                return Scene(name=player, label=LABELS["decision"], face="listening")
-            return Scene(icon="two ways")
+            # Everyone shouts it at once (CHE-49): she listens to the whole call.
+            return Scene(icon="two ways", face="listening" if self._deciding else "plain")
         if phase is Phase.TIEBREAK and (self._saying == script.votes_in()
                                         or self._effect == "votes_done"):
             return Scene(icon="tick", face="happy")

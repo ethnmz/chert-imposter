@@ -1,8 +1,8 @@
 """The FaceTime game host (CHE-20): when to say which line, and what to record.
 
 What the host says comes from `game.script` (CHE-11). The only extra lines are
-the ones a single mixed audio feed forces: per-player decision and vote turns
-when players can't text, and collecting names by voice when there is no players.json (rehearsals).
+the ones a single mixed audio feed forces: per-player vote turns when players
+can't text, and collecting names by voice when there is no players.json (rehearsals).
 
 Every change to the game goes through `act(fn)`, which applies `fn(game)`.
 Pass `GameSession.run` so the host and iMessage (`imessage.play.handle_text`)
@@ -18,7 +18,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Protocol
 
-from facetime.answers import (calls_vote, confirmed, decision, play_again, player_count,
+from facetime.answers import (calls_vote, confirmed, count_decisions, play_again, player_count,
                               roster_name, spoken_name)
 from game import script
 
@@ -31,8 +31,7 @@ ONE_AT_A_TIME = "I hear everyone through one line, so please talk one at a time.
 TEXT_WAIT = 14  # seconds to wait for a texted answer after offering it (inside ask's 15 s)
 WORD_PAUSE = 5  # seconds to read the word text before the clues start (CHE-29)
 VOTE_SECONDS = 30  # how long players have to text their vote (CHE-29)
-DECISION_SECONDS = 15  # how long players have to text ROUND or VOTE after a round
-DECISION_REMINDER = 6  # one spoken reminder if a ROUND or VOTE is still missing by then
+DECISION_SECONDS = 5  # "round or vote?" is shouted out, and texts count too (CHE-49)
 VOTE_REMINDER = 15  # one spoken reminder if a vote is still missing by then
 TIE_WARNING = 10  # seconds left when the host asks again for the group's pick after a tie
 CHECKIN_SECONDS = 45  # how long players have to text their name at the start of a call
@@ -370,31 +369,53 @@ async def break_tie(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
         waited += poll
 
 
-async def collect_text_decisions(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
-    """Everyone texts ROUND or VOTE at once (`imessage.play.handle_text` records it),
-    so nobody hears the others' answers first and the host doesn't go round the call.
+async def collect_decisions(game: "Game", call: Call, act=None, sleep=asyncio.sleep, *,
+                            by_text=False, poll=0.2):
+    """"Round or vote?" asked once, and everyone shouts it at once (CHE-49).
 
-    Returns when the last answer is in (the game then decides by itself) or after
-    DECISION_SECONDS, with a pop per answer and one spoken reminder, so the wait is
-    never silent (the Dec 29 call had 15 s of nothing here). It never stops early on a clear majority: a late VOTE would then
-    end the discussion, and a late ROUND could be taken as a clue (CHE-41).
-    The caller closes the decision: missing answers don't count.
+    For DECISION_SECONDS the host listens to the whole call: the call is one mixed track,
+    so it can't tell who said what. Every "round" or "vote" heard counts once
+    (`answers.count_decisions`, then `Game.hear_decision`), and so does each player's text
+    (`imessage.play.handle_text`). A pop for each. Returns after the window, or sooner if
+    every player has texted. The caller closes the decision.
     """
-    from game import Phase
+    from game import Choice, Phase
 
-    await call.say(script.decision_by_text())
-    waited, reminded, heard = 0.0, False, len(game.decisions)
-    while game.phase == Phase.DECISION and waited < DECISION_SECONDS:
-        if len(game.decisions) > heard:
-            heard += 1
-            await effect(call, "clue_in")
-        if not reminded and waited >= DECISION_REMINDER:
-            reminded = True
-            missing = [p for p in game.players if p not in game.decisions]
-            if game.phase == Phase.DECISION and missing:  # not settled during the pop
-                await call.say(script.waiting_for_decisions(missing))
-        await sleep(poll)
-        waited += poll
+    act = act or direct(game)
+    await call.say(script.decision_prompt(by_text))
+
+    async def hear():
+        try:
+            while True:
+                rounds, votes = count_decisions(await call.receive(None, "decision", "voice"))
+                if rounds or votes:
+                    def add(g, rounds=rounds, votes=votes):
+                        if g.phase == Phase.DECISION:
+                            g.hear_decision(Choice.CONTINUE, rounds)
+                            g.hear_decision(Choice.VOTE, votes)
+                    await act(add)
+                    await effect(call, "clue_in")
+                await asyncio.sleep(0)  # chatter: keep listening
+        except Exception:  # a broken listener must not end the game: the window still runs
+            log.exception("Stopped listening for round or vote; texts still count")
+            await asyncio.Event().wait()
+
+    async def texted():
+        heard = len(game.decisions)
+        while game.phase == Phase.DECISION:
+            if len(game.decisions) > heard:
+                heard = len(game.decisions)
+                await effect(call, "clue_in")
+            await asyncio.sleep(poll)
+
+    timer = asyncio.ensure_future(sleep(DECISION_SECONDS))
+    tasks = [asyncio.ensure_future(hear()), asyncio.ensure_future(texted())]
+    try:
+        await asyncio.wait([timer, tasks[1]], return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in (timer, *tasks):
+            task.cancel()
+        await asyncio.gather(timer, *tasks, return_exceptions=True)
 
 
 async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *, room=None,
@@ -477,21 +498,7 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
                 await call.say(script.last_round_done(game.format.max_rounds))
         if game.phase == Phase.DECISION:
             await effect(call, "decide")
-            if text_votes:
-                await collect_text_decisions(game, call, sleep)
-            else:
-                await call.say(script.decision_prompt())
-            choice = {"continue": Choice.CONTINUE, "vote": Choice.VOTE}
-            for player in [p for p in game.players if not text_votes]:
-                if game.phase != Phase.DECISION:
-                    break
-                if player in game.decisions:
-                    continue  # already answered by text
-                answer, _ = await ask(call, player, "decision", f"{player}, round or guess?")
-                key = decision(answer)
-                if key in choice:
-                    await act(when(Phase.DECISION, player=player)(
-                        lambda g, p=player, c=choice[key]: g.record_decision(p, c)))
+            await collect_decisions(game, call, act, sleep, by_text=text_votes)
             await act(when(Phase.DECISION)(lambda g: g.close_decision()))
             await call.say(script.decision_result(game.phase == Phase.CLUES))
 

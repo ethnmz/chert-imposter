@@ -144,7 +144,10 @@ class Game:
         self.turn = 0
         self.clues: list[dict] = []
         self.interrogations: list[dict] = []
-        self.decisions: dict[str, Choice] = {}
+        self.decisions: dict[str, Choice] = {}  # "round or guess?" by text, one per player
+        # ...and by voice (CHE-49): one entry per "round" or "vote" heard. The call is one
+        # mixed track, so these can't be told apart by player and aren't limited to one each.
+        self.heard: list[Choice] = []
         self.votes: dict[str, str] = {}
         self.tied: list[str] = []  # who tied for the most votes
         self.picks: dict[str, str] = {}  # tiebreak: player -> which tied player they texted
@@ -232,6 +235,7 @@ class Game:
         self.clues = []
         self.interrogations = []
         self.decisions = {}
+        self.heard = []
         self.votes = {}
         self.tied = []
         self.picks = {}
@@ -287,23 +291,33 @@ class Game:
         """After the format's last round there is no "another round" question: straight to discussion."""
         self._require(Phase.INTERROGATION)
         self.decisions = {}
+        self.heard = []
         self.phase = Phase.DISCUSSION if self.round >= self.format.max_rounds else Phase.DECISION
 
     # ---- another round or vote --------------------------------------------
 
     def record_decision(self, name: str, choice: Choice) -> None:
+        """A texted ROUND or VOTE. A player's later text replaces their earlier one."""
         self._require(Phase.DECISION)
         self.decisions[self._player(name)] = Choice(choice)
         self._advance_if_complete()
 
-    def close_decision(self) -> None:
-        """Timeout: decide with the answers so far. A tie, or no answers, means vote."""
+    def hear_decision(self, choice: Choice, times: int = 1) -> None:
+        """"Round" or "vote" said on the call, `times` times (CHE-49). Nobody knows who said
+        it, so it never settles the question early: the host closes it after the window."""
         self._require(Phase.DECISION)
-        counts = Counter(self.decisions.values())
-        if counts[Choice.CONTINUE] > counts[Choice.VOTE]:
-            self._start_round()
-        else:
+        self.heard += [Choice(choice)] * max(0, times)
+
+    def close_decision(self) -> None:
+        """The window is over: decide with the texts and everything heard, all counted alike.
+        More VOTE than ROUND means vote; a tie, or nothing at all, means another round
+        (CHE-49). The round cap still ends it: after the last round nobody is asked."""
+        self._require(Phase.DECISION)
+        counts = Counter(self.decisions.values()) + Counter(self.heard)
+        if counts[Choice.VOTE] > counts[Choice.CONTINUE]:
             self.phase = Phase.DISCUSSION
+        else:
+            self._start_round()
 
     # ---- discussion and voting --------------------------------------------
 
@@ -400,6 +414,7 @@ class Game:
             "clues": [dict(c) for c in self.clues],
             "interrogations": [dict(i) for i in self.interrogations],
             "decisions": {p: c.value for p, c in self.decisions.items()},
+            "heard": [c.value for c in self.heard],
             "votes": dict(self.votes),
             "tied": list(self.tied),
             "picks": dict(self.picks),
@@ -424,6 +439,7 @@ class Game:
         game.clues = [dict(c) for c in data["clues"]]
         game.interrogations = [dict(i) for i in data["interrogations"]]
         game.decisions = {p: Choice(c) for p, c in data["decisions"].items()}
+        game.heard = [Choice(c) for c in data.get("heard", [])]  # older saves: nothing heard
         game.votes = dict(data["votes"])
         game.tied = list(data.get("tied", []))  # older saves have no tiebreak
         game.picks = dict(data.get("picks", {}))
