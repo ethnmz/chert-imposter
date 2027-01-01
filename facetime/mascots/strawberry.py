@@ -1,9 +1,12 @@
 """Kiss, Marry, Kill: a strawberry shaped like a heart."""
-from facetime.mascots.kit import Character, Patch, mirrored, oval, smooth
+from facetime.mascots.kit import Backdrop, Character, Patch, mirrored, oval, smooth, strewn
 
 RED, SEED, LEAF, STEM = "#ff7389", "#ffe08a", "#6fd08c", "#4fb572"
 
 _seeds = [(0.0, -0.52), (0.42, -0.5), (0.76, -0.28), (0.74, 0.12), (0.5, 0.45), (0.22, 0.7)]
+
+# Hearts.
+_heart = Patch("#ffffff1c", mirrored((0, -0.09), (0.08, -0.16), (0.17, -0.1), (0.13, 0.03), (0, 0.16)))
 
 MASCOT = Character(
     name="Smooch", game="kiss marry kill", body=RED, shade="#d42f56", blush="#ffa3a0",
@@ -18,4 +21,5 @@ MASCOT = Character(
         Patch(LEAF, smooth((0.0, -0.84), (-0.34, -0.9), (-0.66, -0.74), (-0.36, -0.66), (-0.04, -0.68))),
         Patch(LEAF, smooth((-0.17, -0.82), (0.17, -0.82), (0.13, -0.58), (0.0, -0.42), (-0.13, -0.58))),
     ),
+    backdrop=Backdrop("#6d1459", "#932476", "#b9509d", strewn(_heart)),
 )

@@ -9,6 +9,7 @@ from livekit import rtc
 from livekit.agents.voice import io
 from PIL import Image, ImageChops, ImageColor, ImageDraw
 
+from facetime.mascots import pick
 from facetime import camera, visualizer
 from facetime.visualizer import HEIGHT, WIDTH, LevelTap, Meter, Stage
 
@@ -169,9 +170,11 @@ async def test_the_winner_card_is_shown_on_the_stage_then_the_mascot_comes_back(
     monkeypatch.setattr(visualizer.rtc.LocalVideoTrack, "create_video_track", MagicMock())
     monkeypatch.setattr(camera, "WINNER_SECONDS", 0.6)  # long enough to fade in
     red = Image.new("RGB", (WIDTH, HEIGHT), "#ff0000")
-    monkeypatch.setattr(camera, "card_image", lambda result, foot=0: red)
+    asked = []
+    monkeypatch.setattr(camera, "card_image",
+                        lambda result, foot=0, who=None: asked.append(who) or red)
     place = room()
-    stage = Stage(place, Meter())
+    stage = Stage(place, Meter(), who=pick("shrimp"))
     await stage.open()
 
     def corner_pixel():
@@ -179,6 +182,7 @@ async def test_the_winner_card_is_shown_on_the_stage_then_the_mascot_comes_back(
         return Image.frombytes("RGBA", (WIDTH, HEIGHT), bytes(frame.data)).getpixel((5, 5))[:3]
     try:
         await camera.show_winner(place, NS(outcome=game.Outcome.CREW_WINS))
+        assert asked == [pick("shrimp")]  # on her own background
         assert corner_pixel() == (255, 0, 0)  # the card was on screen to the end
         assert stage._scene.face == "happy" and stage._tuck > 0  # mascot small beside it
         assert place.local_participant.publish_track.await_count == 1  # no second track
@@ -192,7 +196,7 @@ def test_the_mascot_is_sad_on_a_winner_card_with_no_winner():
     import game
 
     async def run():
-        stage = MagicMock()
+        stage = MagicMock(who=pick("impostor"))
         stage.hold_card = AsyncMock()
         visualizer._stages[1] = stage
         try:

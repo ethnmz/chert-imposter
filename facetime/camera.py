@@ -50,9 +50,10 @@ def card(result, draw=None):
     return rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA, image.convert("RGBA").tobytes())
 
 
-def card_image(result, foot=0):
+def card_image(result, foot=0, who=None):
     """The winner card as a picture. `foot` pixels along the bottom are left
-    empty (for the mascot, when the card is shown on the host's tile)."""
+    empty (for the mascot, when the card is shown on the host's tile). It is on
+    `who`'s background, or Mellow's."""
     top = sorted(result.scores.items(), key=lambda kv: (-kv[1], name_key(kv[0])))[:3]  # same order as script.scoreboard
     return lines_image(winner_caption(result), (
         (f"{result.impostor} was the Impostor", 42, ACCENT, 26),
@@ -60,15 +61,16 @@ def card_image(result, foot=0):
         (f"Impostor: {result.odd_word}", 34, SOFT, 26),
         ("   ".join(f"{name} {score}" for name, score in top), 32, SCORE, 14),
         ("Vote tied" if len(result.accused) > 1 else "", 26, SOFT, 0),
-    ), foot)
+    ), foot, who)
 
 
-def lines_image(caption, lines, foot=0):
+def lines_image(caption, lines, foot=0, who=None):
     """The last card of any game: `caption` as big as it fits, then smaller `lines`,
-    each (text, size, colour, space below). Empty ones are left out."""
+    each (text, size, colour, space below). Empty ones are left out. `who`: see `card_image`."""
+    from facetime.mascots import MELLOW
     from facetime.visualizer import backdrop
 
-    image = backdrop()
+    image = backdrop(who or MELLOW)
     draw = ImageDraw.Draw(image)
     shrink = 0.8 if foot else 1.0  # less room: the smaller lines give some up
     rest = []  # (text, font, colour, space below)
@@ -102,7 +104,7 @@ async def show_winner(room, result, draw=None, won=None):
         from facetime.visualizer import CORNER_ROOM, Scene
         from game import Outcome
 
-        image = await asyncio.to_thread(draw or card_image, result, CORNER_ROOM)
+        image = await asyncio.to_thread(draw or card_image, result, CORNER_ROOM, stage.who)
         if won is None:
             won = result.outcome in (Outcome.CREW_WINS, Outcome.IMPOSTOR_WINS)
         mood = Scene(face="happy", hop=True) if won else Scene(face="sad")

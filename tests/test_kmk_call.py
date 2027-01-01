@@ -433,6 +433,8 @@ async def test_the_last_card_is_shown_without_an_impostor(monkeypatch):
     held = []
 
     class Stage:
+        who = mascots.pick("kiss marry kill")
+
         async def hold_card(self, image, seconds, scene):
             held.append(scene)
     monkeypatch.setattr(visualizer, "stage_of", lambda room: Stage())

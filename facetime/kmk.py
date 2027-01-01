@@ -12,6 +12,7 @@ import asyncio
 import logging
 import time
 
+from facetime import mascots
 from facetime.answers import play_again
 from facetime.camera import lines_image, show_winner
 from facetime.host import (CALL_MARGIN, ONE_AT_A_TIME, all_known, ask, check_in, direct, effect,
@@ -20,7 +21,7 @@ from facetime.look import ACCENT, SOFT
 from facetime.scenes import Director
 from facetime.visualizer import Scene
 from game import script as shared
-from game.kmk import ACTIONS, MAX_PLAYERS, MIN_PLAYERS, ROUNDS, KissMarryKill, Phase, script
+from game.kmk import ACTIONS, KIND, MAX_PLAYERS, MIN_PLAYERS, ROUNDS, KissMarryKill, Phase, script
 from game.kmk.picks import read_picks
 
 log = logging.getLogger(__name__)
@@ -204,14 +205,15 @@ async def tell(game: KissMarryKill, call, act, recap=None) -> None:
     await act(lambda g: g.mark_revealed() if g.phase is Phase.RESULT else None)
 
 
-def card_image(result, foot=0):
+def card_image(result, foot=0, who=None):
     """The last card, for the host's tile. `foot`: see `facetime.camera.card_image`."""
     favorites = [(f"Most {word}: {result.favorites[action]}", 34, SOFT, 8)
                  for action, word in (("marry", "married"), ("kill", "killed"))
                  if action in result.favorites]
     return lines_image(script.caption(result).upper(),
                        [(script.subtitle(result), 42, ACCENT, 22),
-                        (script.least_alike(result), 34, SOFT, 8), *favorites], foot)
+                        (script.least_alike(result), 34, SOFT, 8), *favorites], foot,
+                       who or mascots.pick(KIND))
 
 
 async def show_card(room, result) -> None:

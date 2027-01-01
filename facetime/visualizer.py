@@ -17,13 +17,14 @@ import math
 import time
 from collections import deque
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 import numpy as np
 from livekit import rtc
 from livekit.agents.voice import io
 from PIL import Image, ImageColor, ImageDraw, ImageOps
 
-from facetime.look import ACCENT, CENTRE, EDGE, IDLE, INK, PANEL, RAYS, SOFT, font as type_at
+from facetime.look import ACCENT, INK, PANEL, RAYS, font as type_at
 from facetime.mascot import AWAY, FACES, ICONS, LOOKS, Look, Mascot, draw as draw_mascot, lids, \
     look_for
 from facetime.mascots import MELLOW, Character
@@ -141,14 +142,29 @@ class LevelTap(io.AudioOutput):
         self._meter.clear()
 
 
-def backdrop() -> Image.Image:
-    """The stage colour, a little lighter in the middle. No text: FaceTime crops and
-    shrinks the tile, and the mascot reads at any size."""
+def backdrop(who: Character = MELLOW) -> Image.Image:
+    """`who`'s own background, to draw on. No text: FaceTime crops and shrinks the tile,
+    and the mascot reads at any size."""
+    return _backdrop(who).copy()
+
+
+@lru_cache(maxsize=8)
+def _backdrop(who: Character) -> Image.Image:
+    """Its colour, a little lighter in the middle, with its pattern. Made once."""
+    behind = who.backdrop
     ys, xs = np.mgrid[0:HEIGHT, 0:WIDTH]
     distance = np.hypot((xs - WIDTH / 2) / (WIDTH / 2), (ys - HEIGHT / 2) / (HEIGHT / 2))
     glow = np.clip(1.0 - distance / 1.25, 0.0, 1.0)[..., None] ** 2
-    edge, centre = np.array(ImageColor.getrgb(EDGE)), np.array(ImageColor.getrgb(CENTRE))
-    return Image.fromarray((edge + (centre - edge) * glow).astype(np.uint8), "RGB")
+    edge, centre = (np.array(ImageColor.getrgb(c)) for c in (behind.edge, behind.centre))
+    image = Image.fromarray((edge + (centre - edge) * glow).astype(np.uint8), "RGB")
+    if behind.pattern:  # drawn at twice the size, for smooth edges
+        image = image.resize((WIDTH * 2, HEIGHT * 2), Image.BILINEAR)
+        draw = ImageDraw.Draw(image, "RGBA")
+        for patch in behind.pattern:
+            draw.polygon([((MIDDLE[0] + x * RADIUS) * 2, (MIDDLE[1] + y * RADIUS) * 2)
+                          for x, y in patch.points], fill=patch.colour)
+        image = image.reduce(2)
+    return image
 
 
 @dataclass(frozen=True)
@@ -160,7 +176,7 @@ class Scene:
     name: str | None = None  # whose turn it is: shown on a card, the mascot tucked in a corner
     label: str = ""  # small line above the name: what they are asked for
     clues: tuple[tuple[str, str], ...] = ()  # the round's (player, clue) pairs, on one card
-    title: str = ""  # a heading over those pairs, or beside the photos
+    title: str = ""  # a line beside the photos
     photos: tuple[tuple[int, str], ...] = ()  # (number, celebrity): one fills the card, three share it
     dots: tuple[int, int] | None = None  # (done, of): a row of dots along the bottom
     left: float | None = None  # part of the time still left, 1 to 0: a ring round the mascot
@@ -201,29 +217,19 @@ def _plain(text: str) -> str:
     return " ".join(kept.split()) or "..."
 
 
-def clue_board(clues, title: str = "") -> Image.Image:
-    """A round's clues, one short line each, as a picture the size of the square. Under a
-    `title`, the left column is only as wide as it needs to be."""
+def clue_board(clues) -> Image.Image:
+    """A round's clues, one short line each, as a picture the size of the square."""
     card = Image.new("RGBA", (HEIGHT, HEIGHT), (0, 0, 0, 0))
     draw = ImageDraw.Draw(card)
-    row = min(82, (324 - (64 if title else 0)) // max(1, len(clues)))
-    middle, half = 216, (row * len(clues) + 20 + (64 if title else 0)) / 2
-    size, left = round(row * 0.44), 200
-    if title:
-        left = 60 + min(126, max(round(draw.textlength(name, font=type_at(size)))
-                                 for name, _ in clues)) + 22
+    row = min(82, 324 // max(1, len(clues)))
+    middle, half = 216, (row * len(clues) + 20) / 2
     draw.rounded_rectangle((36, middle - half, HEIGHT - 36, middle + half), 40, fill=PANEL + (255,))
-    top = middle - half + 10
-    if title:
-        text, font = _fit(draw, _plain(title), 44, 410, 24)
-        draw.text((HEIGHT / 2, top + 36), text, font=font, fill=SOFT, anchor="mm")
-        top += 64
     for index, (name, clue) in enumerate(clues):
-        y = top + row * (index + 0.5)
-        text, font = _fit(draw, _plain(name), size, 126, 18)
+        y = middle - half + 10 + row * (index + 0.5)
+        text, font = _fit(draw, _plain(name), round(row * 0.44), 126, 18)
         draw.text((60, y), text, font=font, fill=ACCENT, anchor="lm")
-        text, font = _fit(draw, _plain(clue), round(row * 0.62), HEIGHT - 60 - left, 22)
-        draw.text((left, y), text, font=font, fill=INK, anchor="lm")
+        text, font = _fit(draw, _plain(clue), round(row * 0.62), 280, 22)
+        draw.text((200, y), text, font=font, fill=INK, anchor="lm")
     return card
 
 
@@ -309,10 +315,9 @@ def _mix(a: float, b: float, share: float) -> float:
 
 
 class Painter:
-    """Draws the tile. The background and the name cards are made once."""
+    """Draws the tile. The name cards are made once."""
 
     def __init__(self):
-        self._base = backdrop()
         # Only the middle square is redrawn: FaceTime cuts the sides off in a
         # group call, so nothing is ever drawn outside it.
         self._left = (WIDTH - HEIGHT) // 2
@@ -324,15 +329,15 @@ class Painter:
         self._way = (np.arctan2(down, across) / (2 * math.pi) * 4096).astype(np.int32) & 4095
 
     def _card(self, name, label: str) -> Image.Image:
-        """The card for a name or, given a round's (player, clue) pairs, for its clues
-        (`label` is then their title), or given (number, celebrity) pairs, for their photos."""
+        """The card for a name or, given a round's (player, clue) pairs, for its clues.
+        Given (number, celebrity) pairs, for their photos, with `label` beside them."""
         if (name, label) not in self._cards:
             if len(self._cards) > 32:
                 self._cards.clear()
             if isinstance(name, str):
                 drawn = name_card(name, label)
             else:
-                drawn = (photo_board if isinstance(name[0][0], int) else clue_board)(name, label)
+                drawn = photo_board(name, label) if isinstance(name[0][0], int) else clue_board(name)
             self._cards[name, label] = drawn
         return self._cards[name, label]
 
@@ -349,7 +354,7 @@ class Painter:
         """
         scene = scene or Scene()
         tucked = ease(tuck)
-        image = (base or self._base).copy()
+        image = (base or _backdrop(mascot.who)).copy()
         if card and tucked > 0.0:
             panel = self._card(*card)
             if old_card and swap < 1.0:
@@ -357,9 +362,10 @@ class Painter:
             see = panel.getchannel("A").point(lambda value: int(value * tucked * 0.94))
             image.paste(panel, (self._left, round(-24 * (1.0 - tucked))), see)
         if mascot.party > 0.0 and tucked < 1.0:  # gone once a card is up: it would be hard to read
-            self._rays(image, mascot.moment, mascot.party, 1.0 - tucked)
+            self._rays(image, mascot.moment, mascot.party, 1.0 - tucked,
+                       mascot.who.backdrop.light)
         if scene.dots and marks > 0.0:
-            self._dots(image, scene.dots, marks * (1.0 - tucked), mascot.who.body)
+            self._dots(image, scene.dots, marks * (1.0 - tucked), mascot.who)
         if mascot.size > 0.01:
             if halo > 0.0 and scene.left is not None:
                 self._countdown(image, mascot, scene, halo)
@@ -378,24 +384,25 @@ class Painter:
         mask = layer if see >= 1.0 else layer.getchannel("A").point(lambda v: int(v * see))
         image.paste(layer, (left, top), mask)
 
-    def _rays(self, image, moment: float, grown: float, see: float) -> None:
+    def _rays(self, image, moment: float, grown: float, see: float, light: str) -> None:
         """Rays behind her, turning slowly, that shoot out as `grown` goes from 0 to 1.
         They fill the whole tile, as the background does."""
         turns = np.arange(4096) / 4096 - moment * RAY_TURN / (2 * math.pi)
         apart = np.abs((turns * RAY_COUNT) % 1.0 - 0.5) / RAY_COUNT * 360  # degrees off a ray's middle
         which = np.floor(turns * RAY_COUNT) % 2
         tip = np.clip(grown * (math.hypot(*MIDDLE) + 1) - self._far, 0.0, 1.0) if grown < 1.0 else None
-        for index, (colour, strength) in enumerate(zip(RAYS, (1.0, 0.9))):
+        for index, (colour, strength) in enumerate(zip((RAYS[0], light), (1.0, 0.9))):
             edge = np.clip((7.5 - apart) / 0.3 + 0.5, 0.0, 1.0) * (which == index)
             mask = (edge * 255 * strength * see).astype(np.uint8)[self._way]
             if tip is not None:
                 mask = (mask * tip).astype(np.uint8)
             image.paste(ImageColor.getrgb(colour), (0, 0), Image.fromarray(mask))
 
-    def _dots(self, image, dots, see: float, colour: str) -> None:
+    def _dots(self, image, dots, see: float, who: Character) -> None:
         """One dot per player; each swells and fills as they come in."""
         done, total = dots[0], max(1, min(8, dots[1]))
-        idle, full = (ImageColor.getrgb(colour) for colour in (IDLE, colour))
+        idle, full = (ImageColor.getrgb(colour) for colour in
+                      (who.backdrop.idle or who.backdrop.light, who.body))
 
         def drawing(draw, at):
             for index in range(total):
@@ -416,7 +423,8 @@ class Painter:
         def drawing(draw, at):
             x, y = at(mascot.x, mascot.y)
             box = [x - 3 * radius, y - 3 * radius, x + 3 * radius, y + 3 * radius]
-            draw.arc(box, 0, 360, fill=ImageColor.getrgb(EDGE) + (200,), width=round(3 * thick))
+            draw.arc(box, 0, 360, fill=ImageColor.getrgb(mascot.who.backdrop.edge) + (200,),
+                     width=round(3 * thick))
             if left > 0.0:
                 colour = self._time_colour(scene)
                 draw.arc(box, -90, -90 + 360 * left, fill=colour, width=round(3 * thick))
@@ -459,6 +467,7 @@ class Stage:
 
     def __init__(self, room, meter: Meter, clock=time.monotonic, who: Character = MELLOW):
         self.who = who  # may be changed while she is on screen
+        _backdrop(who)  # ready before the first frame
         self._room = room
         self._meter = meter
         self._clock = clock
@@ -564,7 +573,7 @@ class Stage:
                         left=left, seconds=seconds)
         base = self._behind
         if base is not None and self._fade < 1.0:
-            base = Image.blend(self._painter._base, base, ease(self._fade))
+            base = Image.blend(_backdrop(self.who), base, ease(self._fade))
         data = self._painter.picture(mascot, scene=shown, card=self._card, tuck=self._tuck,
                                      base=base, marks=ease(self._marks), halo=self._halo,
                                      old_card=self._old_card, swap=self._swap)

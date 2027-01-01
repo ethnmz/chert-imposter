@@ -1,5 +1,5 @@
 """How Well Do You Know Me: half an avocado, who knows the other half by heart."""
-from facetime.mascots.kit import Character, Patch, mirrored
+from facetime.mascots.kit import Backdrop, Character, Patch, mirrored
 
 FLESH, RIM, SKIN, STONE = "#e6f08f", "#b5d957", "#4f9e4b", "#c98552"
 
@@ -10,6 +10,10 @@ def _inside(share):
     return mirrored(*((x * share, y * share) for x, y in _half))
 
 
+# Slanted stripes, like wrapping paper.
+_stripes = tuple(Patch("#ffffff12", ((x, 1.9), (x + 0.22, 1.9), (x + 2.42, -1.9), (x + 2.2, -1.9)))
+                 for x in (step * 0.5 - 5.6 for step in range(18)))
+
 MASCOT = Character(
     name="Avi", game="how well do you know me", body=FLESH, shade="#9dbb3f", blush="#ffab8f",
     edge=mirrored(*_half),
@@ -18,4 +22,5 @@ MASCOT = Character(
            # Her stone is a heart, under her smile.
            Patch(STONE, mirrored((0, 0.5), (0.07, 0.44), (0.17, 0.43), (0.23, 0.52), (0.17, 0.64),
                                  (0.06, 0.75), (0, 0.79)))),
+    backdrop=Backdrop("#99400f", "#bb5519", "#dd8a52", _stripes),
 )
