@@ -1,5 +1,5 @@
 """Would You Rather: a shrimp, curled up like a question mark."""
-from facetime.mascots.kit import Character, Patch, line, oval, smooth
+from facetime.mascots.kit import Backdrop, Character, Patch, line, oval, smooth
 
 FLESH, BAND, DEEP = "#ff9e85", "#ffc9b6", "#f4745f"
 
@@ -11,6 +11,17 @@ _tail = ((-0.08, 0.58, 0.36), (0.22, 0.68, 0.33), (0.5, 0.62, 0.29), (0.73, 0.44
 def _leg(x, y):
     return Patch(DEEP, line(0.12, (x, y), (x - 0.06, y + 0.24), tip=0.07))
 
+
+# Under the sea: bubbles, and weed along the bottom.
+_bubbles = tuple(Patch(colour, oval(x + off * size, y - off * size, size * part)) for x, y, size in (
+    (-1.45, -1.2, 0.16), (-1.2, -0.85, 0.07), (-1.5, 0.1, 0.1), (1.4, -1.3, 0.1), (1.5, -0.8, 0.17),
+    (1.3, 0.85, 0.08), (-0.5, -1.5, 0.08), (0.6, -1.55, 0.06), (1.55, 0.3, 0.06), (-2.3, -0.6, 0.2),
+    (-2.7, 0.4, 0.1), (2.3, -1.2, 0.12), (2.6, 0.0, 0.2), (2.1, 0.7, 0.08))
+    for colour, off, part in (("#ffffff22", 0, 1.0), ("#ffffff55", -0.38, 0.2)))
+_weed = tuple(Patch("#00000024", line(0.17, (x, 1.95), (x - 0.1, 1.95 - tall * 0.35),
+                                      (x + 0.1, 1.95 - tall * 0.7), (x, 1.95 - tall), tip=0.04))
+              for x, tall in ((-2.9, 1.3), (-2.5, 0.9), (-2.1, 1.1), (-1.6, 1.0), (-1.3, 0.65), (1.25, 0.6),
+                              (1.55, 1.05), (2.0, 0.8), (2.4, 1.3), (2.9, 0.9)))
 
 MASCOT = Character(
     name="Scampi", game="would you rather", body=FLESH, shade="#e0604f", blush="#ff6f69",
@@ -30,4 +41,5 @@ MASCOT = Character(
           for ring, (x, y, size) in reversed(list(enumerate(_tail)))),
     ),
     sway=1.5,
+    backdrop=Backdrop("#045a66", "#0b7f8a", "#45aeb5", _bubbles + _weed),
 )

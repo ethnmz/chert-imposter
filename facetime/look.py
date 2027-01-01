@@ -10,9 +10,12 @@ from pathlib import Path
 from PIL import ImageFont
 
 # "Sky": a bright blue stage, a cream mascot, white type.
-EDGE, CENTRE = "#1f55e0", "#3f76f5"  # background: deeper at the edges, lighter in the middle
+# Mellow's background, deeper at the edges and lighter in the middle. The other mascots
+# have their own, in their files (`facetime.mascots`).
+EDGE, CENTRE = "#1f55e0", "#3f76f5"
 BODY, FACE, BLUSH = "#fff1dc", "#0d1a4d", "#ffb3a7"  # the mascot, its eyes and mouth, its cheeks
-# When someone wins: the rays that turn behind it, and the sparkles round it.
+# When someone wins: the rays that turn behind it (every second one is a lighter
+# background colour), and the sparkles round it.
 RAYS = ("#ffd166", "#6f97f8")
 SPARKLES = ("#ffffff", "#ffd166", "#b9ffd9")
 LID, SHADE, FOLD = "#fffaf1", "#eccba6", "#e6c39c"  # its flat top, its soft shading, the edge between
