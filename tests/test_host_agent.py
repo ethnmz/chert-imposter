@@ -227,6 +227,7 @@ async def test_turn_time_claude_calls_do_not_retry(monkeypatch):
                         lambda g, client: seen.setdefault("questions", client) and [])
     monkeypatch.setattr(script, "reveal_story", lambda r, client: seen.setdefault("story", client) and "")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("WORD_PAIRS", "claude")
     pick_pair, questions, story = host_agent.claude_helpers(host_agent.claude(), random.Random(1))
     session = await started()
     await pick_pair(); await questions(session.game); await story(None)
@@ -234,6 +235,23 @@ async def test_turn_time_claude_calls_do_not_retry(monkeypatch):
     assert seen["questions"].max_retries == 0 and seen["story"].max_retries == 0
     assert seen["questions"].timeout == host_agent.CLAUDE_TIMEOUT
     assert seen["story"].timeout == host_agent.STORY_TIMEOUT
+
+
+@pytest.mark.parametrize("setting, asks_claude", [(None, False), ("bank", False), ("claude", True), ("Claude", True)])
+async def test_word_pairs_come_from_the_bank_unless_claude_is_asked(monkeypatch, setting, asks_claude):
+    """CHE-48: the curated bank by default, even with a Claude key."""
+    from game import words
+    seen = []
+    monkeypatch.setattr(words, "choose_pair",
+                        lambda rng, client, **_: seen.append(client) or game.WordPair("Candy", "Mint", "Gum"))
+    if setting is None:
+        monkeypatch.delenv("WORD_PAIRS", raising=False)
+    else:
+        monkeypatch.setenv("WORD_PAIRS", setting)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    pick_pair, _, _ = host_agent.claude_helpers(host_agent.claude(), random.Random(1))
+    await pick_pair()
+    assert (seen[0] is not None) == asks_claude
 
 
 # ---- the call ends from the room side (Chert ends the call) -----------------

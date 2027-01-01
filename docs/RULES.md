@@ -210,3 +210,7 @@ Ethan's draft of the state machine (PR #4) made these calls. They are written ab
     - **The recap goes to each player privately**, because Chert's group chats can't take pictures. Before, it was one text in the group chat.
     - **A clue, vote or answer that counted gets a thumbs up** instead of a "received" text.
     - **If a picture can't be sent**, that player gets the same thing as text. Only a player who gets neither sits out (decision 8).
+
+## Decided Dec 30 (Ethan): a curated database of word pairs (CHE-48)
+
+30. **Word pairs come from a curated list, and none repeats until all have been played.** Claude's pairs were uneven, and the 74 built-in ones started to repeat. The pairs now live in `game/word_pairs.json`: 137 of them in 38 categories, at most 4 per category, none an obvious twin (CHE-36). Add or fix pairs there; an invalid entry is skipped with a warning. `played_pairs.json` (`PAIR_HISTORY`) now keeps the last 300, more than the list holds, so every pair is played once before any comes back, and then the ones played longest ago come back first. Each game still picks a category away from the last 6. `WORD_PAIRS=claude` brings back Claude's fresh pairs, with the list as fallback; the default is `bank`, even with a Claude key. `game.words.load_bank`, `pick_from_bank`, `facetime.host_agent.claude_helpers`.

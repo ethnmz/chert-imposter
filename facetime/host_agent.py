@@ -30,7 +30,10 @@ GAME picks the game: `impostor` (default) or `kmk` for Kiss, Marry, Kill
 and KMK_HISTORY (default played_celebs.json) remembers who was up on earlier calls.
 
 PAIR_HISTORY (default played_pairs.json) remembers the word pairs already
-played, so the next call gets a fresh one (CHE-31).
+played, so the next call gets a fresh one (CHE-31). WORD_PAIRS picks where
+pairs come from: `bank` (default), the curated game/word_pairs.json, rotated
+so none repeats until all have been played (CHE-48), or `claude`, a fresh
+pair from Claude each game, with the bank as fallback.
 
 Keep players.json and the game store out of git: they hold phone numbers.
 """
@@ -168,9 +171,12 @@ def claude_helpers(client, rng, played=None):
     unhurried = (client.with_options(max_retries=0, timeout=STORY_TIMEOUT)
                  if client is not None else None)
 
+    # The curated bank by default; Claude writes pairs only if asked (CHE-48).
+    writer = client if (os.environ.get("WORD_PAIRS") or "bank").lower() == "claude" else None
+
     async def pick_pair():
         pair = await asyncio.to_thread(
-            words.choose_pair, rng, client,
+            words.choose_pair, rng, writer,
             used=list(played.pairs), avoid_categories=played.recent_categories())
         played.add(pair)
         return pair

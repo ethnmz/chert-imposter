@@ -5,9 +5,12 @@ feeling or a use, so clues for one could plausibly fit the other, but that are
 not each other's obvious twin or rival (Karaoke / Comedy club, not Tennis /
 Pickleball; CHE-36).
 
-`choose_pair` is what the host calls. It asks Claude for a fresh pair when a
-client is given, checks the answer in plain code, and falls back to the
-curated `WORD_BANK` on any failure, so a game can always start.
+The curated pairs live in `word_pairs.json` (`WORD_BANK`, CHE-48), and by
+default every game takes one, rotating through all of them before any comes
+back. `choose_pair` is what the host calls. Given a Claude client (the host
+passes one only with `WORD_PAIRS=claude`), it asks Claude for a fresh pair
+instead, checks the answer in plain code, and falls back to the bank on any
+failure, so a game can always start.
 
 `PlayedPairs` remembers what was played across calls (CHE-31). A quick game
 is one game per call, so a list kept only for the call is always empty and
@@ -36,88 +39,30 @@ log = logging.getLogger(__name__)
 
 MODEL = "claude-opus-5-5"
 MAX_WORD_LENGTH = 30  # it has to be easy to say out loud and read in a text
-HISTORY_SIZE = 100  # pairs remembered across calls (more than the bank holds)
+HISTORY_SIZE = 300  # pairs remembered across calls: more than the bank holds, so it all rotates
 RECENT_CATEGORIES = 6  # the next pair's category differs from the last this many
 
-# Curated pairs: the fallback, and the examples Claude is shown.
-# CHE-36: not the obvious twin (Tennis / Pickleball). The two share a setting, a
-# feeling or a use, so honest clues overlap without the words being near-synonyms.
-WORD_BANK: tuple[WordPair, ...] = (
-    WordPair("Candy", "Sour Patch Kids", "Swedish Fish"),
-    WordPair("Candy", "Cotton candy", "Lollipop"),
-    WordPair("Snacks", "Popcorn", "Potato chips"),
-    WordPair("Snacks", "Trail mix", "Granola bar"),
-    WordPair("Fast food", "Chipotle", "Subway"),
-    WordPair("Fast food", "Chick-fil-A", "Taco Bell"),
-    WordPair("Food", "Sushi", "Tacos"),
-    WordPair("Food", "Ramen", "Mac and cheese"),
-    WordPair("Food", "Hot dog", "Corn on the cob"),
-    WordPair("Drinks", "Coffee", "Energy drink"),
-    WordPair("Drinks", "Boba", "Milkshake"),
-    WordPair("Drinks", "Lemonade", "Iced tea"),
-    WordPair("Breakfast", "Pancakes", "French toast"),
-    WordPair("Breakfast", "Cereal", "Oatmeal"),
-    WordPair("Desserts", "Birthday cake", "Ice cream"),
-    WordPair("Desserts", "S'mores", "Brownies"),
-    WordPair("Fruit", "Watermelon", "Pineapple"),
-    WordPair("Fruit", "Banana", "Avocado"),
-    WordPair("Animals", "Dolphin", "Penguin"),
-    WordPair("Animals", "Owl", "Bat"),
-    WordPair("Animals", "Sloth", "Koala"),
-    WordPair("Animals", "Raccoon", "Squirrel"),
-    WordPair("Pets", "Hamster", "Goldfish"),
-    WordPair("Pets", "Parrot", "Cat"),
-    WordPair("Places", "Beach", "Water park"),
-    WordPair("Places", "Library", "Museum"),
-    WordPair("Places", "Airport", "Hotel"),
-    WordPair("Places", "Gym", "Dance studio"),
-    WordPair("Places to go out", "Bowling alley", "Arcade"),
-    WordPair("Places to go out", "Karaoke", "Comedy club"),
-    WordPair("Places to go out", "Movie theater", "Concert"),
-    WordPair("Campus", "Dorm", "Frat house"),
-    WordPair("Campus", "Dining hall", "Food truck"),
-    WordPair("Campus", "Group project", "Final exam"),
-    WordPair("Apps", "Instagram", "Tinder"),
-    WordPair("Apps", "Spotify", "YouTube"),
-    WordPair("Apps", "Uber", "DoorDash"),
-    WordPair("Apps", "Venmo", "Snapchat"),
-    WordPair("Movies", "Harry Potter", "Star Wars"),
-    WordPair("Movies", "Frozen", "Titanic"),
-    WordPair("Movies", "Shrek", "Toy Story"),
-    WordPair("TV shows", "The Office", "Friends"),
-    WordPair("TV shows", "Survivor", "The Bachelor"),
-    WordPair("Video games", "Minecraft", "Animal Crossing"),
-    WordPair("Video games", "Mario Kart", "Wii Sports"),
-    WordPair("Sports", "Surfing", "Skateboarding"),
-    WordPair("Sports", "Golf", "Bowling"),
-    WordPair("Sports", "Boxing", "Ballet"),
-    WordPair("Sports", "Swimming", "Ice skating"),
-    WordPair("Holidays", "Halloween", "Mardi Gras"),
-    WordPair("Holidays", "Valentine's Day", "Mother's Day"),
-    WordPair("Holidays", "New Year's Eve", "Fourth of July"),
-    WordPair("Life events", "Wedding", "Prom"),
-    WordPair("Life events", "First date", "Job interview"),
-    WordPair("Life events", "Road trip", "Moving day"),
-    WordPair("Things at home", "Couch", "Hammock"),
-    WordPair("Things at home", "Shower", "Dishwasher"),
-    WordPair("Things at home", "Mirror", "Window"),
-    WordPair("Things you carry", "Backpack", "Suitcase"),
-    WordPair("Things you carry", "Umbrella", "Sunglasses"),
-    WordPair("Things you carry", "Phone", "Wallet"),
-    WordPair("Weather", "Thunderstorm", "Earthquake"),
-    WordPair("Weather", "Fog", "Snow"),
-    WordPair("Music", "Guitar", "Violin"),
-    WordPair("Music", "Drums", "DJ booth"),
-    WordPair("Jobs", "Teacher", "Babysitter"),
-    WordPair("Jobs", "Pilot", "Bus driver"),
-    WordPair("Jobs", "Chef", "Scientist"),
-    WordPair("Jobs", "Magician", "Clown"),
-    WordPair("Clothes", "Hoodie", "Pajamas"),
-    WordPair("Clothes", "Crocs", "Slippers"),
-    WordPair("Characters", "Batman", "Spider-Man"),
-    WordPair("Characters", "Vampire", "Zombie"),
-    WordPair("Characters", "Pirate", "Cowboy"),
-)
+BANK_FILE = Path(__file__).with_name("word_pairs.json")
+
+
+def load_bank(path: Path = BANK_FILE) -> tuple[WordPair, ...]:
+    """The curated pairs (CHE-48): a JSON list of {"category", "common", "odd"}.
+
+    Kept as data so pairs can be added or fixed without touching code. An
+    invalid entry is skipped with a warning; a missing or unreadable file is
+    an error, since the host can't deal without pairs.
+    """
+    pairs = []
+    for item in json.loads(path.read_text(encoding="utf-8")):
+        pair = WordPair(item["category"].strip(), item["common"].strip(), item["odd"].strip())
+        if is_valid_pair(pair):
+            pairs.append(pair)
+        else:
+            log.warning("Skipping invalid word pair in %s: %s", path, pair)
+    if not pairs:
+        raise ValueError(f"No usable word pairs in {path}")
+    return tuple(pairs)
+
 
 # The first pair anyone thinks of. Rejected if Claude suggests one (CHE-36).
 OBVIOUS_PAIRS: tuple[tuple[str, str], ...] = (
@@ -150,13 +95,6 @@ OBVIOUS_PAIRS: tuple[tuple[str, str], ...] = (
     ("Midterm", "Final"),
 )
 _OBVIOUS = {frozenset(map(name_key, pair)) for pair in OBVIOUS_PAIRS}
-
-
-# Categories Claude is asked for: the bank's, plus a few more for variety.
-CATEGORIES: tuple[str, ...] = tuple(sorted({p.category for p in WORD_BANK} | {
-    "Cities", "Board games", "School subjects", "Pizza toppings", "Cars", "Kitchen things",
-    "Things at a party", "Vacations", "Hobbies", "Childhood", "Bad habits", "Superpowers",
-}))
 
 
 class PlayedPairs:
@@ -223,22 +161,42 @@ def is_valid_pair(pair: WordPair) -> bool:
     return common != odd and common not in odd and odd not in common
 
 
+# Curated pairs (CHE-48): where pairs come from by default, the fallback when
+# Claude writes them, and the examples Claude is shown. CHE-36: not the obvious
+# twin (Tennis / Pickleball). The two share a setting, a feeling or a use, so
+# honest clues overlap without the words being near-synonyms.
+WORD_BANK: tuple[WordPair, ...] = load_bank()
+
+# Categories Claude is asked for: the bank's, plus a few more for variety.
+CATEGORIES: tuple[str, ...] = tuple(sorted({p.category for p in WORD_BANK} | {
+    "Cities", "Board games", "School subjects", "Pizza toppings", "Cars", "Kitchen things",
+    "Things at a party", "Vacations", "Hobbies", "Childhood", "Bad habits", "Superpowers",
+}))
+
+
 def pick_from_bank(
     rng: random.Random,
     used: Iterable[WordPair] | None = None,
     avoid_categories: Iterable[str] = (),
 ) -> WordPair:
-    """A random curated pair, avoiding ones already played when possible, and
-    then the recent categories too.
+    """A random curated pair, never one already played until the whole bank has
+    been, and away from the recent categories when possible (CHE-48). `used`
+    is oldest first, as `PlayedPairs.pairs`. Once every pair has been played,
+    the pick comes from the quarter played longest ago.
 
     The two words are swapped half the time, so the Impostor's word is not
     always the second one listed.
     """
-    played = {_key(p) for p in used or ()}
+    history = [_key(p) for p in used or ()]
     avoid_keys = {name_key(c) for c in avoid_categories}
+    played = set(history)
     unused = [p for p in WORD_BANK if _key(p) not in played]
+    if not unused:  # every pair has been played: the longest ago come back first
+        last = {key: index for index, key in enumerate(history)}
+        oldest = sorted(WORD_BANK, key=lambda p: last[_key(p)])
+        unused = oldest[: max(1, len(oldest) // 4)]
     varied = [p for p in unused if name_key(p.category) not in avoid_keys]
-    pair = rng.choice(varied or unused or list(WORD_BANK))
+    pair = rng.choice(varied or unused)
     return _swap(pair) if rng.random() < 0.5 else pair
 
 
