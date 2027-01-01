@@ -32,10 +32,16 @@ class Messenger(Protocol):
     """What the game needs from iMessage. `/imessage` provides the real one."""
 
     async def send_private(self, phone: str, text: str) -> None:
-        """Text one player. Used for the secret words."""
+        """Text one player. Used for replies."""
+
+    async def send_card(self, phone: str, picture: bytes | None, text: str) -> None:
+        """Send one player a picture, or `text` if it can't be sent. `text` says the same."""
+
+    async def react(self, message_id: str, reaction: str = "like") -> None:
+        """A tapback on a player's own text."""
 
     async def send_group(self, phones: list[str], text: str) -> None:
-        """Text every player in one group chat. Used for the recap."""
+        """Text every player in one group chat. Plain text only."""
 
 
 def _digits(phone: str) -> str:
@@ -46,6 +52,9 @@ class GameSession:
     def __init__(self, game: Game | None = None, store: Path | None = None) -> None:
         self.game = game or Game()
         self.phones: dict[str, str] = {}  # player name -> phone number
+        # Who each number on the vote card stands for. Not saved: a host that restarts
+        # during the vote sends new cards (CHE-76).
+        self.ballot: dict[int, str] = {}
         self._store = store
         self._lock = asyncio.Lock()
 

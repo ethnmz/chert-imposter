@@ -1,8 +1,10 @@
-"""The game's iMessage side (CHE-18): secret words, text fallback, group recap.
+"""The game's iMessage side (CHE-18): secret words, votes, text fallback, recap.
 
-Plain code only. Wording lives in the `*_text` functions so it is easy to edit.
+Plain code only. Wording lives in the `*_text` functions so it is easy to edit, and
+the pictures are drawn by `imessage.cards` (CHE-76, docs/TEXTING.md).
 
     await deal_words_or_remove(session, messenger)   # game.phase is WORDS
+    await send_ballots(session, messenger)      # game.phase is VOTING
     await poll_once(session, messenger)         # every few seconds during a game
     await send_recap(session, messenger)        # game.phase is REVEAL
 
@@ -23,6 +25,7 @@ from pathlib import Path
 
 from app.session import GameSession, Messenger
 from game import Choice, Game, GameError, Outcome, Phase, Result, name_key
+from imessage import cards
 from imessage.client import ChertError, ChertMessenger, Inbound
 
 logger = logging.getLogger(__name__)
@@ -36,51 +39,91 @@ _CONTINUE = ("another", "again", "round", "continue", "more")
 _VOTE = ("vote", "guess")
 _VOTE_CALLS = {"vote", "vote now", "let's vote", "lets vote"}
 
-LEFT_REPLY = "You're out of the game. Thanks for playing!"
+LEFT_REPLY = "👋 You're out of the game.\nThanks for playing!"
 
 
 # ---- wording -----------------------------------------------------------------
+#
+# Each card has a text that says the same, for a player whose picture can't be sent.
+
+ACK = "👍"  # a tapback on the player's own text, not a new text (CHE-76)
+LEAVE_HINT = "Have to go? Text LEAVE GAME"
+VOTE_TITLE = "Who's the Impostor?"
+VOTE_HINT = "Reply with a name or a number"
+MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 
 
 def word_text(game_number: int, category: str, word: str) -> str:
     """Every player gets exactly this format, so the Impostor's text looks the same."""
-    return (
-        f"Impostor, game {game_number}\n"
-        f"Category: {category}\n"
-        f"Your word: {word}\n"
-        "Keep it secret. If you have to go, text LEAVE GAME."
-    )
+    return (f"🤫 Game {game_number}: your secret word\n\n"
+            f"👉 {word}\n\n"
+            f"Category: {category}\n{LEAVE_HINT}")
+
+
+def word_card(game_number: int, category: str, word: str) -> bytes:
+    return cards.prompt_card(f"Game {game_number}: your secret word", word,
+                             chip=category, foot=LEAVE_HINT)
+
+
+def vote_text(options: list[tuple[int, str]]) -> str:
+    return "\n".join((f"🗳 {VOTE_TITLE}", "",
+                      *(f"{number}. {name}" for number, name in options), "", VOTE_HINT))
+
+
+def vote_card(options: list[tuple[int, str]]) -> bytes:
+    return cards.choice_card(VOTE_TITLE, options, foot=VOTE_HINT)
 
 
 def recap_text(result: Result) -> str:
     """Who won, the Impostor, both words and the scores. The call covers the rest."""
+    title, subtitle = _headline(result)
+    if any(result.scores.values()):
+        scores = [f"{MEDALS.get(place, f'{place}.')} {name}  {points}"
+                  for place, name, points in cards.ranked(result.scores)]
+    else:
+        scores = ["No points yet."]
+    icon = "🎉" if _won(result) else "👋"
     return "\n".join((
-        _headline(result),
-        f"Words: {result.common_word} / {result.odd_word} (Impostor)",
-        _scoreboard(result),
-    ))
+        f"{icon} {title}", subtitle, "",
+        f"Everyone: {result.common_word}", f"Impostor: {result.odd_word}", "",
+        _scores_label(result), *scores))
 
 
-def _headline(result: Result) -> str:
+def recap_card(result: Result) -> bytes:
+    title, subtitle = _headline(result)
+    face = {Outcome.CREW_WINS: "laughing", Outcome.IMPOSTOR_WINS: "smug"}.get(result.outcome, "sad")
+    return cards.result_card(
+        title, subtitle, facts=[("Everyone", result.common_word), ("Impostor", result.odd_word)],
+        scores=result.scores, scores_label=_scores_label(result), face=face, party=_won(result))
+
+
+def _won(result: Result) -> bool:
+    return result.outcome in (Outcome.CREW_WINS, Outcome.IMPOSTOR_WINS)
+
+
+def _headline(result: Result) -> tuple[str, str]:
     if result.outcome is Outcome.CREW_WINS:
-        return f"The group wins! {result.impostor} was the Impostor and got caught."
+        return "The group wins!", f"{result.impostor} was the Impostor"
     if result.outcome is Outcome.IMPOSTOR_WINS:
-        return f"The Impostor wins! It was {result.impostor}."
+        return "The Impostor wins!", f"It was {result.impostor}"
     if result.outcome is Outcome.IMPOSTOR_LEFT:
-        return f"Game over: {result.impostor} was the Impostor and left the call. No points."
-    return f"Game over: not enough players left. {result.impostor} was the Impostor. No points."
+        return "Game over", f"{result.impostor} was the Impostor and left. No points."
+    return "Not enough players", f"{result.impostor} was the Impostor. No points."
 
 
-def _scoreboard(result: Result) -> str:
+def _scores_label(result: Result) -> str:
     """Running totals for this call. Scores start again on the next call."""
-    title = "Scoreboard"
-    if result.game_number > 1:
-        title += f" after {result.game_number} games"
-    if not any(result.scores.values()):
-        return f"{title}: no points yet."
-    # Same order as the host reads them out (`script.scoreboard`).
-    ranked = sorted(result.scores.items(), key=lambda item: (-item[1], name_key(item[0])))
-    return f"{title}: " + ", ".join(f"{name} {score}" for name, score in ranked)
+    return f"Scores after {result.game_number} games" if result.game_number > 1 else "Scores"
+
+
+async def draw(make, *details) -> bytes | None:
+    """A card, drawn off the call's own thread. None if it can't be: the text goes instead."""
+    try:
+        return await asyncio.to_thread(make, *details)
+    except Exception as error:  # a picture is never worth breaking the game for
+        # Only the kind of error: its message could hold a secret word.
+        logger.warning("Could not draw a card, so it goes as text: %s", type(error).__name__)
+        return None
 
 
 # ---- roster ------------------------------------------------------------------
@@ -114,7 +157,8 @@ def save_roster(path: Path, roster: dict[str, str]) -> None:
 
 # ---- check-in by text ----------------------------------------------------------
 
-NAME_HELP = "Text me your first name and your phone number together, like: Ana 555 123 4567."
+NAME_HELP = ("👋 Who's this?\n\n"
+             "Text me your first name and number together, like:\nAna 555 123 4567")
 _NUMBER = re.compile(r"\+?\(?\d[\d\s().-]{7,}\d")
 _NUMBER_LEAD = re.compile(
     r"[\s,;:-]*\b(?:and\s+)?(?:my\s+)?(?:phone\s+)?(?:number|cell|phone)(?:\s+is|'s)?[\s,;:-]*$"
@@ -206,15 +250,15 @@ async def check_in(
 
     # Clues and votes are matched by the last four digits, so two can't share them.
     if any(_digits(other)[-4:] == phone[-4:] for other in session.phones.values()):
-        return phone, ("Your number ends in the same four digits as another player's, "
-                       "so I can't tell your texts apart. Sorry, you can't join this game.")
+        return phone, ("Sorry, you can't join this game.\n\nYour number ends in the same four "
+                       "digits as another player's, so I can't tell your texts apart.")
 
     saved = next((n for n, p in roster.items() if _digits(p) == _digits(phone)), None)
     name = saved or new_name
     if name is None:
         return phone, NAME_HELP
     if saved is None and any(name_key(name) == name_key(other) for other in roster):
-        return phone, f"I already know a {name}. Text me a different name with your number."
+        return phone, f"I already know a {name}.\n\nText me a different name with your number."
     try:
         player = await session.join(name, phone)
     except GameError as error:
@@ -226,39 +270,45 @@ async def check_in(
                 save_roster(path, roster)
             except OSError as error:  # they can still play tonight
                 logger.warning("Could not save a new player: %s", error)
-    return phone, f"You're in, {player}. Head back to the call."
+    return phone, f"✅ You're in, {player}!\nHead back to the call."
 
 
 # ---- secret words --------------------------------------------------------------
 
 
 async def deal_words(session: GameSession, messenger: Messenger) -> list[str]:
-    """Text each player their word. Returns the players who could not be texted.
+    """Send each player their word, all at once. Returns the players who got nothing.
 
-    One failed text does not stop the rest. The host decides what to do about
+    One failed send does not stop the rest. The host decides what to do about
     the players returned here (for example, wait and call this again for them).
     """
 
-    def collect(game: Game) -> list[tuple[str, str]]:
+    def collect(game: Game) -> tuple[int, str, dict[str, str]]:
         if game.pair is None:
             raise GameError("No game is running.")
-        return [
-            (name, word_text(game.game_number, game.pair.category, game.word_for(name)))
-            for name in game.players
-        ]
+        return (game.game_number, game.pair.category,
+                {name: game.word_for(name) for name in game.players})
 
-    failed = []
-    for name, text in await session.run(collect):
+    number, category, words = await session.run(collect)
+    pictures = {word: await draw(word_card, number, category, word)
+                for word in sorted(set(words.values()))}
+    if None in pictures.values():  # all alike: the odd one out would be a hint
+        pictures = dict.fromkeys(pictures)
+
+    async def deal(name: str, word: str) -> bool:
         phone = session.phone_of(name)
         try:
             if phone is None:
                 raise LookupError("no phone number")
-            await messenger.send_private(phone, text)
+            await messenger.send_card(phone, pictures[word], word_text(number, category, word))
+            return True
         except (ChertError, LookupError) as error:
             # Never log the text: it holds the secret word.
             logger.warning("Could not text %s their word: %s", name, error)
-            failed.append(name)
-    return failed
+            return False
+
+    sent = await asyncio.gather(*(deal(name, word) for name, word in words.items()))
+    return [name for name, ok in zip(words, sent) if not ok]
 
 
 async def deal_words_or_remove(session: GameSession, messenger: Messenger) -> list[str]:
@@ -286,6 +336,46 @@ async def deal_words_or_remove(session: GameSession, messenger: Messenger) -> li
         return out
 
     return await session.run(sit_out) if failed else []
+
+
+# ---- the vote cards ------------------------------------------------------------
+
+
+async def send_ballots(session: GameSession, messenger: Messenger) -> None:
+    """Text everyone who hasn't voted the names they can vote for.
+
+    A player has the same number on every card, so nobody is misunderstood when they
+    say one out loud, and it stays theirs if someone leaves. A card that fails is no
+    loss: the host asks out loud, and a name works too.
+    """
+
+    def number(game: Game) -> list[str]:
+        if game.phase is not Phase.VOTING:
+            return []
+        session.ballot = dict(enumerate(game.players, 1))
+        return list(game.pending_voters)
+
+    async def send(voter: str) -> None:
+        options = _options(session, voter)
+        picture = await draw(vote_card, options)
+        phone = session.phone_of(voter)
+        if phone is None:
+            return
+        try:
+            await messenger.send_card(phone, picture, vote_text(options))
+        except ChertError as error:
+            logger.warning("Could not send a player the vote card: %s", error)
+
+    await asyncio.gather(*(send(voter) for voter in await session.run(number)))
+
+
+def _options(session: GameSession, voter: str) -> list[tuple[int, str]]:
+    """Who `voter` can vote for, with the numbers on their card."""
+    ballot = session.ballot
+    if not set(session.game.players) <= set(ballot.values()):  # none sent yet, or an old game's
+        ballot = dict(enumerate(session.game.players, 1))
+    return [(number, name) for number, name in ballot.items()
+            if name != voter and name in session.game.players]
 
 
 # ---- incoming texts ------------------------------------------------------------
@@ -328,12 +418,16 @@ def _spaced(name: str) -> str:
     return r"\s*".join(re.escape(part) for part in name.split())
 
 
-def _others(game: Game, player: str) -> str:
-    return ", ".join(name for name in game.players if name != player)
+def parse_number(text: str, options: list[tuple[int, str]]) -> str | None:
+    """Whose number on the vote card this is, when it is the whole text: "2", "#2", "2."."""
+    found = re.fullmatch(r"#?\s*(\d{1,2})\s*[.!)]?", text.strip())
+    return dict(options).get(int(found.group(1))) if found else None
 
 
 async def handle_text(session: GameSession, sender_last4: str, text: str) -> str | None:
     """Apply one incoming text to the game. Returns the reply to send, if any.
+
+    `ACK` means the text counted: `poll_once` puts a thumbs up on it.
 
     A text from a number that is not a player is ignored. So is a text that
     arrives when the game is not waiting for anything by text. LEAVE GAME works
@@ -355,37 +449,39 @@ async def handle_text(session: GameSession, sender_last4: str, text: str) -> str
             if not text or text.lower().strip(".! ") in _ACKS:
                 return None
             if game.current_speaker != player:
-                return f"It's {game.current_speaker}'s turn. Send your clue when it's yours."
+                return f"It's {game.current_speaker}'s turn.\nSend your clue when it's yours."
             game.record_clue(player, text, source="text")
-            return "Clue received."
+            return ACK
 
         if game.phase is Phase.DECISION:
             choice = parse_choice(text)
             if choice is None:
-                return "Reply ROUND for another round, or VOTE to guess the Impostor."
+                return "Reply with one word:\n\nROUND for another round\nVOTE to guess the Impostor"
             game.record_decision(player, choice)
-            return "Counted."
+            return ACK
 
         if game.phase is Phase.DISCUSSION:
             if not is_vote_call(text):
-                return "Text VOTE when you're ready to vote."
+                return "Ready to vote?\nText VOTE"
             game.end_discussion()
-            return f"Vote called. Now text me one name: {_others(game, player)}."
+            return ACK  # the vote card is next
 
         if game.phase is Phase.VOTING:
-            target = parse_vote(text, game.players, player)
+            options = _options(session, player)
+            target = parse_vote(text, game.players, player) or parse_number(text, options)
             if target is None:
-                return f"Reply with one name: {_others(game, player)}."
+                return vote_text(options)
             game.record_vote(player, target)
-            return "Vote received."
+            return ACK
 
         if game.phase is Phase.TIEBREAK:
             options = game.tied_for(player)
-            target = parse_vote(text, options, player)
+            target = parse_vote(text, options, player) or parse_number(
+                text, [(n, name) for n, name in _options(session, player) if name in options])
             if target is None:
-                return f"It's a tie. Reply with one name: {' or '.join(options)}."
+                return "\n".join(("It's a tie! Reply with one name:", "", *options))
             game.record_pick(player, target)
-            return f"Got it: {target}. It counts once more than half of you text the same name."
+            return ACK
 
         return None
 
@@ -408,6 +504,7 @@ async def poll_once(
     players are saved to `roster_file`.
     """
     texts: list[Inbound] = await messenger.new_inbound()
+    replies = []
     for text in texts:
         # Look the number up first: LEAVE GAME removes it, and they still get a goodbye.
         phone = session.phone_of(session.player_for_phone(text.sender_last4) or "")
@@ -420,11 +517,23 @@ async def poll_once(
         else:
             reply = await handle_text(session, text.sender_last4, text.text)
         if reply and phone:
-            try:
-                await messenger.send_private(phone, reply)
-            except ChertError as error:
-                logger.warning("Could not reply to a player: %s", error)
+            replies.append(_answer(messenger, text, phone, reply))
+    # After every text has been applied, so no vote waits for another's reply.
+    await asyncio.gather(*replies)
     return len(texts)
+
+
+async def _answer(messenger: Messenger, text: Inbound, phone: str, reply: str) -> None:
+    try:
+        if reply == ACK:
+            try:
+                await messenger.react(text.id)
+                return
+            except ChertError as error:
+                logger.warning("Could not react to a text, so it is answered: %s", error)
+        await messenger.send_private(phone, reply)
+    except ChertError as error:
+        logger.warning("Could not reply to a player: %s", error)
 
 
 async def poll_forever(
@@ -448,32 +557,22 @@ async def poll_forever(
 
 
 async def send_recap(session: GameSession, messenger: Messenger) -> str:
-    """Send the recap to the group chat. Returns "group", "private" or "none".
+    """Send each player the recap card. Returns "private", or "none" if none went out.
 
-    If the group text is refused (group texting off, a phone not joined), each
-    player gets the recap privately instead. If Chert's answer was uncertain
-    (502) the recap may already be out, so nothing more is sent.
+    Chert's group chats take plain text only, so the card goes to everyone one to one.
     """
     result = await session.run(lambda game: game.result)
     if result is None:
         raise GameError("There is no finished game to recap.")
-    text = recap_text(result)
-    phones = sorted(set(session.phones.values()))
+    picture, text = await draw(recap_card, result), recap_text(result)
 
-    if len(phones) >= 2:
+    async def send(phone: str) -> bool:
         try:
-            await messenger.send_group(phones, text)
-            return "group"
-        except ChertError as error:
-            logger.warning("Group recap failed: %s", error)
-            if error.status >= 500:
-                return "none"
-
-    sent = 0
-    for phone in phones:
-        try:
-            await messenger.send_private(phone, text)
-            sent += 1
+            await messenger.send_card(phone, picture, text)
+            return True
         except ChertError as error:
             logger.warning("Could not send a player the recap: %s", error)
-    return "private" if sent else "none"
+            return False
+
+    sent = await asyncio.gather(*(send(phone) for phone in sorted(set(session.phones.values()))))
+    return "private" if any(sent) else "none"

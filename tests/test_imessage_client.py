@@ -245,3 +245,78 @@ def test_from_settings_reads_the_three_chert_values():
 def test_missing_settings_fail_at_startup_without_naming_values():
     with pytest.raises(ValueError, match="CHERT_FACETIME_API_KEY"):
         ChertMessenger.from_settings(Settings())
+
+
+# ---- pictures and reactions (CHE-76) ---------------------------------------------
+
+
+def uploaded(id: str = "att-1") -> httpx.Response:
+    return httpx.Response(201, json={"data": {"attachment_id": id}})
+
+
+def refused(status: int = 409, code: str = "shared_images_disabled") -> httpx.Response:
+    return httpx.Response(status, json={"error": {"code": code, "message": "No."}})
+
+
+def test_a_card_is_uploaded_then_sent_to_one_player():
+    chert = FakeChert()
+    chert.answers.append(uploaded())
+
+    asyncio.run(messenger(chert).send_card("+15551230001", b"jpeg", "Your word: Fish"))
+
+    upload, send = chert.requests
+    assert upload.url.path == "/api/v1/shared-messages/attachments"
+    assert dict(upload.url.params) == {
+        "line_id": LINE, "filename": "card.jpg", "content_type": "image/jpeg"}
+    assert upload.headers["Content-Type"] == "image/jpeg" and upload.content == b"jpeg"
+    assert send.url.path == "/api/v1/shared-messages"
+    assert json.loads(send.content) == {
+        "line_id": LINE, "recipient": "+15551230001", "attachments": ["att-1"]}
+    assert upload.headers["Idempotency-Key"] != send.headers["Idempotency-Key"]
+
+
+@pytest.mark.parametrize("answers", [
+    [refused()],  # the upload
+    [uploaded(), refused(429, "rate_limited")],  # the send
+    [uploaded(), refused(502, "upstream_error")],
+    [httpx.Response(200, json={"data": {}})],  # no id for the upload
+])
+def test_a_card_that_fails_goes_out_as_its_text(answers, caplog):
+    chert = FakeChert()
+    chert.answers += answers
+    asyncio.run(messenger(chert).send_card("+15551230001", b"jpeg", "Your word: Fish"))
+    assert json.loads(chert.requests[-1].content)["text"] == "Your word: Fish"
+    assert "Fish" not in caplog.text
+
+
+def test_without_a_picture_only_the_text_is_sent():
+    chert = FakeChert()
+    asyncio.run(messenger(chert).send_card("+15551230001", None, "Your word: Fish"))
+    assert [body["text"] for body in chert.bodies()] == ["Your word: Fish"]
+
+
+def test_a_card_whose_text_fails_too_raises():
+    chert = FakeChert()
+    chert.answers += [refused(), refused(403, "recipient_not_verified")]
+    with pytest.raises(ChertError) as error:
+        asyncio.run(messenger(chert).send_card("+15551230001", b"jpeg", "hi"))
+    assert error.value.code == "recipient_not_verified"
+
+
+def test_a_thumbs_up_goes_on_the_players_own_text():
+    chert = FakeChert()
+    asyncio.run(messenger(chert).react("m1"))
+    assert chert.requests[0].url.path == "/api/v1/shared-messages/m1/reactions"
+    assert chert.bodies() == [{"reaction": "like", "action": "add"}]
+
+
+def test_a_dropped_connection_is_a_chert_error():
+    """Callers only handle ChertError: anything else would stop the texts being read."""
+    def drop(request):
+        raise httpx.ReadTimeout("slow")
+    sender = ChertMessenger("ftk_test", "p", LINE, httpx.AsyncClient(
+        transport=httpx.MockTransport(drop)))
+    for attempt in (sender.new_inbound(), sender.react("m1")):
+        with pytest.raises(ChertError) as error:
+            asyncio.run(attempt)
+        assert error.value.status == 504

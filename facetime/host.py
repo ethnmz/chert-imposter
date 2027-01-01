@@ -288,26 +288,38 @@ async def discuss(game: "Game", call: Call, act, sleep=asyncio.sleep, text_votes
     await call.say(script.discussion_end(called, by_text=text_votes))
 
 
-async def collect_text_votes(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
+async def collect_text_votes(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5,
+                             ballot=None):
     """Everyone texts their vote at once (`imessage.play.handle_text` records it).
+
+    `ballot()` (optional) texts everyone the card with the names (CHE-76). It goes out
+    while the host asks, and never holds up or breaks the vote.
 
     Returns when the last vote is in or after VOTE_SECONDS, with one spoken
     reminder. The caller closes the voting: missing votes are abstentions.
     """
     from game import Phase
 
-    await call.say(script.vote_by_text())
-    waited, reminded, heard = 0.0, False, len(game.votes)
-    while game.phase == Phase.VOTING and waited < VOTE_SECONDS:
-        if len(game.votes) > heard:  # one pop per vote; the last one gets "votes_done"
-            heard += 1
-            await effect(call, "clue_in")
-        if not reminded and waited >= VOTE_REMINDER:
-            reminded = True
-            missing = [p for p in game.players if p not in game.votes]
-            await call.say(script.waiting_for_votes(missing))
-        await sleep(poll)
-        waited += poll
+    sending = asyncio.ensure_future(ballot()) if ballot is not None else None
+    try:
+        await call.say(script.vote_by_text())
+        waited, reminded, heard = 0.0, False, len(game.votes)
+        while game.phase == Phase.VOTING and waited < VOTE_SECONDS:
+            if len(game.votes) > heard:  # one pop per vote; the last one gets "votes_done"
+                heard += 1
+                await effect(call, "clue_in")
+            if not reminded and waited >= VOTE_REMINDER:
+                reminded = True
+                missing = [p for p in game.players if p not in game.votes]
+                await call.say(script.waiting_for_votes(missing))
+            await sleep(poll)
+            waited += poll
+    finally:
+        if sending is not None:
+            sending.cancel()  # a card that is still on its way is no use now
+            for problem in await asyncio.gather(sending, return_exceptions=True):
+                if isinstance(problem, Exception):
+                    log.warning("The vote cards failed: %s", type(problem).__name__)
 
 
 async def break_tie(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5):
@@ -362,12 +374,13 @@ async def collect_text_decisions(game: "Game", call: Call, sleep=asyncio.sleep, 
 
 
 async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *, room=None,
-               act=None, story=None, recap=None, text_votes=False):
+               act=None, story=None, recap=None, ballot=None, text_votes=False):
     """Run one game from the clue rounds through the reveal. Returns the Result.
 
     `text_votes`: players text their votes (CHE-29) and their "round or guess?"
     answers. Without it (rehearsals, no texting) the host asks each player out loud.
 
+    `ballot()` (optional) texts the vote cards (see `collect_text_votes`).
     `recap()` (optional) is sent right after the spoken reveal, while the host
     reads the scores and before the 10 s winner card, so a call cut off by
     Chert's 5-minute limit still gets it.
@@ -467,7 +480,7 @@ async def play(game: "Game", call: Call, questions=None, sleep=asyncio.sleep, *,
         # written while players vote (CHE-41).
         telling = asyncio.ensure_future(story(story_so_far(game)))
         if text_votes:
-            await collect_text_votes(game, call, sleep)
+            await collect_text_votes(game, call, sleep, ballot=ballot)
         for player in [p for p in game.order if p in game.players and not text_votes]:
             if game.phase != Phase.VOTING or player in game.votes:
                 continue
@@ -560,7 +573,7 @@ async def show_card(room, result):
 
 
 async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, questions=None,
-                       story=None, recap=None, act=None, room=None, sleep=asyncio.sleep,
+                       story=None, recap=None, ballot=None, act=None, room=None, sleep=asyncio.sleep,
                        max_games=10, checkin=False, text_votes=False, call_limit=None,
                        clock=time.monotonic, veterans=()):
     """A whole call: settle the roster, then games until players stop.
@@ -568,7 +581,8 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
     `pick_pair()` returns a WordPair (`game.words.choose_pair`).
     `deliver_words(game, call, act)` texts each word and starts the clues after a
     short pause (`imessage.play.deal_words`).
-    `recap()` sends the group recap (`imessage.play.send_recap`), or None.
+    `recap()` sends each player the recap (`imessage.play.send_recap`), or None.
+    `ballot()` texts everyone the vote card (`imessage.play.send_ballots`), or None.
     `checkin`: players join by text (see `check_in`).
     `text_votes`: votes are texted instead of spoken (see `play`).
     `veterans`: players known from earlier calls, who don't need the rules (see `welcome`).
@@ -633,7 +647,7 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
                 await call.say(script.next_game(game.game_number))
         start = True
         result = last_played = await play(game, call, questions, sleep, act=act,
-                                          story=story, recap=recap,
+                                          story=story, recap=recap, ballot=ballot,
                                           text_votes=text_votes)
         # CHE-26: the winner card stays up while the host talks (goodbye or
         # "play again?") instead of holding everything for its 10 s.

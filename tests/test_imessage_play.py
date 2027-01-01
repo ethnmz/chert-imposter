@@ -11,6 +11,7 @@ from game import Choice, Game, GameError, Outcome, Phase, Result, WordPair
 from imessage import play
 from imessage.client import ChertError, Inbound
 from imessage.play import (
+    ACK,
     deal_words,
     deal_words_or_remove,
     handle_text,
@@ -18,10 +19,13 @@ from imessage.play import (
     is_leave,
     load_roster,
     parse_choice,
+    parse_number,
     parse_vote,
     poll_once,
     recap_text,
+    send_ballots,
     send_recap,
+    vote_text,
     word_text,
 )
 
@@ -40,16 +44,26 @@ class FakeMessenger:
         self.group: list[tuple[list[str], str]] = []
         self.inbox: list[Inbound] = []
         self.refuse_private: dict[str, ChertError] = {}
-        self.refuse_group: ChertError | None = None
+        self.cards: list[tuple[str, bytes | None]] = []
+        self.reactions: list[str] = []
+        self.refuse_reactions: ChertError | None = None
 
     async def send_private(self, phone: str, text: str) -> None:
         if phone in self.refuse_private:
             raise self.refuse_private[phone]
         self.private.append((phone, text))
 
+    async def send_card(self, phone: str, picture: bytes | None, text: str) -> None:
+        """`private` keeps the card's text, so a test can read what the player was told."""
+        await self.send_private(phone, text)
+        self.cards.append((phone, picture))
+
+    async def react(self, message_id: str, reaction: str = "like") -> None:
+        if self.refuse_reactions:
+            raise self.refuse_reactions
+        self.reactions.append(message_id)
+
     async def send_group(self, phones: list[str], text: str) -> None:
-        if self.refuse_group:
-            raise self.refuse_group
         self.group.append((phones, text))
 
     async def new_inbound(self) -> list[Inbound]:
@@ -109,18 +123,32 @@ def test_every_player_gets_a_word_in_the_same_format():
 
     assert failed == []
     assert [phone for phone, _ in messenger.private] == list(PHONES.values())
-    words = {}
+    game = session.game
     for name, (_, text) in zip(PHONES, messenger.private):
-        lines = text.split("\n")
-        assert lines[0] == "Impostor, game 1"
-        assert lines[1] == "Category: Candy"
-        assert lines[2].startswith("Your word: ")
-        assert lines[3] == "Keep it secret. If you have to go, text LEAVE GAME."
-        assert "impostor" not in "\n".join(lines[1:]).lower()
-        words[name] = lines[2].removeprefix("Your word: ")
-    impostor = session.game.impostor
-    assert words[impostor] == PAIR.odd
-    assert {word for name, word in words.items() if name != impostor} == {PAIR.common}
+        word = game.word_for(name)
+        assert text == word_text(1, "Candy", word)
+        assert text.split("\n")[2] == f"👉 {word}"
+        assert "impostor" not in text.lower() and "LEAVE GAME" in text
+    pictures = {}
+    for name, (phone, picture) in zip(PHONES, messenger.cards):
+        assert phone == PHONES[name] and picture.startswith(b"\xff\xd8")  # a JPEG
+        pictures.setdefault(game.word_for(name), set()).add(picture)
+    assert len(pictures) == 2 and all(len(same) == 1 for same in pictures.values())
+
+
+def test_if_one_word_cannot_be_drawn_everyone_gets_text(monkeypatch):
+    """Otherwise the only player with a plain text would know they're the odd one out."""
+    session, messenger = new_session(), FakeMessenger()
+    draw = play.cards.prompt_card
+
+    def fussy(label, text, **options):
+        if text == PAIR.odd:
+            raise play.cards.CannotDraw("no")
+        return draw(label, text, **options)
+    monkeypatch.setattr(play.cards, "prompt_card", fussy)
+
+    assert run(deal_words(session, messenger)) == []
+    assert [picture for _, picture in messenger.cards] == [None] * 4
 
 
 def test_a_refused_text_is_reported_and_the_others_still_go_out():
@@ -183,7 +211,7 @@ def test_the_current_speaker_can_text_their_clue():
 
     reply = run(handle_text(session, last4(speaker), "  chewy  "))
 
-    assert reply == "Clue received."
+    assert reply == ACK
     assert session.game.clues == [{"round": 1, "player": speaker, "text": "chewy", "source": "text"}]
 
 
@@ -194,7 +222,7 @@ def test_a_clue_from_someone_else_is_turned_away():
 
     reply = run(handle_text(session, last4(other), "chewy"))
 
-    assert reply == f"It's {speaker}'s turn. Send your clue when it's yours."
+    assert reply == f"It's {speaker}'s turn.\nSend your clue when it's yours."
     assert session.game.clues == []
 
 
@@ -230,7 +258,7 @@ def test_a_texted_decision_is_counted():
 
     reply = run(handle_text(session, last4("Ana"), "another round"))
 
-    assert reply == "Counted."
+    assert reply == ACK
     assert session.game.decisions == {"Ana": Choice.CONTINUE}
 
 
@@ -239,7 +267,7 @@ def test_an_unclear_decision_gets_instructions():
 
     reply = run(handle_text(session, last4("Ana"), "idk"))
 
-    assert reply == "Reply ROUND for another round, or VOTE to guess the Impostor."
+    assert reply == "Reply with one word:\n\nROUND for another round\nVOTE to guess the Impostor"
     assert session.game.decisions == {}
 
 
@@ -264,7 +292,7 @@ def test_a_texted_vote_is_recorded():
 
     reply = run(handle_text(session, last4("Ana"), "I think it's Ben"))
 
-    assert reply == "Vote received."
+    assert reply == ACK
     assert session.game.votes == {"Ana": "Ben"}
 
 
@@ -273,7 +301,7 @@ def test_an_unclear_vote_lists_the_other_players():
 
     reply = run(handle_text(session, last4("Ana"), "no idea"))
 
-    assert reply == "Reply with one name: Ben, Cy, Di."
+    assert reply == vote_text([(2, "Ben"), (3, "Cy"), (4, "Di")])
     assert session.game.votes == {}
 
 
@@ -305,14 +333,24 @@ def test_poll_once_applies_each_text_and_replies_to_the_sender():
 
     assert count == 3
     assert session.game.votes == {"Ana": "Cy", "Ben": "Cy"}
-    assert messenger.private == [
-        (PHONES["Ana"], "Vote received."),
-        (PHONES["Ben"], "Vote received."),
-    ]
+    assert messenger.reactions == ["m1", "m3"]  # a thumbs up on each vote, no new texts
+    assert messenger.private == []
+
+
+def test_a_thumbs_up_that_fails_is_sent_as_a_text():
+    session, messenger = new_session(Phase.VOTING), FakeMessenger()
+    messenger.refuse_reactions = ChertError(429, "rate_limited", "Slow down.")
+    messenger.inbox = [Inbound("m1", last4("Ana"), "Cy", "2026-12-17T01:00:01Z")]
+
+    run(poll_once(session, messenger))
+
+    assert session.game.votes == {"Ana": "Cy"}
+    assert messenger.private == [(PHONES["Ana"], ACK)]
 
 
 def test_a_reply_that_fails_does_not_stop_the_other_texts():
     session, messenger = new_session(Phase.VOTING), FakeMessenger()
+    messenger.refuse_reactions = ChertError(429, "rate_limited", "Slow down.")
     messenger.refuse_private[PHONES["Ana"]] = ChertError(429, "rate_limited", "Slow down.")
     messenger.inbox = [
         Inbound("m1", last4("Ana"), "Cy", "2026-12-17T01:00:01Z"),
@@ -342,7 +380,7 @@ def test_leave_on_its_own_is_still_a_clue():
     session = new_session(Phase.CLUES)
     speaker = session.game.current_speaker
 
-    assert run(handle_text(session, last4(speaker), "leave")) == "Clue received."
+    assert run(handle_text(session, last4(speaker), "leave")) == ACK
     assert speaker in session.game.players
 
 
@@ -415,8 +453,8 @@ def test_someone_who_leaves_gets_a_goodbye_then_no_recap():
     run(poll_once(session, messenger))
     run(send_recap(session, messenger))
 
-    assert messenger.private == [(PHONES["Ana"], LEFT_REPLY)]
-    [(phones, _)] = messenger.group
+    assert messenger.private[0] == (PHONES["Ana"], LEFT_REPLY)
+    phones = [phone for phone, _ in messenger.cards]
     assert PHONES["Ana"] not in phones and len(phones) == 3
 
 
@@ -440,18 +478,15 @@ def test_leaving_while_the_words_go_out_does_not_break_the_deal():
 # ---- recap ---------------------------------------------------------------------
 
 
-WORDS_LINE = "Words: Sour Patch Kids / Swedish Fish (Impostor)"
-
-
 def test_the_recap_after_a_played_game():
     session = new_session(Phase.REVEAL)
     impostor = session.game.result.impostor
 
-    headline, words, scores = recap_text(session.game.result).split("\n")
+    lines = recap_text(session.game.result).split("\n")
 
-    assert headline == f"The group wins! {impostor} was the Impostor and got caught."
-    assert words == WORDS_LINE
-    assert scores.startswith("Scoreboard: ") and scores.endswith(f"{impostor} 0")
+    assert lines[:2] == ["🎉 The group wins!", f"{impostor} was the Impostor"]
+    assert lines[3:5] == ["Everyone: Sour Patch Kids", "Impostor: Swedish Fish"]
+    assert lines[-1] == f"4. {impostor}  0"
 
 
 def a_result(**changes) -> Result:
@@ -468,17 +503,19 @@ def a_result(**changes) -> Result:
 
 
 @pytest.mark.parametrize("outcome, headline", [
-    (Outcome.CREW_WINS, "The group wins! Cy was the Impostor and got caught."),
-    (Outcome.IMPOSTOR_WINS, "The Impostor wins! It was Cy."),
-    (Outcome.IMPOSTOR_LEFT, "Game over: Cy was the Impostor and left the call. No points."),
+    (Outcome.CREW_WINS, ["🎉 The group wins!", "Cy was the Impostor"]),
+    (Outcome.IMPOSTOR_WINS, ["🎉 The Impostor wins!", "It was Cy"]),
+    (Outcome.IMPOSTOR_LEFT, ["👋 Game over", "Cy was the Impostor and left. No points."]),
     (Outcome.NOT_ENOUGH_PLAYERS,
-     "Game over: not enough players left. Cy was the Impostor. No points."),
+     ["👋 Not enough players", "Cy was the Impostor. No points."]),
 ])
 def test_the_recap_is_only_the_result_words_and_scores(outcome, headline):
     """Even when the game has clues, votes and answers, none of them are texted."""
     asked = [{"round": 1, "player": "Cy", "question": "Why?", "answer": "It's the color"}]
     text = recap_text(a_result(outcome=outcome, interrogations=asked))
-    assert text.split("\n") == [headline, WORDS_LINE, "Scoreboard: Ana 1, Ben 1, Cy 0"]
+    assert text.split("\n") == [
+        *headline, "", "Everyone: Sour Patch Kids", "Impostor: Swedish Fish", "",
+        "Scores", "🥇 Ana  1", "🥇 Ben  1", "🥉 Cy  0"]
 
 
 @pytest.mark.parametrize("votes, accused", [
@@ -488,18 +525,18 @@ def test_the_recap_is_only_the_result_words_and_scores(outcome, headline):
 ])
 def test_the_recap_leaves_out_how_the_impostor_got_away(votes, accused):
     text = recap_text(a_result(outcome=Outcome.IMPOSTOR_WINS, votes=votes, accused=accused))
-    assert text.split("\n")[0] == "The Impostor wins! It was Cy."
+    assert text.split("\n")[:2] == ["🎉 The Impostor wins!", "It was Cy"]
 
 
 def test_the_scoreboard_counts_the_games_in_this_call():
     text = recap_text(a_result(game_number=3, scores={"cy": 2, "Ben": 2, "Ana": 3}))
-    assert text.split("\n")[-1] == "Scoreboard after 3 games: Ana 3, Ben 2, cy 2"
+    assert text.split("\n")[-4:] == ["Scores after 3 games", "🥇 Ana  3", "🥈 Ben  2", "🥈 cy  2"]
 
 
 def test_the_scoreboard_before_anyone_scores():
     text = recap_text(a_result(outcome=Outcome.IMPOSTOR_LEFT, votes={}, accused=[],
                                scores={"Ana": 0, "Ben": 0, "Cy": 0}))
-    assert text.split("\n")[-1] == "Scoreboard: no points yet."
+    assert text.split("\n")[-1] == "No points yet."
 
 
 def test_the_recap_when_the_impostor_leaves():
@@ -508,41 +545,43 @@ def test_the_recap_when_the_impostor_leaves():
     run(session.leave(impostor))
 
     assert session.game.result.outcome is Outcome.IMPOSTOR_LEFT
-    assert f"{impostor} was the Impostor and left the call. No points." in recap_text(
+    assert f"{impostor} was the Impostor and left. No points." in recap_text(
         session.game.result
     )
 
 
-def test_the_recap_goes_to_one_group_chat():
+def test_every_player_gets_the_recap_card_privately():
     session, messenger = new_session(Phase.REVEAL), FakeMessenger()
 
-    how = run(send_recap(session, messenger))
+    assert run(send_recap(session, messenger)) == "private"
 
-    assert how == "group"
-    assert messenger.private == []
-    phones, text = messenger.group[0]
-    assert phones == sorted(PHONES.values())
-    assert text == recap_text(session.game.result)
+    assert messenger.group == []  # Chert's group chats can't take a picture
+    assert messenger.private == [
+        (phone, recap_text(session.game.result)) for phone in sorted(PHONES.values())]
+    assert len({picture for _, picture in messenger.cards}) == 1
 
 
-def test_a_refused_group_text_falls_back_to_private_texts():
+def test_a_recap_that_fails_for_one_player_still_reaches_the_rest():
     session, messenger = new_session(Phase.REVEAL), FakeMessenger()
-    messenger.refuse_group = ChertError(409, "shared_groups_disabled", "Off.")
+    refused = ChertError(403, "recipient_not_verified", "Not joined.")
+    messenger.refuse_private[PHONES["Ana"]] = refused
+    assert run(send_recap(session, messenger)) == "private"
+    assert len(messenger.private) == 3
 
-    how = run(send_recap(session, messenger))
-
-    assert how == "private"
-    assert [phone for phone, _ in messenger.private] == sorted(PHONES.values())
+    messenger.refuse_private = dict.fromkeys(PHONES.values(), refused)
+    assert run(send_recap(session, messenger)) == "none"
 
 
-def test_an_uncertain_group_send_is_not_followed_by_more_texts():
+@pytest.mark.parametrize("outcome", list(Outcome))
+def test_every_ending_has_a_recap_card(outcome):
+    assert play.recap_card(a_result(outcome=outcome)).startswith(b"\xff\xd8")
+
+
+def test_a_recap_card_that_cannot_be_drawn_goes_out_as_text():
     session, messenger = new_session(Phase.REVEAL), FakeMessenger()
-    messenger.refuse_group = ChertError(502, "shared_group_outcome_unconfirmed", "Unknown.")
-
-    how = run(send_recap(session, messenger))
-
-    assert how == "none"
-    assert messenger.private == []
+    session.game.result = a_result(common_word="寿司")
+    assert run(send_recap(session, messenger)) == "private"
+    assert [picture for _, picture in messenger.cards] == [None] * 4
 
 
 def test_there_is_no_recap_before_the_reveal():
@@ -700,7 +739,7 @@ def test_a_saved_player_joins_under_their_saved_name_with_any_text(text):
     session = lobby_session()
 
     assert text_in(session, dict(PHONES), (last4("Ana"), text)) == [
-        (PHONES["Ana"], "You're in, Ana. Head back to the call.")]
+        (PHONES["Ana"], "✅ You're in, Ana!\nHead back to the call.")]
     assert session.phones == {"Ana": PHONES["Ana"]}
 
 
@@ -712,7 +751,7 @@ def test_a_new_player_signs_up_once_and_is_known_on_the_next_call(tmp_path):
     replies = text_in(lobby_session(), roster, ("4567", "I'm eve, my number is (555) 123-4567"),
                       path=path)
 
-    assert replies == [("+15551234567", "You're in, Eve. Head back to the call.")]
+    assert replies == [("+15551234567", "✅ You're in, Eve!\nHead back to the call.")]
     assert load_roster(path) == {"Eve": "+15551234567"}
     assert path.stat().st_mode & 0o077 == 0
     assert list(tmp_path.iterdir()) == [path]
@@ -818,7 +857,7 @@ def test_texting_vote_during_discussion_starts_the_vote(text):
     session = new_session(Phase.DISCUSSION)
     reply = run(handle_text(session, last4("Ana"), text))
     assert session.game.phase is Phase.VOTING
-    assert reply == "Vote called. Now text me one name: Ben, Cy, Di."
+    assert reply == ACK  # the vote card comes next
 
 
 @pytest.mark.parametrize("text", ["I think Ben is the impostor", "don't vote yet", "vote Ben", "Ben"])
@@ -826,7 +865,7 @@ def test_other_texts_during_discussion_do_not_start_the_vote(text):
     session = new_session(Phase.DISCUSSION)
     reply = run(handle_text(session, last4("Ana"), text))
     assert session.game.phase is Phase.DISCUSSION
-    assert reply == "Text VOTE when you're ready to vote."
+    assert reply == "Ready to vote?\nText VOTE"
 
 
 def test_a_stranger_cannot_call_the_vote():
@@ -839,7 +878,7 @@ def test_a_late_vote_text_after_the_cap_is_read_as_a_ballot_not_a_trigger():
     session = new_session(Phase.VOTING)
     reply = run(handle_text(session, last4("Ana"), "VOTE"))
     assert session.game.phase is Phase.VOTING and "Ana" not in session.game.votes
-    assert reply.startswith("Reply with one name")
+    assert reply == vote_text([(2, "Ben"), (3, "Cy"), (4, "Di")])
 
 
 # ---- breaking a tie by text (CHE-40) ---------------------------------------------
@@ -857,7 +896,7 @@ def tied_session():
 def test_the_group_texts_in_who_they_agreed_on():
     session = tied_session()
     reply = run(handle_text(session, last4("Cy"), "we pick Ana"))
-    assert reply == "Got it: Ana. It counts once more than half of you text the same name."
+    assert reply == ACK
     assert session.game.phase is Phase.TIEBREAK
     run(handle_text(session, last4("Di"), "ana"))
     run(handle_text(session, last4("Ben"), "Ana!"))
@@ -866,12 +905,91 @@ def test_the_group_texts_in_who_they_agreed_on():
 
 
 @pytest.mark.parametrize("name, text, options", [
-    ("Cy", "Di", "Ana or Ben"),  # not one of the tied players
-    ("Cy", "Ana or Ben", "Ana or Ben"),
+    ("Cy", "Di", "Ana\nBen"),  # not one of the tied players
+    ("Cy", "Ana or Ben", "Ana\nBen"),
     ("Ana", "Ana", "Ben"),  # yourself
 ])
 def test_an_unclear_pick_lists_who_can_be_picked(name, text, options):
     session = tied_session()
     reply = run(handle_text(session, last4(name), text))
-    assert reply == f"It's a tie. Reply with one name: {options}."
+    assert reply == f"It's a tie! Reply with one name:\n\n{options}"
     assert session.game.picks == {}
+
+
+# ---- the vote cards (CHE-76) -----------------------------------------------------
+
+
+def test_everyone_gets_a_vote_card_without_themselves_on_it():
+    session, messenger = new_session(Phase.VOTING), FakeMessenger()
+
+    run(send_ballots(session, messenger))
+
+    sent = dict(messenger.private)
+    assert sent[PHONES["Ana"]] == vote_text([(2, "Ben"), (3, "Cy"), (4, "Di")])
+    assert sent[PHONES["Cy"]] == vote_text([(1, "Ana"), (2, "Ben"), (4, "Di")])
+    assert len({picture for _, picture in messenger.cards}) == 4
+
+
+def test_a_player_who_already_voted_gets_no_vote_card():
+    session, messenger = new_session(Phase.VOTING), FakeMessenger()
+    run(handle_text(session, last4("Ana"), "Cy"))
+    run(send_ballots(session, messenger))
+    assert {phone for phone, _ in messenger.cards} == {PHONES[n] for n in ("Ben", "Cy", "Di")}
+
+
+def test_no_vote_cards_go_out_once_the_vote_is_over():
+    messenger = FakeMessenger()
+    run(send_ballots(new_session(Phase.REVEAL), messenger))
+    assert messenger.cards == []
+
+
+def test_a_vote_card_that_fails_does_not_stop_the_others():
+    session, messenger = new_session(Phase.VOTING), FakeMessenger()
+    messenger.refuse_private[PHONES["Ana"]] = ChertError(429, "rate_limited", "Slow down.")
+    run(send_ballots(session, messenger))
+    assert len(messenger.cards) == 3
+
+
+@pytest.mark.parametrize("text", ["3", " #3 ", "3."])
+def test_a_vote_can_be_a_number_from_the_card(text):
+    session = new_session(Phase.VOTING)
+    run(send_ballots(session, FakeMessenger()))
+    assert run(handle_text(session, last4("Ana"), text)) == ACK
+    assert session.game.votes == {"Ana": "Cy"}
+
+
+@pytest.mark.parametrize("text", ["1", "9", "0"])  # themselves, or nobody
+def test_a_number_that_is_not_on_the_card_gets_the_list(text):
+    session = new_session(Phase.VOTING)
+    assert run(handle_text(session, last4("Ana"), text)).startswith("🗳 Who's the Impostor?")
+    assert session.game.votes == {}
+
+
+def test_the_numbers_stay_put_when_someone_leaves_during_the_vote():
+    session = new_session(Phase.VOTING)
+    run(send_ballots(session, FakeMessenger()))
+    leaver = next(p for p in ("Ana", "Ben") if p != session.game.impostor)
+    voter = "Ben" if leaver == "Ana" else "Ana"
+    run(session.leave(leaver))
+    run(handle_text(session, last4(voter), "4"))
+    assert session.game.votes == {voter: "Di"}
+
+
+def test_numbers_from_an_older_game_are_not_used_for_new_players():
+    session = new_session(Phase.VOTING)
+    session.ballot = {1: "Zoe", 2: "Ana"}
+    run(handle_text(session, last4("Ana"), "2"))
+    assert session.game.votes == {"Ana": "Ben"}
+
+
+def test_a_number_works_in_a_tiebreak_only_for_the_tied_players():
+    session = tied_session()
+    assert run(handle_text(session, last4("Cy"), "4")).startswith("It's a tie!")
+    assert run(handle_text(session, last4("Cy"), "1")) == ACK
+    assert session.game.picks == {"Cy": "Ana"}
+
+
+def test_a_number_inside_a_sentence_is_not_a_vote():
+    options = [(2, "Ben")]
+    assert parse_number("2", options) == "Ben"
+    assert parse_number("2 people lied", options) is None

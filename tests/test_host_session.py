@@ -1425,3 +1425,41 @@ async def test_the_early_story_copes_with_a_vote_that_is_tied_so_far():
     state.record_vote("Ben", "Ana")
     assert story_so_far(state).clues == state.clues
     assert state.phase == game.Phase.VOTING
+
+
+# ---- the vote cards (CHE-76) -------------------------------------------------
+
+
+@needs_game
+async def test_the_vote_cards_go_out_while_the_host_asks():
+    state, call, order = in_voting(), AsyncMock(), []
+
+    async def ballot():
+        order.append("cards")
+
+    async def say(text):
+        await asyncio.sleep(0)
+        order.append(text)
+    call.say.side_effect = say
+    sleep = texting(state, [(1, "Ana", "Ben"), (1, "Ben", "Ana"), (1, "Cy", "Ben")])
+
+    await play(state, call, sleep=sleep, text_votes=True, ballot=ballot)
+
+    assert order[:2] == ["cards", game.script.vote_by_text()] and order.count("cards") == 1
+
+
+@needs_game
+@pytest.mark.parametrize("trouble", ["breaks", "hangs"])
+async def test_vote_cards_that_go_wrong_never_hold_up_the_vote(trouble):
+    state, call = in_voting(), AsyncMock()
+
+    async def ballot():
+        if trouble == "breaks":
+            raise RuntimeError("no")
+        await asyncio.Event().wait()
+    sleep = texting(state, [(1, "Ana", "Ben"), (1, "Ben", "Ana"), (1, "Cy", "Ben")])
+
+    result = await asyncio.wait_for(
+        play(state, call, sleep=sleep, text_votes=True, ballot=ballot), 5)
+
+    assert result.votes == {"Ana": "Ben", "Ben": "Ana", "Cy": "Ben"}
