@@ -27,7 +27,7 @@ from game.machine import GameError, name_key
 
 KIND = "this or that"  # the game's name in saves, and in `facetime.mascots`
 MIN_PLAYERS = 2
-MAX_PLAYERS = 4
+MAX_PLAYERS = 8
 ROUNDS = 8  # prompts in a game
 
 
@@ -84,6 +84,7 @@ class ThisOrThat:
         self.players: list[str] = []
         self.waiting: list[str] = []  # joined mid-game; they play from the next game
         self.game_number = 0
+        self.order: list[str] = []  # who is called first, second, ... on the first prompt
         self.deck: list[Prompt] = []  # the prompts, in order
         self.round = 0  # 1 for the first
         self.answers: dict[str, str] = {}  # this prompt: player -> option
@@ -128,8 +129,10 @@ class ThisOrThat:
 
     # ---- a game -------------------------------------------------------------
 
-    def start_game(self, deck: Sequence[Prompt]) -> None:
-        """Start a game of `len(deck)` prompts. Also used for "play again"."""
+    def start_game(self, deck: Sequence[Prompt], order: Sequence[str] = ()) -> None:
+        """Start a game of `len(deck)` prompts. Also used for "play again".
+
+        `order`: who is called in turn. Anyone it leaves out goes last, in join order."""
         self._require(Phase.LOBBY, Phase.RESULT)
         # Check everything before changing anything, so a GameError leaves the state as it was.
         if len(self.players) + len(self.waiting) < MIN_PLAYERS:
@@ -141,6 +144,8 @@ class ThisOrThat:
             raise GameError("Each prompt needs two different options.")
         self.players += self.waiting
         self.waiting = []
+        named = [p for name in order if (p := self._find(name, self.players)) is not None]
+        self.order = list(dict.fromkeys(named + self.players))
         self.game_number += 1
         self.deck = list(deck)
         self.round = 1
@@ -156,6 +161,14 @@ class ThisOrThat:
         return self.deck[self.round - 1] if 0 < self.round <= len(self.deck) else None
 
     # ---- answering ----------------------------------------------------------
+
+    @property
+    def turn_order(self) -> list[str]:
+        """Who is called on this prompt, first to last. Each prompt starts one player further
+        on, so nobody is always the one who has heard everyone else."""
+        order = self.order or self.players
+        start = (self.round - 1) % len(order) if order else 0
+        return [p for p in order[start:] + order[:start] if p in self.players]
 
     @property
     def pending(self) -> list[str]:
@@ -226,6 +239,7 @@ class ThisOrThat:
             "players": list(self.players),
             "waiting": list(self.waiting),
             "game_number": self.game_number,
+            "order": list(self.order),
             "deck": [asdict(p) for p in self.deck],
             "round": self.round,
             "answers": dict(self.answers),
@@ -241,6 +255,7 @@ class ThisOrThat:
         game.players = list(data["players"])
         game.waiting = list(data["waiting"])
         game.game_number = data["game_number"]
+        game.order = list(data.get("order") or data["players"])
         game.deck = [Prompt(**p) for p in data["deck"]]
         game.round = data["round"]
         game.answers = dict(data["answers"])

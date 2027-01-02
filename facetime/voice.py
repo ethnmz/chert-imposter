@@ -40,7 +40,7 @@ from game.script import without_fillers
 SETTLE_SECONDS = 0.8
 
 # Any words are a valid answer to these, so losing one is worse than a stray word.
-OPEN_ANSWERS = frozenset({"clue", "explanation", "picks"})
+OPEN_ANSWERS = frozenset({"clue", "explanation", "picks", "choice"})
 # Sounds some speech-to-text writes down: "(laughs)", "[music]".
 SOUND_TAG = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 
@@ -68,7 +68,12 @@ class VoiceCall:
 
     def __init__(self, session: Any, text: TextListener | None = None,
                  settle: float = SETTLE_SECONDS,
-                 direct: Callable[[str], str] | None = None):
+                 direct: Callable[[str], str] | None = None,
+                 accepts: dict[str, Callable[[str], bool]] | None = None):
+        # For these kinds of turn, the first words that pass are the answer, at once: no
+        # waiting for the speech to end (This or That's shouted picks).
+        self._accepts = accepts or {}
+        self._used: list[str] = []          # words of the speech in progress already answered
         self._session = session
         self._text = text
         self._settle = settle
@@ -199,9 +204,14 @@ class VoiceCall:
                 self._schedule()
 
     def _on_transcript(self, ev: Any) -> None:
-        if not ev.is_final:
+        turn = self._speech or self._open or self._pending_turn
+        accept = self._accepts.get(turn.kind) if turn is not None else None
+        heard = self._unused(SOUND_TAG.sub("", ev.transcript).strip())  # "(laughs)" isn't an answer
+        if ev.is_final:
+            self._used = []
+        elif accept is None:
             return
-        words = SOUND_TAG.sub("", ev.transcript).strip()  # "(laughs)" isn't an answer
+        words = heard
         if not re.search(r"\w", words):  # nor is "..."
             return
         if self._discussion is not None:
@@ -217,9 +227,37 @@ class VoiceCall:
             if waiting := self._open or self._pending_turn:  # never log the words
                 log.info("%s: dropped speech that began before the turn", waiting.kind)
             return
+        if accept is not None:
+            self._take(ev, accept, without_echo(words, self._echo))
+            return
         self._parts.append(words)
         if not self._speaking:
             self._schedule()
+
+    def _take(self, ev: Any, accept: Callable[[str], bool], text: str) -> None:
+        """Answer the turn with `text` if it already says enough; otherwise keep listening."""
+        turn = self._speech
+        if not text or not accept(text):
+            return
+        if not ev.is_final:  # the rest of this speech, and its final, repeat these words
+            self._used = SOUND_TAG.sub("", ev.transcript).split()
+        self._reset()
+        self._open = None
+        self.call.submit(turn, turn.player, text)
+
+    def _unused(self, text: str) -> str:
+        """`text` minus the words that have already answered a turn."""
+        if not self._used:
+            return text
+
+        def start(word):
+            return re.sub(r"\W", "", word.casefold())[:3]
+
+        heard = text.split()
+        if [start(w) for w in heard[:len(self._used)]] != [start(w) for w in self._used]:
+            self._used = []  # new speech
+            return text
+        return " ".join(heard[len(self._used):])
 
     def _schedule(self) -> None:
         if self._flush:

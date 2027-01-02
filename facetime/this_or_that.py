@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
 
 from facetime import mascots
@@ -27,24 +28,22 @@ from game.this_or_that.machine import sides
 
 log = logging.getLogger(__name__)
 
-ANSWER_SECONDS = 20  # to text 1 or 2; over as soon as everyone has
-REMINDER = 12  # the host names who is missing, once
+TURN_SECONDS = 5  # to shout after your name; over as soon as a pick is heard
 DEFEND_SECONDS = 8  # after a split of two, or someone alone: time to argue it out
-ALOUD_SECONDS = 10  # in a rehearsal: how long someone has to say theirs out loud
+POLL = 0.1  # how often a turn looks for a texted pick
 
-ROUND_SECONDS = 45  # a whole prompt at its longest: the lines, the answers and the argument
-ASK_SECONDS = 12  # a rehearsal: asking one player
+ROUND_SECONDS = 30  # a prompt's lines and the argument
+PLAYER_SECONDS = 7  # and each player's turn, at its slowest
 ENDING_SECONDS = 40
 AGAIN_ROUNDS = ROUNDS // 2  # "play again?" only if at least this many prompts still fit
 
 
-def rounds_that_fit(left: float | None, asked: int = 0) -> int:
-    """How many prompts fit in the `left` seconds of the call. `asked`: how many players are
-    asked out loud, in a rehearsal."""
+def rounds_that_fit(left: float | None, players: int = 2) -> int:
+    """How many prompts fit in the `left` seconds of the call."""
     if left is None:
         return ROUNDS
     spare = left - ENDING_SECONDS - CALL_MARGIN
-    return max(0, min(ROUNDS, int(spare // (ROUND_SECONDS + ASK_SECONDS * asked))))
+    return max(0, min(ROUNDS, int(spare // (ROUND_SECONDS + PLAYER_SECONDS * players))))
 
 
 def board(game: ThisOrThat) -> tuple[tuple[str, str], ...]:
@@ -72,70 +71,62 @@ async def welcome(game: ThisOrThat, call, act, *, checkin=False, by_text=False,
     if all_known(game.players, veterans):
         await call.say(script.rules_known())
     else:
-        await call.say(script.RULES if by_text else script.RULES_BY_VOICE)
+        await call.say(script.RULES)
     return True
 
 
 # ---- a prompt ----------------------------------------------------------------------
 
 
-async def collect(game: ThisOrThat, call, sleep=asyncio.sleep, poll=0.5) -> None:
-    """Wait for the texts (`imessage.this_or_that.handle_text` records them): a pop for each
-    one, a single reminder naming who is missing, and on after ANSWER_SECONDS."""
-    waited, heard, reminded = 0.0, 0, False
-    while game.phase is Phase.ANSWERS and waited < ANSWER_SECONDS:
-        if len(game.answers) > heard:
-            heard = len(game.answers)
-            await effect(call, "clue_in")
-        if not reminded and waited >= REMINDER and game.pending:
-            reminded = True
-            await call.say(script.still_waiting(game.pending))
-        await sleep(poll)
-        waited += poll
-
-
-async def ask_aloud(game: ThisOrThat, call, player: str, act) -> None:
-    """A rehearsal, where nobody can text: ask one player out loud, once."""
-    prompt = game.prompt
-    await call.say(script.ask_aloud(player, prompt))
+async def hear(game: ThisOrThat, call, player: str, line: str, sleep=asyncio.sleep,
+               act=None) -> None:
+    """One player's turn: say `line`, then wait for their pick. The voice side records it the
+    moment it hears one (`record_pick`); a text counts too."""
+    await call.say(line)
+    listening = asyncio.ensure_future(call.receive(player, "choice", "voice"))
+    waited = 0.0
     try:
-        heard = await asyncio.wait_for(call.receive(player, "choice", "voice"), ALOUD_SECONDS)
-    except asyncio.TimeoutError:
-        return
-    option = read_choice(heard, prompt)
-    if option is not None:
-        await act(lambda g: g.record_answer(player, option)
-                  if g.phase is Phase.ANSWERS and player in g.players else None)
-        await effect(call, "clue_in")
+        while not listening.done() and player in game.pending and waited < TURN_SECONDS:
+            await sleep(POLL)
+            waited += POLL
+    finally:
+        if not listening.done():
+            listening.cancel()
+        heard = (await asyncio.gather(listening, return_exceptions=True))[0]
+    if isinstance(heard, Exception):
+        raise heard
+    if isinstance(heard, str):
+        await record_pick(game, player, heard, act)
 
 
-async def play_round(game: ThisOrThat, call, act, sleep, *, options=None,
-                     by_text=False) -> None:
-    """Ask, wait for everyone, say how it split, and move on. Leaves the game in the next
-    prompt's ANSWERS, or in RESULT.
+async def record_pick(game: ThisOrThat, player: str, heard: str, act=None) -> None:
+    def apply(g):
+        if g.phase is Phase.ANSWERS and player in g.pending:
+            option = read_choice(heard, g.prompt)
+            if option is not None:
+                g.record_answer(player, option)
 
-    `options()` texts them the card. It goes out while the host talks, and never holds up or
-    breaks the round."""
+    await (act or direct(game))(apply)
+
+
+async def play_round(game: ThisOrThat, call, act, sleep) -> None:
+    """Read the two options, call each player in turn, say how it split, and move on. Leaves
+    the game in the next prompt's ANSWERS, or in RESULT."""
     prompt, asked = game.prompt, len(game.players)
     await effect(call, "round")
-    sending = asyncio.ensure_future(options()) if options is not None and by_text else None
-    try:
-        await call.say(script.ask(prompt, game.round, len(game.deck)))
-        if game.round == 1:
-            await call.say(script.how_to_answer(by_text))
-        if by_text:
-            await collect(game, call, sleep)
-        else:
-            for player in list(game.pending):
-                if player in game.pending:  # may have left while another was asked
-                    await ask_aloud(game, call, player, act)
-        await act(lambda g: g.close_answers() if g.phase is Phase.ANSWERS else None)
-    finally:
-        if sending is not None:
-            sending.cancel()  # a card that is still on its way is no use now
-            for problem in await asyncio.gather(sending, return_exceptions=True):
-                if isinstance(problem, Exception):
-                    log.warning("The options could not be texted: %s", type(problem).__name__)
+    await call.say(script.ask(prompt, game.round, len(game.deck)))
+    if game.round == 1:
+        await call.say(script.order_is(game.turn_order))
+    round_number = game.round
+    open_ = lambda: game.phase is Phase.ANSWERS and game.round == round_number
+    for player in game.turn_order:
+        if open_() and player in game.pending:  # may have texted, or left
+            await hear(game, call, player, script.your_turn(player), sleep, act)
+    if open_() and game.answers:  # one more try for anyone missed
+        for player in game.turn_order:
+            if open_() and player in game.pending:
+                await hear(game, call, player, script.ask_again(player, prompt), sleep, act)
+    await act(lambda g: g.close_answers() if g.phase is Phase.ANSWERS else None)
     if game.phase is not Phase.ANSWERED:
         return  # too few players left
     await effect(call, "votes_done")
@@ -197,27 +188,29 @@ async def show_card(room, result) -> None:
 # ---- a whole call -----------------------------------------------------------------------
 
 
-async def host_session(game: ThisOrThat, call, *, deal, options=None, recap=None, act=None,
+async def host_session(game: ThisOrThat, call, *, deal, recap=None, act=None,
                        room=None, sleep=asyncio.sleep, checkin=False, by_text=False,
-                       call_limit=None, clock=time.monotonic, veterans=(), max_games=10):
+                       call_limit=None, clock=time.monotonic, veterans=(), max_games=10, rng=None):
     """A whole call: who is playing, then games until they stop.
 
     `deal(rounds)` returns a game's prompts (`game.this_or_that.packs.Deck.deal`).
-    `options()` and `recap()` text everyone the cards (`imessage.this_or_that`).
-    `by_text`: answers are texted. Without it (rehearsals) the host asks out loud.
+    `recap()` texts everyone the last card (`imessage.this_or_that`).
+    `by_text`: players join by text. Without it (rehearsals) names are said out loud.
+    `rng` shuffles the order players are called in.
     `call_limit`: seconds until Chert ends the call, counted from now. A game gets only as
     many prompts as still fit, and "play again?" is asked only if half a game does.
     A game saved mid-play goes on where it was.
     Returns the last Result, or None if nobody played.
     """
     act = act or direct(game)
+    rng = rng or random.Random()
     started = clock()
 
     def left() -> float | None:
         return None if call_limit is None else call_limit - (clock() - started)
 
     def fit() -> int:
-        return rounds_that_fit(left(), 0 if by_text else len(game.players) + len(game.waiting))
+        return rounds_that_fit(left(), len(game.players) + len(game.waiting))
 
     if game.phase is Phase.ENDED:
         return game.result
@@ -237,7 +230,8 @@ async def host_session(game: ThisOrThat, call, *, deal, options=None, recap=None
                 await call.say(script.too_few_to_play())
                 break
             deck = deal(max(1, fit()))
-            await act(lambda g: g.start_game(deck))
+            await act(lambda g: g.start_game(
+                deck, rng.sample(g.players + g.waiting, len(g.players + g.waiting))))
             pack = deck[0].pack
             if game.game_number > 1:
                 await call.say(script.next_game(game.game_number, pack))
@@ -247,7 +241,7 @@ async def host_session(game: ThisOrThat, call, *, deal, options=None, recap=None
             if game.phase is Phase.ANSWERED:  # the host restarted between two prompts
                 await act(lambda g: g.next_round() if g.phase is Phase.ANSWERED else None)
                 continue
-            await play_round(game, call, act, sleep, options=options, by_text=by_text)
+            await play_round(game, call, act, sleep)
         await tell(game, call, act, recap)
         result = game.result
         # The card stays up while the host talks, as in Impostor (CHE-26).
@@ -288,7 +282,7 @@ class ThisOrThatDirector(Director):
     ------------------------------  ------------------------------------------------
     joining by text                 a phone; a dot per player joined
     a prompt is up                  the two options, numbered; a dot per answer in
-    someone asked out loud          the same board, with that player's name
+    someone's turn                  the same board, with that player's name
     how it split                    a tick, or a surprised face for someone alone
     the ending                      a drum roll, then a dance
     """

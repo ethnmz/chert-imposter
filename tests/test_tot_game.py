@@ -44,7 +44,7 @@ def finished(*rounds, names=("Ana", "Ben", "Cy")):
 # ---- roster and start ---------------------------------------------------------
 
 
-def test_a_game_starts_with_two_to_four_players():
+def test_a_game_starts_with_two_to_eight_players():
     game = ThisOrThat()
     game.add_player("Ana")
     with pytest.raises(GameError):
@@ -52,11 +52,11 @@ def test_a_game_starts_with_two_to_four_players():
     game.add_player("Ben")
     game.start_game([PIZZA])
     assert game.phase is Phase.ANSWERS and game.prompt == PIZZA and game.round == 1
-    for name in ("Cy", "Di"):
+    for name in ("Cy", "Di", "Eli", "Fay", "Gus", "Hal"):
         game.add_player(name)
     with pytest.raises(GameError):
         game.add_player("Ed")
-    assert game.waiting == ["Cy", "Di"]  # joined mid-game: in from the next one
+    assert game.waiting == ["Cy", "Di", "Eli", "Fay", "Gus", "Hal"]  # joined mid-game: in from the next one
 
 
 @pytest.mark.parametrize("bad", [[], [Prompt("Pizza", "pizza")], [Prompt("Pizza", " ")]])
@@ -356,7 +356,7 @@ def test_the_prompt_is_read_as_a_question():
 
 
 def test_the_rules_are_one_line():
-    assert len(script.RULES.split()) <= 20 and "1 or 2" in script.RULES
+    assert len(script.RULES.split()) <= 20 and "shout" in script.RULES
 
 
 @pytest.mark.parametrize("rounds, names", [
@@ -392,3 +392,26 @@ def test_a_duo_that_never_matches_scores_zero():
     result = finished(("1", "2"), ("2", "1"), ("1", "2"), names=("Ana", "Ben"))
     assert result.best == [] and script.result_answer(result) == "0 out of 3!"
     assert script.caption(result) == "0 out of 3" and script.facts(result) == []
+
+
+def test_the_order_is_kept_and_starts_one_further_on_each_prompt():
+    game = ThisOrThat()
+    for name in ("Ana", "Ben", "Cy"):
+        game.add_player(name)
+    game.start_game([PIZZA, DEBATE, MILK], order=["cy", "Ana"])
+    assert game.turn_order == ["Cy", "Ana", "Ben"]
+    game.close_answers()
+    game.next_round()
+    assert game.turn_order == ["Ana", "Ben", "Cy"]
+    game.remove_player("Ben")
+    assert game.turn_order == ["Ana", "Cy"]
+    assert ThisOrThat.from_dict(game.to_dict()).turn_order == ["Ana", "Cy"]
+
+
+def test_a_big_group_is_counted_not_listed():
+    done = {"options": ["Pizza", "Tacos"],
+            "answers": {f"P{n}": "Tacos" if n == 7 else "Pizza" for n in range(8)}}
+    assert script.split(PIZZA, sides(done), 8) == (
+        "7 for Pizza. P7, you're on your own with Tacos. Defend yourself.")
+    done["answers"].update(P5="Tacos", P6="Tacos")
+    assert script.split(PIZZA, sides(done), 8) == "5 for Pizza, 3 for Tacos."

@@ -212,7 +212,7 @@ def kiss_marry_kill(session, messenger, rng):
 
 
 def this_or_that(session, messenger, rng):
-    """What `facetime.this_or_that.host_session` needs: the prompts, and the cards by text."""
+    """What `facetime.this_or_that.host_session` needs: the prompts, and the recap by text."""
     from game.this_or_that.packs import Deck, find_pack
     from imessage import this_or_that as texts
 
@@ -222,15 +222,18 @@ def this_or_that(session, messenger, rng):
         log.warning("unknown TOT_PACK %r; taking the packs in turn", wanted)
     deck = Deck(rng, Path(os.environ.get("TOT_HISTORY") or "played_prompts.json"), pack)
 
-    async def options():
-        await texts.send_options(session, messenger)
-
     async def recap():
         log.info("recap sent: %s", await texts.send_recap(session, messenger))
 
     texting = messenger is not None
-    return {"deal": deck.deal, "options": options if texting else None,
-            "recap": recap if texting else None, "by_text": texting}
+    return {"deal": deck.deal, "recap": recap if texting else None, "by_text": texting}
+
+
+def picks(game):
+    """Whether words heard so far already name one of This or That's two options."""
+    from game.this_or_that.answers import read_choice
+
+    return lambda text: game.prompt is not None and read_choice(text, game.prompt) is not None
 
 
 async def rehearsal_words(game, call, act):
@@ -510,7 +513,8 @@ async def run_call(ctx: JobContext) -> None:
     if sounds.missing():
         log.warning("no sound effect files for: %s", ", ".join(sounds.missing()))
     voice = VoiceCall(voice_session, text=texted(game) if messenger and kind == "impostor" else None,
-                      direct=line_direction())
+                      direct=line_direction(),
+                      accepts={"choice": picks(game)} if kind == THIS_OR_THAT else None)
     call = voice.call
     if stage is not None:  # the tile follows the game: names, icons, the countdown
         from facetime.kmk import KissMarryKillDirector

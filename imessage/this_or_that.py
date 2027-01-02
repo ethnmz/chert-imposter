@@ -1,6 +1,7 @@
-"""This or That by text (CHE-63): the two options, each player's answer, the recap.
+"""This or That by text (CHE-63): a texted answer, and the recap.
 
-    await send_options(session, messenger)        # game.phase is ANSWERS
+Players shout their picks on the call; texting 1 or 2 works too.
+
     await poll_forever(..., handle=handle_text)   # imessage.play does the polling
     await send_recap(session, messenger)          # game.phase is RESULT
 
@@ -10,7 +11,6 @@ Follows docs/TEXTING.md: cards with a text that says the same, and a thumbs up i
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from app.session import GameSession, Messenger
@@ -20,28 +20,16 @@ from game.this_or_that import KIND, Phase, Prompt, Result, ThisOrThat, script
 from game.this_or_that.answers import read_choice
 from game.this_or_that.machine import sides
 from imessage import cards, play
-from imessage.client import ChertError
-from imessage.play import ACK, LEFT_REPLY, draw, is_leave, mascot
+from imessage.play import ACK, LEFT_REPLY, is_leave
 
 logger = logging.getLogger(__name__)
 
 DEWEY = pick(KIND)
-TITLE = "This or that?"
 HINT = "Reply 1 or 2"
 TOO_LATE = "⏱ Too late for that one.\nThe next one's coming up."
 
 
 # ---- wording: each card, and the text that says the same -------------------------
-
-
-def options_text(prompt: Prompt) -> str:
-    return "\n".join((f"🍦 {TITLE}", "", f"1. {prompt.this}", f"2. {prompt.that}",
-                      "", HINT))
-
-
-def options_card(prompt: Prompt, who: Character = DEWEY) -> bytes:
-    return cards.choice_card(TITLE, [(1, prompt.this), (2, prompt.that)],
-                             foot=HINT, face="smug", who=who)
 
 
 def unclear_text(prompt: Prompt) -> str:
@@ -69,30 +57,6 @@ def recap_card(result: Result, who: Character = DEWEY) -> bytes:
 
 
 # ---- sending ---------------------------------------------------------------------
-
-
-async def send_options(session: GameSession, messenger: Messenger) -> None:
-    """Text this prompt's two options to everyone who hasn't answered. A card that fails is
-    no loss: the host says them out loud, and they're on the tile."""
-
-    def now(game: ThisOrThat):
-        return game.prompt, list(game.pending)
-
-    prompt, players = await session.run(now)
-    if not players:
-        return
-    picture, text = await draw(options_card, prompt, mascot(session)), options_text(prompt)
-
-    async def send(player: str) -> None:
-        phone = session.phone_of(player)
-        if phone is None:
-            return
-        try:
-            await messenger.send_card(phone, picture, text)
-        except ChertError as error:
-            logger.warning("Could not send a player the options: %s", error)
-
-    await asyncio.gather(*(send(player) for player in players))
 
 
 async def send_recap(session: GameSession, messenger: Messenger) -> str:

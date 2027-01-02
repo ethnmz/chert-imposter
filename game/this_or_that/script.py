@@ -11,8 +11,7 @@ from game.this_or_that.machine import Prompt, Result
 
 # ---- start and join ---------------------------------------------------------
 
-RULES = "Two choices, one answer. Text me 1 or 2, and we'll see who's with you."
-RULES_BY_VOICE = "Two choices, one answer. Tell me which, and we'll see who's with you."
+RULES = "Two choices, one answer. When I say your name, shout your pick."
 
 
 def greeting() -> str:
@@ -58,18 +57,18 @@ def ask(prompt: Prompt, number: int, total: int) -> str:
     return f"Last one. {question}" if number == total else question
 
 
-def how_to_answer(by_text: bool = True) -> str:
+def order_is(names: list[str]) -> str:
     """After the first prompt only."""
-    return "Text me 1 or 2. The name works too." if by_text else "I'll ask each of you."
+    return f"The order is {_join(names)}."
 
 
-def still_waiting(names: list[str]) -> str:
-    return f"Waiting on {_join(names)}."
+def your_turn(name: str) -> str:
+    return f"{name}?"
 
 
-def ask_aloud(name: str, prompt: Prompt) -> str:
-    """Out loud, in a rehearsal."""
-    return f"{name}, {prompt.this} or {prompt.that}?"
+def ask_again(name: str, prompt: Prompt) -> str:
+    """The second try. It ends on the name, so an echo of it is never taken for a pick."""
+    return f"{prompt.this} or {prompt.that}, {name}?"
 
 
 def split(prompt: Prompt, sides: dict[str, list[str]], players: int) -> str:
@@ -87,10 +86,17 @@ def split(prompt: Prompt, sides: dict[str, list[str]], players: int) -> str:
         return f"Unanimous! Everyone's with {big}."
     if answered == 2:
         return f"Split! {with_big[0]} says {big}, {with_small[0]} says {small}. Fight it out."
+    many = answered > 4  # too many names to read out: count instead
     if len(with_small) == 1:
+        if many:
+            return (f"{len(with_big)} for {big}. {with_small[0]}, you're on your own with "
+                    f"{small}. Defend yourself.")
         return (f"{_join(with_big)}: {big}. {with_small[0]}, you're on your own with {small}. "
                 "Defend yourself.")
-    return f"Dead even. {_join(with_big)}: {big}. {_join(with_small)}: {small}."
+    even = "Dead even. " if len(with_big) == len(with_small) else ""
+    if many:
+        return f"{even}{len(with_big)} for {big}, {len(with_small)} for {small}."
+    return f"{even}{_join(with_big)}: {big}. {_join(with_small)}: {small}."
 
 
 def defends(sides: dict[str, list[str]]) -> bool:
