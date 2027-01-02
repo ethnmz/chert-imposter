@@ -328,9 +328,9 @@ async def test_the_worker_runs_would_you_rather(texting, monkeypatch, tmp_path):
         monkeypatch.setattr("app.config.Settings.from_env", lambda: None)
         monkeypatch.setattr("imessage.client.ChertMessenger.from_settings", lambda _: messenger)
 
-        async def poll(*_args, **options):
-            polled.append(options)
-        monkeypatch.setattr("imessage.play.poll_forever", poll)
+        async def poll(current, _messenger):
+            polled.append(current())
+        monkeypatch.setattr("imessage.play.poll_current", poll)
     monkeypatch.setenv("WYR_HISTORY", str(tmp_path / "packs.json"))
     monkeypatch.setattr(host_agent, "GAME", "wyr")
     monkeypatch.setattr(host_agent, "MASCOT", None)

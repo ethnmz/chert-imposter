@@ -504,17 +504,21 @@ async def poll_once(
     roster: dict[str, str] | None = None,
     roster_file: Path | None = None,
     handle=handle_text,
+    first=None,
 ) -> int:
     """Fetch new texts, apply each to the game, send the replies. Returns how many arrived.
 
     With a `roster` (players.json, maybe still empty), phones that are not
     playing yet can join while the host is still gathering players (LOBBY). New
     players are saved to `roster_file`. `handle` is how the game being played reads
-    a player's text.
+    a player's text. `first(text)` is asked before anything else, and takes the text by
+    returning True: "go back" during a sign-up isn't a name (CHE-77).
     """
     texts: list[Inbound] = await messenger.new_inbound()
     replies = []
     for text in texts:
+        if first is not None and first(text.text):
+            continue
         # Look the number up first: LEAVE GAME removes it, and they still get a goodbye.
         phone = session.phone_of(session.player_for_phone(text.sender_last4) or "")
         gathering = roster is not None and session.game.phase == Phase.LOBBY  # every game has one
@@ -554,10 +558,18 @@ async def poll_forever(
     handle=handle_text,
 ) -> None:
     """Run alongside the call. Cancel the task to stop. A failed poll is retried next time."""
+    await poll_current(lambda: dict(session=session, roster=roster, roster_file=roster_file,
+                                    handle=handle), messenger, seconds)
+
+
+async def poll_current(current, messenger: ChertMessenger, seconds: float = POLL_SECONDS) -> None:
+    """`poll_forever` for a call that goes from game to game (CHE-77): `current()` returns what
+    `poll_once` needs for the one being played. One poller for the whole call, so a text sent
+    while the games change is not lost."""
     await messenger.skip_existing()
     while True:
         try:
-            await poll_once(session, messenger, roster, roster_file, handle)
+            await poll_once(messenger=messenger, **current())
         except ChertError as error:
             logger.warning("Could not check for texts: %s", error)
         await asyncio.sleep(seconds)
