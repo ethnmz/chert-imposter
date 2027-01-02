@@ -25,9 +25,12 @@ GAME_FORMAT picks how long a game runs: `full` (default: up to 3 rounds) or
 lets a call last: the host offers another game only if it still fits (CHE-32).
 See docs/RULES.md.
 
-GAME picks the game: `impostor` (default) or `kmk` for Kiss, Marry, Kill
-(docs/KISS_MARRY_KILL.md). KMK_FIELD keeps that one to one kind of celebrity ("athletes"),
-and KMK_HISTORY (default played_celebs.json) remembers who was up on earlier calls.
+GAME picks the game: `impostor` (default), `trivia` (docs/TRIVIA.md) or `kmk` for Kiss,
+Marry, Kill (docs/KISS_MARRY_KILL.md). KMK_FIELD keeps that last one to one kind of
+celebrity ("athletes"), and KMK_HISTORY (default played_celebs.json) remembers who was up
+on earlier calls.
+TRIVIA_PACK keeps Trivia to one pack ("music"), and TRIVIA_HISTORY (default
+played_questions.json) remembers the questions asked.
 
 PAIR_HISTORY (default played_pairs.json) remembers the word pairs already
 played, so the next call gets a fresh one (CHE-31).
@@ -53,6 +56,7 @@ from facetime.greet import greet_on_bridge_ready
 from facetime.host import WORD_PAUSE, effect, host_session, texted
 from facetime.voice import VoiceCall
 from game.kmk import KIND as KISS_MARRY_KILL
+from game.trivia import KIND as TRIVIA
 
 load_dotenv()
 
@@ -112,7 +116,8 @@ def game_format(name: str | None = None):
     return FORMATS.get(name, FULL)
 
 
-GAME_NAMES = {"impostor": "impostor", "kmk": KISS_MARRY_KILL, "kissmarrykill": KISS_MARRY_KILL}
+GAME_NAMES = {"impostor": "impostor", "kmk": KISS_MARRY_KILL, "kissmarrykill": KISS_MARRY_KILL,
+              "trivia": TRIVIA}
 
 
 def chosen_game(name: str | None = None) -> str:
@@ -204,6 +209,28 @@ def kiss_marry_kill(session, messenger, rng):
 
     texting = messenger is not None
     return {"deal": deck.deal, "options": options if texting else None,
+            "recap": recap if texting else None, "by_text": texting}
+
+
+def trivia_kit(session, messenger, rng):
+    """What `facetime.trivia.host_session` needs: the questions, and the cards by text."""
+    from game.trivia.packs import Deck, find_pack
+    from imessage import trivia as texts
+
+    wanted = os.environ.get("TRIVIA_PACK")
+    pack = find_pack(wanted)
+    if wanted and pack is None:
+        log.warning("unknown TRIVIA_PACK %r; using every pack", wanted)
+    deck = Deck(rng, Path(os.environ.get("TRIVIA_HISTORY") or "played_questions.json"), pack)
+
+    async def card():
+        await texts.send_question(session, messenger)
+
+    async def recap():
+        log.info("recap sent: %s", await texts.send_recap(session, messenger))
+
+    texting = messenger is not None
+    return {"deal": deck.deal, "card": card if texting else None,
             "recap": recap if texting else None, "by_text": texting}
 
 
@@ -455,7 +482,7 @@ async def run_call(ctx: JobContext) -> None:
     if roster_file:
         from app.config import Settings
         from imessage.client import ChertMessenger
-        from imessage import kmk as kmk_texts
+        from imessage import kmk as kmk_texts, trivia as trivia_texts
         from imessage.play import handle_text, load_roster, poll_forever
 
         messenger = ChertMessenger.from_settings(Settings.from_env())
@@ -465,7 +492,8 @@ async def run_call(ctx: JobContext) -> None:
         veterans = tuple(roster)  # a copy: check-in adds this call's new players to `roster`
         poller = asyncio.create_task(poll_forever(
             session, messenger, roster=roster, roster_file=Path(roster_file),
-            handle=handle_text if kind == "impostor" else kmk_texts.handle_text))
+            handle={KISS_MARRY_KILL: kmk_texts.handle_text,
+                    TRIVIA: trivia_texts.handle_text}.get(kind, handle_text)))
 
     async def on_shutdown() -> None:
         stop_waiting()
@@ -488,14 +516,22 @@ async def run_call(ctx: JobContext) -> None:
     if stage is not None:  # the tile follows the game: names, icons, the countdown
         from facetime.kmk import KissMarryKillDirector
         from facetime.scenes import Director
+        from facetime.trivia import TriviaDirector
 
-        director = (Director if kind == "impostor" else KissMarryKillDirector)(game)
+        director = {KISS_MARRY_KILL: KissMarryKillDirector,
+                    TRIVIA: TriviaDirector}.get(kind, Director)(game)
         stage.follow(director.scene)
         call = director.watch(call)
     act = hint_names(stt, game, session.run)
     if kind == "impostor":
         playing = impostor(session, messenger, call, act=act, room=ctx.room,
                            checkin=roster is not None, veterans=veterans)
+    elif kind == TRIVIA:
+        from facetime import trivia
+
+        playing = trivia.host_session(
+            game, call, act=act, room=ctx.room, checkin=roster is not None, veterans=veterans,
+            call_limit=CALL_LIMIT, **trivia_kit(session, messenger, random.Random()))
     else:
         from facetime import kmk
 
