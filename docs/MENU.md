@@ -17,7 +17,7 @@ chert dev --agent chert-imposter-host                                           
 - **Anyone picks,** out loud or by text, with the name or the number on screen. It has to be a whole sentence: "Let's play Impostor." counts, "Impostor was so good last time" doesn't.
 - **Two games in the same breath:** the host asks which one. Otherwise the first answer wins.
 - **Nobody answers:** one reminder after 20 seconds, then the menu stays up.
-- **"We're done"** (or `DONE`) ends the call for the host.
+- **"We're done"** (or `DONE`) ends the call for the host. The screen says so; the voice doesn't.
 - **Only games that still fit are shown.** Chert ends a call at about 15 minutes, and a full Impostor game with sign-up needs about 9.
 
 ## In a game

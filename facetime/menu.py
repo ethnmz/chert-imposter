@@ -22,8 +22,8 @@ EAR = 0.3  # how long `WayBack` listens at a time: each line the host says ends 
 
 def screen(menu: Menu, by_text: bool = False) -> Scene:
     rows = tuple((str(n), game.name, game.players) for n, game in enumerate(menu.games, 1))
-    return Scene(page=Page(TITLE, rows=rows, foot="Say it, or text the number" if by_text
-                           else "Say the name or the number"))
+    return Scene(page=Page(TITLE, rows=rows, foot='Say or text one, or "we\'re done"' if by_text
+                           else 'Say one, or "we\'re done"'))
 
 
 async def choose(menu: Menu, call, line: str, *, act=None, poll: float = POLL,

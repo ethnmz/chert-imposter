@@ -166,6 +166,14 @@ def test_leaving_by_text_at_the_menu():
 # ---- the screen ----------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("by_text", [True, False])
+def test_the_screen_says_how_to_leave_in_one_line(by_text):
+    foot = host_menu.screen(Menu(), by_text).page.foot
+    assert "we're done" in foot and ("text" in foot) is by_text
+    assert len(pages.fitted(ImageDraw.Draw(Image.new("RGB", (9, 9))), foot, 480, 40, 32)[1]) == 1
+    assert not any("done" in line for line in (script.WELCOME, script.NEXT, script.REMINDER))
+
+
 @pytest.mark.parametrize("count", [1, 2, 3, 5])
 def test_the_menu_draws_inside_the_square_a_group_call_shows(count):
     games = (GAMES + GAMES)[:count]
