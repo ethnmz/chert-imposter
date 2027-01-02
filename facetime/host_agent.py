@@ -25,9 +25,13 @@ GAME_FORMAT picks how long a game runs: `full` (default: up to 3 rounds) or
 lets a call last: the host offers another game only if it still fits (CHE-32).
 See docs/RULES.md.
 
-GAME picks the game: `impostor` (default) or `kmk` for Kiss, Marry, Kill
-(docs/KISS_MARRY_KILL.md). KMK_FIELD keeps that one to one kind of celebrity ("athletes"),
+GAME picks the game: `impostor` (default), `kmk` for Kiss, Marry, Kill
+(docs/KISS_MARRY_KILL.md) or `wyr` for Would You Rather (docs/WOULD_YOU_RATHER.md). KMK_FIELD keeps Kiss, Marry, Kill to one
+kind of celebrity ("athletes"),
 and KMK_HISTORY (default played_celebs.json) remembers who was up on earlier calls.
+WYR_PACK sticks to one pack of dilemmas ("chaotic"), and WYR_HISTORY (default
+played_packs.json) remembers the packs played. Nobody signs up for that game, so with it
+PLAYERS_FILE only turns on commands by text.
 
 PAIR_HISTORY (default played_pairs.json) remembers the word pairs already
 played, so the next call gets a fresh one (CHE-31).
@@ -53,6 +57,7 @@ from facetime.greet import greet_on_bridge_ready
 from facetime.host import WORD_PAUSE, effect, host_session, texted
 from facetime.voice import VoiceCall
 from game.kmk import KIND as KISS_MARRY_KILL
+from game.would_you_rather import KIND as WOULD_YOU_RATHER
 
 load_dotenv()
 
@@ -112,7 +117,8 @@ def game_format(name: str | None = None):
     return FORMATS.get(name, FULL)
 
 
-GAME_NAMES = {"impostor": "impostor", "kmk": KISS_MARRY_KILL, "kissmarrykill": KISS_MARRY_KILL}
+GAME_NAMES = {"impostor": "impostor", "kmk": KISS_MARRY_KILL, "kissmarrykill": KISS_MARRY_KILL,
+              "wyr": WOULD_YOU_RATHER, "wouldyourather": WOULD_YOU_RATHER}
 
 
 def chosen_game(name: str | None = None) -> str:
@@ -205,6 +211,17 @@ def kiss_marry_kill(session, messenger, rng):
     texting = messenger is not None
     return {"deal": deck.deal, "options": options if texting else None,
             "recap": recap if texting else None, "by_text": texting}
+
+
+def dilemmas(rng):
+    """Deals Would You Rather: a pack of dilemmas for each game."""
+    from game.would_you_rather.packs import Deck, find_pack
+
+    wanted = os.environ.get("WYR_PACK")
+    pack = find_pack(wanted)
+    if wanted and pack is None:
+        log.warning("unknown WYR_PACK %r; using every pack", wanted)
+    return Deck(rng, Path(os.environ.get("WYR_HISTORY") or "played_packs.json"), pack).deal
 
 
 async def rehearsal_words(game, call, act):
@@ -442,7 +459,11 @@ async def run_call(ctx: JobContext) -> None:
 
     # The host's FaceTime tile: a mascot that floats and talks with its voice. Decoration only, so
     # a failure is logged inside `visualizer.start` and the call goes on.
-    stage = await visualizer.start(ctx.room, voice_session, who)
+    wyr = None
+    if kind == WOULD_YOU_RATHER:
+        from facetime import would_you_rather as wyr  # a page of text on the tile, no mascot
+    stage = await visualizer.start(ctx.room, voice_session, who,
+                                   mood=(lambda: wyr.OPENING) if wyr else None)
     if stage is not None:
         ctx.add_shutdown_callback(stage.aclose)
 
@@ -455,17 +476,19 @@ async def run_call(ctx: JobContext) -> None:
     if roster_file:
         from app.config import Settings
         from imessage.client import ChertMessenger
-        from imessage import kmk as kmk_texts
+        from imessage import kmk as kmk_texts, would_you_rather as wyr_texts
         from imessage.play import handle_text, load_roster, poll_forever
 
         messenger = ChertMessenger.from_settings(Settings.from_env())
         # Nobody is joined up front: the host can't see who is on the call, so
         # each player texts in at the start (`host.check_in`).
-        roster = load_roster(Path(roster_file))
-        veterans = tuple(roster)  # a copy: check-in adds this call's new players to `roster`
+        # In Would You Rather nobody joins at all.
+        roster = load_roster(Path(roster_file)) if not wyr else None
+        veterans = tuple(roster or ())  # a copy: check-in adds this call's new players to `roster`
         poller = asyncio.create_task(poll_forever(
             session, messenger, roster=roster, roster_file=Path(roster_file),
-            handle=handle_text if kind == "impostor" else kmk_texts.handle_text))
+            handle={KISS_MARRY_KILL: kmk_texts.handle_text,
+                    WOULD_YOU_RATHER: wyr_texts.handle_text}.get(kind, handle_text)))
 
     async def on_shutdown() -> None:
         stop_waiting()
@@ -480,22 +503,26 @@ async def run_call(ctx: JobContext) -> None:
     await ready.wait()  # the host's first line is the greeting, inside Chert's 10 s
 
     game = session.game
-    if sounds.missing():
+    if not wyr and sounds.missing():
         log.warning("no sound effect files for: %s", ", ".join(sounds.missing()))
     voice = VoiceCall(voice_session, text=texted(game) if messenger and kind == "impostor" else None,
-                      direct=line_direction())
+                      direct=wyr.read_out if wyr and line_direction() else line_direction())
     call = voice.call
-    if stage is not None:  # the tile follows the game: names, icons, the countdown
+    if stage is not None and wyr:
+        stage.follow(lambda: wyr.screen(game, by_text=messenger is not None))
+    elif stage is not None:  # the tile follows the game: names, icons, the countdown
         from facetime.kmk import KissMarryKillDirector
         from facetime.scenes import Director
 
         director = (Director if kind == "impostor" else KissMarryKillDirector)(game)
         stage.follow(director.scene)
         call = director.watch(call)
-    act = hint_names(stt, game, session.run)
+    act = session.run if wyr else hint_names(stt, game, session.run)
     if kind == "impostor":
         playing = impostor(session, messenger, call, act=act, room=ctx.room,
                            checkin=roster is not None, veterans=veterans)
+    elif wyr:
+        playing = wyr.host_session(game, call, deal=dilemmas(random.Random()), act=act)
     else:
         from facetime import kmk
 

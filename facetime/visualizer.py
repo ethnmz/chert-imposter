@@ -29,6 +29,7 @@ from facetime.mascot import AWAY, FACES, ICONS, LOOKS, Look, Mascot, draw as dra
     look_for, scenery
 from facetime.mascots import MELLOW, Character
 from facetime.motion import Glide, dice, ease, mix, ramp
+from facetime.pages import Page, draw_page
 from game.kmk.celebs import photo
 
 log = logging.getLogger("facetime.visualizer")
@@ -177,6 +178,7 @@ class Scene:
     shake: bool = False  # suspense: her eyes are restless
     hop: bool = False  # someone won: she dances, with rays turning behind her
     hush: bool = False  # a sound effect is playing: the mascot isn't talking, so she keeps still
+    page: Page | None = None  # text that fills the tile, with no mascot: nothing else is shown
 
 
 def _fit(draw, text: str, size: int, width: int, smallest: int):
@@ -508,6 +510,11 @@ class Stage:
         self._behind: Image.Image | None = None  # the winner card, also while it fades
         self._fade = 0.0
         self._painter = Painter()
+        self._page: Page | None = None  # the page of text up now
+        self._page_image: Image.Image | None = None
+        self._page_from: Image.Image | None = None  # what it fades in from
+        self._page_fade = 0.0
+        self._page_frame: rtc.VideoFrame | None = None  # once it has faded in
         self._held: rtc.VideoFrame | None = None
         self._source: rtc.VideoSource | None = None
         self._publication = None
@@ -535,6 +542,9 @@ class Stage:
         self._age += dt
         self._level = max(self._meter.level(), self._level * FALL ** (dt * 30))
         self._direct(dt)
+        if self._scene.page is not None:
+            return self._read(self._scene.page, dt)
+        self._page = self._page_image = self._page_frame = None
         if self._scene.hush:
             self._level = 0.0
         voice = min(1.0, max(0.0, self._voice.step(self._level, dt)))
@@ -571,6 +581,22 @@ class Stage:
                                      base=base, marks=ease(self._marks), halo=self._halo,
                                      old_card=self._old_card, swap=self._swap)
         return rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA, data)
+
+    def _read(self, page: Page, dt: float) -> rtc.VideoFrame:
+        """A page of text on the background. Drawn once: it may be up for minutes."""
+        if page != self._page:
+            self._page_from = self._page_image or _backdrop(self.who)
+            self._page, self._page_image = page, draw_page(backdrop(self.who), page)
+            self._page_fade, self._page_frame = 0.0, None
+        if self._page_frame is not None:
+            return self._page_frame
+        self._page_fade = ramp(self._page_fade, 1.0, dt, SWAP_SECONDS)
+        image = Image.blend(self._page_from, self._page_image, ease(self._page_fade))
+        frame = rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA,
+                               image.convert("RGBA").tobytes())
+        if self._page_fade >= 1.0:
+            self._page_frame = frame
+        return frame
 
     def follow(self, mood) -> None:
         """`mood()` is asked every frame what the tile should show: a Scene,
@@ -785,9 +811,10 @@ def stage_of(room) -> Stage | None:
     return _stages.get(id(room))
 
 
-async def start(room, voice_session, who: Character = MELLOW) -> Stage | None:
+async def start(room, voice_session, who: Character = MELLOW, mood=None) -> Stage | None:
     """Publish the host's tile, with `who` on it, and tap the voice session's audio for it.
 
+    `mood` is what to show from the first frame, if it isn't the mascot: see `Stage.follow`.
     Call after `voice_session.start`. Returns None, with a warning logged, if
     anything fails: the game goes on with the line's default picture.
     """
@@ -795,6 +822,7 @@ async def start(room, voice_session, who: Character = MELLOW) -> Stage | None:
     try:
         meter = Meter()
         stage = Stage(room, meter, who=who)
+        stage.follow(mood)
         # Bounded: the greeting comes after this and has 10 s from bridge_ready.
         await asyncio.wait_for(stage.open(), PUBLISH_SECONDS)
         output = voice_session.output.audio
