@@ -31,20 +31,19 @@ chert dev --agent chert-imposter-host                                           
 
 **Known limit:** the host can't tell voices apart, so someone else shouting the answer on your turn can count as yours.
 
-## Decisions Linear doesn't make
+## Decisions
 
-The tickets ask for 2 to 4 players, four packs, point tiers, one-line rules, no buzzer, and answers by voice or text. These are our choices, **still to be confirmed by the team**:
+Approved by Akshi, Trivia's lead, on Jan 1, 2027. The Linear tickets left these open.
 
-| Choice | Now | Where to change it |
-|---|---|---|
-| A miss can be stolen, once, by the next player | yes | `_miss` in `game/trivia/machine.py` |
-| Points taken off for a wrong answer | none | `record_answer`, same file |
-| Values | 100, 200, 300 | `TIERS`, same file, and `packs.json` |
-| Questions in a game | 12, 9 or 12 for 2, 3 or 4 players | `full_laps` in `facetime/trivia.py` |
-| Who picks the category | nobody, they are mixed | `Deck` in `game/trivia/packs.py` |
-| Form of a question | four options | `packs.json` |
-| A tie | shared, no tiebreaker | `_finish` in `game/trivia/machine.py` |
-| One player left | the game stops, nobody wins | `remove_player`, same file |
+| Decision | Where it is in the code |
+|---|---|
+| One player is asked at a time. They answer out loud, or by text as a backup | `take_answer` in `facetime/trivia.py` |
+| After a wrong answer, the next player gets one try to steal. No answer or a pass counts as wrong | `_miss` in `game/trivia/machine.py` |
+| Questions are worth 100, 200 or 300 points, and nobody loses points | `TIERS` and `record_answer`, same file |
+| 12 questions with two or four players, 9 with three | `full_laps` in `facetime/trivia.py` |
+| Four options, and the categories come up at random | `packs.json` and `Deck` in `game/trivia/packs.py` |
+| A tie is shared | `_finish` in `game/trivia/machine.py` |
+| If one player is left, the game ends without a winner | `remove_player`, same file |
 
 ## The questions
 
@@ -71,9 +70,29 @@ The tickets ask for 2 to 4 players, four packs, point tiers, one-line rules, no 
 | The call and the tile | `facetime/trivia.py` |
 | Cards and incoming texts | `imessage/trivia.py` |
 
+## Call length
+
+Chert ends calls at 15 minutes (`CALL_LIMIT`, [RULES.md](RULES.md) decision 17; it was 5 until Dec 27). Simulated calls, sign-up included but with everyone signing up at once:
+
+| Players | Usual | Nobody ever answers |
+|---|---|---|
+| 2 | 4 to 8 min | 12:20 |
+| 3 | 4 to 5 min | 9:35 |
+| 4 | 4 to 8 min | 12:06 |
+
+**A whole game doesn't fit in 5 minutes.** With `CALL_LIMIT=300` the host plays 2 to 4 questions and still ends in time.
+
 ## Texts used
 
-Chert allows 100 messages an hour for the whole project, incoming ones included. Four players use about 60 for a game if they answer out loud: 8 to join, 48 question cards, 4 recaps. **So a second game with four players in the same hour can hit the limit.** The game still works then: the host reads everything out, and the options are on the tile.
+Chert allows 100 messages an hour for the whole project, incoming ones included. A 👍 is free.
+
+| Players | Cards sent | With sign-up | If every answer is texted |
+|---|---|---|---|
+| 2 | 26 | 30 | up to 54 |
+| 3 | 30 | 36 | up to 54 |
+| 4 | 52 | 60 | up to 84 |
+
+Texts the host has to answer, like an unclear one, come on top. **One game fits. A second one with four players in the same hour can hit the limit.** The game still works then: the host reads everything out, and the options are on the tile.
 
 ## Times to change after a playtest
 

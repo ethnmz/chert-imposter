@@ -248,11 +248,12 @@ async def test_a_game_gets_only_the_laps_that_fit():
 
 @pytest.mark.parametrize("names", [("Ana", "Ben"), ("Ana", "Ben", "Cy"), tuple(PHONES)])
 @pytest.mark.parametrize("voice", [None, "blah blah", "one"])
-async def test_every_game_ends_before_chert_ends_the_call(names, voice):
-    """The slowest groups, who always want another."""
+@pytest.mark.parametrize("limit", [900, 300])
+async def test_every_game_ends_before_chert_ends_the_call(names, voice, limit):
+    """The slowest groups, who always want another. 300: Chert's limit until Dec 27."""
     t = Table(names, voice=dict.fromkeys(names, voice), again="play again")
-    await t.run()
-    assert t.now < 900 and t.game.phase is Phase.ENDED and t.effects[-1] == "bye"
+    await t.run(call_limit=limit)
+    assert t.now < limit and t.game.phase is Phase.ENDED and t.effects[-1] == "bye"
 
 
 async def test_when_time_runs_out_everyone_has_had_as_many_questions():
