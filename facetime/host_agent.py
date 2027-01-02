@@ -30,9 +30,8 @@ game instead, and ends the call after it: `impostor`, `kmk` for Kiss, Marry, Kil
 (docs/KISS_MARRY_KILL.md) or `wyr` for Would You Rather (docs/WOULD_YOU_RATHER.md). KMK_FIELD keeps Kiss, Marry, Kill to one
 kind of celebrity ("athletes"),
 and KMK_HISTORY (default played_celebs.json) remembers who was up on earlier calls.
-WYR_PACK sticks to one pack of dilemmas ("chaotic"), and WYR_HISTORY (default
-played_packs.json) remembers the packs played. Nobody signs up for that game, so with it
-PLAYERS_FILE only turns on commands by text.
+WYR_PACK plays one pack of dilemmas ("chaotic") without asking which. Nobody signs up for that
+game, so with it PLAYERS_FILE only turns on commands by text.
 
 PAIR_HISTORY (default played_pairs.json) remembers the word pairs already
 played, so the next call gets a fresh one (CHE-31).
@@ -43,6 +42,7 @@ import asyncio
 import logging
 import os
 import random
+from functools import partial
 from pathlib import Path
 
 import anthropic
@@ -219,15 +219,15 @@ def kiss_marry_kill(session, messenger, rng):
             "recap": recap if texting else None, "by_text": texting}
 
 
-def dilemmas(rng):
-    """Deals Would You Rather: a pack of dilemmas for each game."""
-    from game.would_you_rather.packs import Deck, find_pack
+def dilemmas(rng) -> dict:
+    """What `facetime.would_you_rather.host_session` needs: the cards, and the pack if it's set."""
+    from game.would_you_rather.packs import deal, find_pack
 
     wanted = os.environ.get("WYR_PACK")
     pack = find_pack(wanted)
     if wanted and pack is None:
-        log.warning("unknown WYR_PACK %r; using every pack", wanted)
-    return Deck(rng, Path(os.environ.get("WYR_HISTORY") or "played_packs.json"), pack).deal
+        log.warning("unknown WYR_PACK %r; asking which", wanted)
+    return {"deal": partial(deal, rng=rng), "pack": pack}
 
 
 async def rehearsal_words(game, call, act):
@@ -433,14 +433,13 @@ async def entrypoint(ctx: JobContext) -> None:
 async def run_call(ctx: JobContext) -> None:
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
     clock, kind = asyncio.get_running_loop().time, chosen_game()
-    first = PLAIN if kind == MENU else kind
-    stt, who = host_stt(), mascots.pick(MASCOT or first)
-    voice_session = AgentSession(stt=stt, tts=host_tts(who))  # no LLM: scripted host
+    stt, who, speaker = host_stt(), on_tile(kind), speaking(kind)
+    voice_session = AgentSession(stt=stt, tts=host_tts(speaker))  # no LLM: scripted host
     ctx.add_shutdown_callback(observe(ctx.room, voice_session))
 
     caller = await wait_for_bridge(ctx.room)
     answered = clock()
-    host = Host(host_volume(who))
+    host = Host(host_volume(speaker))
     await voice_session.start(
         agent=host,
         room=ctx.room,
@@ -487,7 +486,8 @@ async def run_call(ctx: JobContext) -> None:
 
     table = Table(ctx.room, voice_session, host, stt, stage, messenger, roster,
                   Path(roster_file) if roster_file else None, Path(store) if store else None,
-                  left=lambda: CALL_LIMIT - (clock() - answered), who=who)
+                  left=lambda: CALL_LIMIT - (clock() - answered), who=who,
+                  speaker=speaker)
     if kind == MENU:
         table.open_menu()
     else:
@@ -515,6 +515,16 @@ async def run_call(ctx: JobContext) -> None:
     ctx.shutdown(reason="game over")
 
 
+def on_tile(kind: str):
+    """Whose mascot and background a game has. The menu has only the background."""
+    return mascots.pick(MASCOT or (PLAIN if kind == MENU else kind))
+
+
+def speaking(kind: str):
+    """Whose voice it has. The games with no mascot on screen share the menu's (Diego, Jan 1)."""
+    return mascots.pick(MASCOT or (PLAIN if kind in (MENU, WOULD_YOU_RATHER) else kind))
+
+
 def opening(kind: str):
     """What the tile shows from the first frame, or None for the mascot."""
     if kind == MENU:
@@ -539,7 +549,7 @@ class Table:
     """
 
     def __init__(self, room, voice_session, host, stt, stage, messenger, roster, roster_file,
-                 store, left, who=None):
+                 store, left, who=None, speaker=None):
         self.room, self.voice_session, self.host, self.stt = room, voice_session, host, stt
         self.stage, self.messenger, self.store, self.left = stage, messenger, store, left
         self.roster, self.roster_file = roster, roster_file
@@ -550,7 +560,7 @@ class Table:
         self.back = asyncio.Event()  # someone asked for the menu
         self.from_menu = False
         self.kind = self.session = None
-        self.who = who  # the mascot whose voice and background are on now
+        self.who, self.speaker = who, speaker  # whose background and voice are on now
 
     # ---- what is on the table -----------------------------------------------------
 
@@ -590,9 +600,13 @@ class Table:
                 "roster_file": self.roster_file}
 
     def may_go_back(self) -> bool:
-        """"Go back" counts until the sign-up is over, or at any time without one."""
-        return self.from_menu and self.kind != MENU and (
-            self.kind not in SIGN_UP or self.session.game.phase == "lobby")
+        """Whether "go back" means the menu: until the sign-up is over. In Would You Rather,
+        while the packs are up: from a card it leads to them."""
+        if not self.from_menu or self.kind == MENU:
+            return False
+        if self.kind in SIGN_UP:
+            return self.session.game.phase == "lobby"
+        return self.session.game.phase == "pack" or bool(os.environ.get("WYR_PACK"))
 
     def heads_back(self, text: str) -> bool:
         """Takes a text that asks for the menu."""
@@ -603,11 +617,13 @@ class Table:
         self.back.set()
         return True
 
-    def look(self, who, mood) -> None:
-        """Another mascot, and her voice."""
+    def look(self, mood) -> None:
+        """The background, mascot and voice of what is on the table now."""
+        who, speaker = on_tile(self.kind), speaking(self.kind)
         changed, self.who = who is not self.who, who
-        if changed:
-            change_voice(self.voice_session, self.host, who)
+        if speaker is not self.speaker:
+            self.speaker = speaker
+            change_voice(self.voice_session, self.host, speaker)
         if self.stage is not None and changed:
             self.stage.become(who, mood)
         elif self.stage is not None:
@@ -629,7 +645,7 @@ class Table:
                           direct=wyr.read_out if wyr and line_direction() else line_direction())
         call = way_back = WayBack(voice.call, self.may_go_back, self.back)
         if wyr:
-            mood = lambda: wyr.screen(game, by_text)  # noqa: E731
+            mood = lambda: wyr.screen(game, by_text, self.from_menu)  # noqa: E731
         else:  # the tile follows the game: names, icons, the countdown
             from facetime.kmk import KissMarryKillDirector
             from facetime.scenes import Director
@@ -637,7 +653,7 @@ class Table:
             director = (Director if kind == "impostor" else KissMarryKillDirector)(game)
             mood = director.scene
             call = director.watch(call)
-        self.look(mascots.pick(MASCOT or kind), mood)
+        self.look(mood)
         act = session.run if wyr else hint_names(self.stt, game, session.run)
         options = {"act": act, "menu": self.from_menu,
                    "call_limit": self.left() if self.from_menu else CALL_LIMIT,
@@ -673,7 +689,7 @@ class Table:
             self.open_menu(offered)
             voice = VoiceCall(self.voice_session, direct=line_direction())
             game, by_text = self.session.game, self.messenger is not None
-            self.look(mascots.pick(MASCOT or PLAIN), lambda game=game: menu.screen(game, by_text))
+            self.look(lambda game=game: menu.screen(game, by_text))
             try:
                 if not offered:
                     await voice.call.say(script.NO_TIME)
@@ -761,7 +777,7 @@ def start_kiss_marry_kill(session, messenger, call, **options):
 def start_would_you_rather(session, messenger, call, *, act, **_options):
     from facetime import would_you_rather
 
-    return would_you_rather.host_session(session.game, call, deal=dilemmas(random.Random()), act=act)
+    return would_you_rather.host_session(session.game, call, act=act, **dilemmas(random.Random()))
 
 
 # A game on the menu (`game.menu.GAMES`) needs a line here, and one in SIGN_UP if players

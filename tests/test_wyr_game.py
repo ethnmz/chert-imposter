@@ -7,20 +7,25 @@ import pytest
 from game import GameError
 from game.would_you_rather import Dilemma, Phase, WouldYouRather
 from game.would_you_rather.commands import read_command
-from game.would_you_rather.packs import MAX_OPTION, Deck, find_pack, load_packs
+from game.menu.choices import read_choice
+from game.would_you_rather import packs as packs_module
+from game.would_you_rather.packs import GENERAL, MAX_OPTION, deal, find_pack, listings, load_packs
 
-DECK = [Dilemma("fly", "be invisible"), Dilemma("sing", "dance"), Dilemma("nap", "snack")]
+DECK = [Dilemma("fly", "be invisible", 64), Dilemma("sing", "dance"), Dilemma("nap", "snack")]
 
 
 def at(phase, deck=DECK):
     game = WouldYouRather()
-    if phase is not Phase.LOBBY:
+    if phase is not Phase.PACK:
         game.start_game(deck)
-    if phase is Phase.TALKING:
+    if phase in (Phase.TALKING, Phase.SPLIT):
         game.finish_reading()
+    if phase is Phase.SPLIT:
+        game.show_split()
     if phase is Phase.AGAIN:
         for _ in deck:
             game.finish_reading()
+            game.show_split()
             game.next_card()
     if phase is Phase.ENDED:
         game.end_session()
@@ -39,19 +44,22 @@ def test_a_whole_game_then_another():
         assert (game.phase, game.dilemma) == (Phase.READING, dilemma)
         game.finish_reading()
         assert (game.phase, game.dilemma) == (Phase.TALKING, dilemma)
+        game.show_split()
+        assert (game.phase, game.dilemma) == (Phase.SPLIT, dilemma)
         game.next_card()
     assert (game.phase, game.dilemma) == (Phase.AGAIN, None)
     game.play_again()
-    assert game.phase is Phase.LOBBY
+    assert game.phase is Phase.PACK
     game.start_game(DECK[:1])
     assert (game.game_number, game.dilemma) == (2, DECK[0])
 
 
 @pytest.mark.parametrize("phase", Phase)
 def test_each_step_only_happens_in_its_own_phase(phase):
-    for step, allowed in ((lambda g: g.start_game(DECK), Phase.LOBBY),
+    for step, allowed in ((lambda g: g.start_game(DECK), Phase.PACK),
                           (WouldYouRather.finish_reading, Phase.READING),
-                          (WouldYouRather.next_card, Phase.TALKING),
+                          (WouldYouRather.show_split, Phase.TALKING),
+                          (WouldYouRather.next_card, Phase.SPLIT),
                           (WouldYouRather.play_again, Phase.AGAIN)):
         game = at(phase)
         if phase is allowed:
@@ -64,11 +72,12 @@ def test_each_step_only_happens_in_its_own_phase(phase):
 
 
 @pytest.mark.parametrize("phase", Phase)
-@pytest.mark.parametrize("command", ["next", "again", "done", None])
+@pytest.mark.parametrize("command", ["next", "again", "back", "done", None])
 def test_a_command_counts_only_when_it_means_something(phase, command):
     game = at(phase)
     before = game.to_dict()
     means_something = {"next": phase is Phase.TALKING, "again": phase is Phase.AGAIN,
+                       "back": phase not in (Phase.PACK, Phase.ENDED),
                        "done": phase is not Phase.ENDED, None: False}[command]
     assert game.obey(command) is means_something
     assert (game.to_dict() != before) is means_something
@@ -77,7 +86,8 @@ def test_a_command_counts_only_when_it_means_something(phase, command):
 def test_two_people_asking_at_once_get_one_card():
     game = at(Phase.TALKING)
     assert game.obey("next") and not game.obey("next")
-    assert game.card == 1
+    game.next_card()
+    assert game.card == 1 and not game.obey("next")
 
 
 def test_a_game_needs_a_dilemma():
@@ -93,8 +103,8 @@ def test_a_save_comes_back_the_same(phase):
 
 
 @pytest.mark.parametrize("phase, after", [
-    (Phase.LOBBY, Phase.LOBBY), (Phase.READING, Phase.READING), (Phase.TALKING, Phase.READING),
-    (Phase.AGAIN, Phase.LOBBY), (Phase.ENDED, Phase.ENDED)])
+    (Phase.PACK, Phase.PACK), (Phase.READING, Phase.READING), (Phase.TALKING, Phase.READING),
+    (Phase.SPLIT, Phase.READING), (Phase.AGAIN, Phase.PACK), (Phase.ENDED, Phase.ENDED)])
 def test_a_restarted_host_always_has_something_to_read(phase, after):
     game = at(phase)
     card = game.card
@@ -147,6 +157,20 @@ def test_texted_commands(text, phase, command):
     assert read_command(text, phase, typed=True) == command
 
 
+@pytest.mark.parametrize("said", ["Go back.", "go back to the packs", "back to the menu",
+                                  "Let's pick another pack!", "a different pack", "Change packs."])
+@pytest.mark.parametrize("phase", [Phase.TALKING, Phase.AGAIN])
+def test_back_to_the_packs(said, phase):
+    assert read_command(said, phase) == read_command(said, phase, typed=True) == "back"
+
+
+def test_a_save_from_before_the_percentages_still_opens():
+    data = at(Phase.TALKING).to_dict()
+    for card in data["deck"]:
+        del card["share"]
+    assert WouldYouRather.from_dict(data).dilemma.share == 50
+
+
 # ---- the dilemmas --------------------------------------------------------------------------
 
 
@@ -164,36 +188,56 @@ def test_a_dilemma_can_be_read_out_and_fits_the_card(dilemma):
     for option in (dilemma.this, dilemma.that):
         assert option == option.strip() and option[0].islower() and option[-1] not in "?,"
         assert len(option) <= MAX_OPTION
+    assert isinstance(dilemma.share, int) and 0 < dilemma.share < 100
 
 
 @pytest.mark.parametrize("wanted, pack", [
     ("chaotic", "Chaotic"), ("DEEP", "Deep"), ("school", "School/Life"), ("hot takes", "Hot Takes"),
-    ("", None), (None, None), ("spicy", None)])
+    ("general", "General"), ("", None), (None, None), ("spicy", None)])
 def test_finding_a_pack(wanted, pack):
     assert find_pack(wanted) == pack
 
 
-def test_nothing_repeats_for_four_games_even_across_calls(tmp_path):
-    path = tmp_path / "packs.json"
-    for seed in range(5):  # a new call each time, and a new round of packs after four
-        games = [Deck(random.Random(seed * 10 + n), path).deal() for n in range(4)]
-        assert all(len(game) == 20 for game in games)
-        assert len({card for game in games for card in game}) == 80
+@pytest.mark.parametrize("pack", ["Chaotic", "Deep", "School/Life", "Hot Takes", GENERAL])
+def test_a_game_is_twenty_different_cards_of_its_pack(pack):
+    cards = deal(pack, random.Random(1))
+    assert len(cards) == len(set(cards)) == 20
+    packs = load_packs()
+    assert set(cards) <= {card for name in packs for card in packs[name] if pack in (name, GENERAL)}
+    assert deal(pack, random.Random(2)) != cards
 
 
-def test_one_pack_only_is_shuffled_again():
-    deck = Deck(random.Random(1), pack="Deep")
-    first, second = deck.deal(), deck.deal()
-    assert set(first) == set(second) == set(load_packs()["Deep"]) and first != second
+def test_general_mixes_the_packs():
+    cards = set(deal(GENERAL, random.Random(1)))
+    assert all(cards & set(pack) for pack in load_packs().values())
 
 
-@pytest.mark.parametrize("content", ["nonsense", '{"a": 1}', "[1]"])
-def test_a_bad_history_is_ignored(tmp_path, content):
-    path = tmp_path / "packs.json"
-    path.write_text(content)
-    assert len(Deck(random.Random(1), path).deal()) == 20
-    assert len(json.loads(path.read_text())) == 1
+def test_a_small_pack_is_played_whole_and_a_big_one_is_not(monkeypatch):
+    big = {"Few": tuple(DECK), "Many": tuple(Dilemma(f"a{n}", f"b{n}") for n in range(300))}
+    monkeypatch.setattr(packs_module, "load_packs", lambda: big)
+    assert set(deal("Few", random.Random(1))) == set(DECK)
+    assert len(deal("Many", random.Random(1))) == len(deal(GENERAL, random.Random(1))) == 20
 
 
-def test_a_history_that_cannot_be_saved_does_not_stop_the_game(tmp_path):
-    assert len(Deck(random.Random(1), tmp_path / "missing" / "packs.json").deal()) == 20
+PACKS = {pack.name: pack for pack in listings()}
+
+
+@pytest.mark.parametrize("said, pack", [
+    ("General", "General"), ("one", "General"), ("A mix of everything.", "General"),
+    ("Let's do Chaotic!", "Chaotic"), ("chaos", "Chaotic"), ("The deep one.", "Deep"),
+    ("deep pack", "Deep"), ("pack number four", "School/Life"), ("School Life", "School/Life"),
+    ("school slash life", "School/Life"), ("School/Life", "School/Life"), ("5", "Hot Takes"),
+    ("Hot takes, please", "Hot Takes")])
+def test_hearing_a_pack(said, pack):
+    assert read_choice(said, listings()) == (PACKS[pack],)
+
+
+@pytest.mark.parametrize("said", ["That's deep.", "My life is chaotic", "I'm done with school",
+                                  "what's in general", "hot", None])
+def test_chatter_picks_no_pack(said):
+    assert read_choice(said, listings()) is None
+
+
+def test_every_pack_is_on_the_menu():
+    assert list(PACKS) == ["General", *load_packs()]
+    assert all(pack.players == "" for pack in PACKS.values())

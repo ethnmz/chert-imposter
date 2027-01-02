@@ -20,8 +20,8 @@ _LEAD = (r"(?:(?:let's|let us|can we|could we|we should|we could|should we|i wan
          r"we want to|we wanna|i'd like to|we'd like to|i say|i vote|we vote|how about|"
          r"what about|i want|we want|we'll|i'll) )?"
          r"(?:(?:play|do|try|go with|go for|pick|choose|start|have|for) )?")
-_THE = r"(?:the |a )?(?:game of )?(?:(?:number|option|game) )?"
-_PICK = re.compile(rf"{_LEAD}{_THE}(?P<first>game\d+|WORD)(?: (?:one|game|again|instead|first))?"
+_THE = r"(?:the |a )?(?:game of )?(?:(?:(?:game |pack )?(?:number|option)|game|pack) )?"
+_PICK = re.compile(rf"{_LEAD}{_THE}(?P<first>game\d+|WORD)(?: (?:one|game|pack|again|instead|first))?"
                    .replace("WORD", "|".join(_NUMBERS))
                    + r"(?: (?:or|and) (?:the )?(?P<second>game\d+))?")
 _DONE = re.compile(r"(?:i think )?(?:we're|we are|were) (?:all )?(?:done|finished|good)|"

@@ -597,7 +597,10 @@ class Stage:
         if self._page_frame is not None:
             return self._page_frame
         self._page_fade = ramp(self._page_fade, 1.0, dt, SWAP_SECONDS)
-        image = Image.blend(self._page_from, self._page_image, ease(self._page_fade))
+        if page.shares:  # the bars grow
+            image = draw_page(backdrop(self.who), page, ease(self._page_fade))
+        else:
+            image = Image.blend(self._page_from, self._page_image, ease(self._page_fade))
         frame = rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA,
                                image.convert("RGBA").tobytes())
         if self._page_fade >= 1.0:

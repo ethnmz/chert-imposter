@@ -220,13 +220,14 @@ class Evening:
                  store=None, left=lambda: 900):
         for name in ("ANTHROPIC_API_KEY", "HOST_VOICE", "WYR_PACK", "KMK_FIELD"):
             monkeypatch.delenv(name, raising=False)
-        for name in ("PAIR_HISTORY", "KMK_HISTORY", "WYR_HISTORY"):
+        for name in ("PAIR_HISTORY", "KMK_HISTORY"):
             monkeypatch.setenv(name, str(tmp_path / name))
         monkeypatch.setattr(host_agent, "MASCOT", None)
         monkeypatch.setattr(host_agent, "ELEVEN_VOICE_ID", None)
         monkeypatch.setattr(host_agent, "VoiceCall", partial(VoiceCall, settle=0.001))
         monkeypatch.setattr(host_agent, "line_direction", lambda: None)
         monkeypatch.setattr(host_menu, "POLL", 0.001)
+        monkeypatch.setattr("facetime.would_you_rather.SPLIT_SECONDS", 0.001)
         monkeypatch.setattr(host_menu, "EAR", 0.002)
 
         async def nap(_seconds):
@@ -248,8 +249,9 @@ class Evening:
         self.table = host_agent.Table(
             None, self.voices, SimpleNamespace(volume=0.0),
             SimpleNamespace(update_options=lambda **_: None), self.stage, self.messenger,
-            dict(ROSTER), None, store, left=left, who=mascots.MELLOW)
-        self.count, self.played, self.joins = 0, [], []
+            dict(ROSTER), None, store, left=left, who=mascots.MELLOW,
+            speaker=mascots.MELLOW)
+        self.count, self.played, self.joins, self.asked = 0, [], [], None
 
     def voice_changed(self, voice_id):
         self.voice_of.append(voice_id)
@@ -334,6 +336,9 @@ class Evening:
             self.no_thanks()
 
     def would_you_rather(self, game):
+        if self.listening and game.menu is not None and game.menu is not self.asked:
+            self.asked = game.menu
+            self.voices.speak("Deep.")
         if self.listening and game.phase is Card.TALKING:
             self.voices.speak("Next." if game.card < 2 else "We're done.")
 
@@ -371,7 +376,9 @@ def test_three_games_in_a_row(monkeypatch, tmp_path):
     assert shared.goodbye() not in said and said.count(shared.back_to_menu()) == 2
     # Every game has its own mascot and voice, and the menu gets the plain ones back.
     assert [who.name for who in evening.looks] == ["Smooch", "Mellow", "Scampi", "Mellow"]
-    assert evening.voice_of == [who.voice for who in evening.looks]
+    # Would You Rather is in the menu's own voice.
+    assert evening.voice_of == [mascots.pick("kiss marry kill").voice, mascots.MELLOW.voice]
+    assert "Which pack?" in said and "Deep it is!" in said
     assert json.loads(store.read_text())["game"]["phase"] == "ended"
 
 
@@ -404,12 +411,21 @@ def test_going_back_during_the_sign_up_keeps_who_is_in(by, monkeypatch, tmp_path
     assert ("kiss marry kill", "Ana") not in evening.joins
 
 
-def test_going_back_from_would_you_rather_at_any_card(monkeypatch, tmp_path):
+@pytest.mark.parametrize("by", ["text", "voice"])
+def test_going_back_from_a_card_to_the_packs_and_from_there_to_the_games(by, monkeypatch, tmp_path):
     def leave(game):
-        if evening.listening and game.phase is Card.TALKING:
-            evening.voices.speak("Next." if game.card == 0 else "Go back to the menu.")
+        if game.phase is Card.TALKING and evening.listening:
+            evening.voices.speak("Next." if game.card == 0 else "Go back.")
+        elif game.card == 0:
+            evening.would_you_rather(game)
+        elif game.menu is not None and evening.listening:
+            if by == "text":
+                evening.text("Ana", "go back")
+            else:
+                evening.voices.speak("Go back.")
     evening = Evening(monkeypatch, tmp_path, ["three"], habits={"would you rather": leave})
     asyncio.run(evening.run())
+    assert evening.said.count("Which pack?") == 2
     assert evening.played[0].card == 1 and evening.said[-2:] == [script.ANOTHER, script.GOODBYE]
 
 
@@ -488,10 +504,10 @@ def test_a_host_that_restarted_during_the_sign_up_shows_the_menu(monkeypatch, tm
 
 
 def test_a_voice_that_cannot_change_does_not_stop_the_game(monkeypatch, tmp_path, caplog):
-    evening = Evening(monkeypatch, tmp_path, ["three"])
+    evening = Evening(monkeypatch, tmp_path, ["two"])
     evening.voices.tts = None
     asyncio.run(evening.run())
-    assert kinds(evening) == [WouldYouRather] and "could not change" in caplog.text
+    assert kinds(evening) == [KissMarryKill] and "could not change" in caplog.text
 
 
 # ---- the worker ----------------------------------------------------------------------------------------
@@ -504,7 +520,7 @@ def test_the_worker_opens_on_the_menu_unless_told_which_game(game, first, menu, 
 
     for name in ("PLAYERS_FILE", "GAME_STORE", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("WYR_HISTORY", str(tmp_path / "packs.json"))
+    monkeypatch.setenv("WYR_PACK", "deep")
     monkeypatch.setattr(host_agent, "GAME", game)
     monkeypatch.setattr(host_agent, "MASCOT", None)
     monkeypatch.setattr(host_agent, "host_stt", lambda: None)

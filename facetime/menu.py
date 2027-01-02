@@ -27,7 +27,7 @@ def screen(menu: Menu, by_text: bool = False) -> Scene:
 
 
 async def choose(menu: Menu, call, line: str, *, act=None, poll: float = POLL,
-                 remind: float = REMIND) -> Listing | None:
+                 remind: float = REMIND, reminder: str = script.REMINDER) -> Listing | None:
     """Ask `line` and wait, for as long as it takes, for a pick. None if they're done."""
     act = act or direct(menu)
     await call.say(line)
@@ -41,7 +41,7 @@ async def choose(menu: Menu, call, line: str, *, act=None, poll: float = POLL,
                 remind_at = None
             elif remind_at is not None and clock() >= remind_at:
                 remind_at = None
-                await call.say(script.REMINDER)
+                await call.say(reminder)
                 hearing = await _hang_up(hearing)
             if menu.phase is not Phase.OPEN:  # a text came in during the line
                 break
