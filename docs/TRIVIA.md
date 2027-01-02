@@ -29,7 +29,12 @@ chert dev --agent chert-imposter-host                                           
 - **If the call is running out,** the game gets fewer laps or ends early, always after a full lap. "Play again?" comes if at least two more laps fit.
 - If the host restarts mid-game, it goes on with the same question.
 
-**Known limit:** the host can't tell voices apart, so someone else shouting the answer on your turn can count as yours.
+## Known limits
+
+- The host can't tell voices apart, so someone else shouting the answer on your turn can count as yours.
+- Table talk ("nice!", "just a second", "good question") isn't an answer. But a sentence with a whole option in it is: "people always forget this" picks "People".
+- The host can't see who hung up. Their turns run out and get passed on until they text `LEAVE GAME`.
+- On the tile, names over about 10 letters are cut short next to the scores. The recap card has them in full.
 
 ## Decisions
 
@@ -55,9 +60,11 @@ Approved by Akshi, Trivia's lead, on Jan 1, 2027. The Linear tickets left these 
 
 - A question has at most 60 letters and an option 22, so they fit on the card and the tile.
 - No option may be a number from one to four, or sound like another option.
+- No option may be something people say anyway: with "Nice" as an option, "Nice!" was an answer.
 - Use facts that don't change: no records, ages or "most recent".
 - `pytest tests/test_trivia_game.py` checks all but the last one.
-- Every answer was checked against its English Wikipedia article on Jan 1, 2027. Check new ones too.
+- Every answer was checked on Jan 1, 2027, on Wikipedia and on a second source (NASA, NOAA, the World Bank, UNESCO, Apple Music, the Rock Hall, Rotten Tomatoes, news sites and others). Check new ones too.
+- How hard they are is a guess until people play. These may be easy for 300: Evergreen Terrace, sommelier, fear of spiders.
 
 ## Where things are
 
@@ -98,4 +105,29 @@ Texts the host has to answer, like an unclear one, come on top. **One game fits.
 
 All in `facetime/trivia.py`: `ANSWER_SECONDS` (12), `NUDGE_SECONDS` (10), `STEAL_SECONDS` (12), and `full_laps` for the length of a game.
 
-Not tried yet: a real call with real players.
+## Checklist for a real call
+
+Nothing below has been tried on FaceTime yet. Use 3 or 4 iPhones and the command at the top, with texting on. Play one game normally, then one where people do the odd things on purpose.
+
+**Before:** `ELEVEN_API_KEY` is set, `GAME_STORE` has no unfinished game, and no other game used many texts in the last hour.
+
+| What to do | It should | Pass? |
+|---|---|---|
+| Call, and everyone texts to join | Professor Egg greets in her own voice, on the purple background. A dot fills for each player | |
+| Listen to one question | It's clear, and the card arrives before the options are finished. Note the delay | |
+| Look at the tile on the smallest phone | All four options can be read, also with everyone on screen | |
+| Answer with a number, then with a name | Both count, and she reacts within about 2 seconds | |
+| Answer while she's still reading the options | Note if it's heard, or has to be said again | |
+| Answer by text | A 👍, and she moves on without waiting | |
+| Say "ooh, good question", then answer | Only the answer counts | |
+| Say "pass" | The next player can steal at once | |
+| Say nothing | She asks once more, then it can be stolen after about 22 seconds. Note if that feels long | |
+| Miss, and let the next player steal | Their name shows, the wrong option is gone, and they get the points | |
+| Somebody else shouts the answer | It can count (known limit). Note how often it happens | |
+| One player hangs up, another texts `LEAVE GAME` | The first one's turns time out. The second one's are dropped | |
+| Stop the host mid-question, start it again and call back | The same question goes on with the same scores | |
+| Finish the game | Drum roll, winner, dance, last card on the tile, and a recap to everyone | |
+| Say "play again" | New questions, scores from zero, somebody else goes first | |
+| Time both games | 4 to 8 minutes each, and she says goodbye before minute 15 | |
+
+Write down which questions nobody got, which were too easy, and any answer that was heard wrong.

@@ -24,7 +24,10 @@ _FILLER = set("""a an the i id i'm im is it its it's that thats be my me we us y
     probably definitely just please yeah yes sure gotta gotta must has have to lock in""".split())
 _PASS = {"pass", "skip", "no idea", "no clue", "idk", "dunno", "i dunno", "i dont know",
          "dont know", "i have no idea", "i have no clue", "not sure", "im not sure",
-         "next", "i give up", "i pass"}
+         "next", "i give up", "i pass", "ill pass", "skip it", "beats me", "not a clue",
+         "i really dont know", "i dont know this one"}
+# Said all the time without meaning an option: "good question" is not "A good book".
+_SMALL_TALK = {"amazing", "big", "game", "good", "great", "light", "long", "love", "time", "who"}
 _NOT = {"not", "isnt", "aint", "never", "neither"}
 CLOSE, CLEARLY = 0.8, 0.12  # how alike a misspelling must be, and how much more than the next
 
@@ -84,6 +87,9 @@ def read_answer(text: str, options: Sequence[str]) -> int | None:
     for before, word in zip(["", *rest], rest):
         if word == "one" and before in _ORDINALS:
             continue  # "the second one"
+        if (before, word) in {("a", "second"), ("my", "first")}:
+            other.append(word)  # "just a second", "my first guess"
+            continue
         if word in _NUMBERS and not (word == "one" and before in {"this", "that", "which"}):
             numbers.add(_NUMBERS[word])
         elif word not in _FILLER:
@@ -95,7 +101,7 @@ def read_answer(text: str, options: Sequence[str]) -> int | None:
     hits = set()
     for word in other:
         owners = {n for n, option in enumerate(options, 1) if word in _name(option)}
-        if len(owners) == 1 and len(word) > 2:
+        if len(owners) == 1 and len(word) > 2 and word not in _SMALL_TALK:
             hits |= owners
     if hits:
         return hits.pop() if len(hits) == 1 else None
@@ -106,9 +112,12 @@ def read_answer(text: str, options: Sequence[str]) -> int | None:
         return None
     alike = sorted(((SequenceMatcher(None, heard, "".join(_name(option))).ratio(), n)
                     for n, option in enumerate(options, 1)), reverse=True)
-    if alike[0][0] >= CLOSE and alike[0][0] - alike[1][0] >= CLEARLY:
-        return alike[0][1]
-    return None
+    best, number = alike[0]
+    if best < CLOSE or best - alike[1][0] < CLEARLY:
+        return None
+    if len(heard) == 4 and heard[0] != "".join(_name(options[number - 1]))[0]:
+        return None  # too short to tell: "nice" is not "Ice", nor "turn" "Saturn"
+    return number
 
 
 def _in(number: int, options: Sequence[str]) -> int | None:

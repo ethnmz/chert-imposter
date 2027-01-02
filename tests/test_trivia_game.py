@@ -276,6 +276,28 @@ def test_reading_an_answer(said, number):
     assert read_answer(said, OPTIONS) == number
 
 
+@pytest.mark.parametrize("said", [
+    "Just a second.", "Wait a second.", "One second.", "My first guess...", "Nice!", "Nice one.",
+    "That's a good question.", "Ooh, good one.", "I love this show.", "I love this game.",
+    "I saw that movie.", "Wait, who?", "Who sings that?", "How much time do I have?",
+    "Time out.", "That's too long.", "This is amazing!", "Great.", "The big one.",
+    "Is it my turn?", "Turn on the light.", "Three hundred points.", "Read it again, please."])
+def test_table_talk_is_never_an_answer_to_any_question(said):
+    for q in questions():
+        assert read_answer(said, q.options) is None, q.text
+
+
+def test_every_option_can_be_said_in_the_usual_ways():
+    for q in questions():
+        for number, option in enumerate(q.options, 1):
+            word, nth = [("one", "first"), ("two", "second"), ("three", "third"),
+                         ("four", "fourth")][number - 1]
+            for said in (option, f"Um, {option.lower()}?", f"I don't know, {option}", f"{word}.",
+                         f"I think it's {option}", f"the {nth} one", f"{word}, {option}"):
+                assert read_answer(said, q.options) == number, (said, q.text)
+                assert not is_pass(said)
+
+
 def test_accents_apostrophes_and_numbers_inside_names():
     assert read_answer("beyonce", ("Rihanna", "Beyoncé", "Adele", "Sia")) == 2
     assert read_answer("Moes", ("Moe's", "Cheers", "MacLaren’s", "Arby's")) == 1
@@ -285,6 +307,7 @@ def test_accents_apostrophes_and_numbers_inside_names():
 
 @pytest.mark.parametrize("said, passed", [
     ("pass", True), ("Um, I don't know.", True), ("No idea!", True), ("skip", True),
+    ("I'll pass.", True), ("Not a clue.", True), ("Beats me!", True), ("Skip it.", True),
     ("I don't know, Titanic", False), ("Titanic", False), ("", False)])
 def test_passing_out_loud(said, passed):
     assert is_pass(said) is passed
