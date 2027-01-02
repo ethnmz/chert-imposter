@@ -24,7 +24,7 @@ chert dev --agent chert-imposter-host                                           
 
 - **Impostor and Kiss, Marry, Kill keep their own sign-up,** and it starts once they're picked. Would You Rather has none.
 - **Nobody signs up twice on one call.** In the next game with a sign-up, whoever is in stays in, and others can still join. Scores start at zero.
-- **"Go back"** returns to the menu, out loud or by text: until the sign-up is over, or at any card in Would You Rather. "Wrong game" works too.
+- **"Go back"** returns to the menu, out loud or by text: until the sign-up is over. In Would You Rather it leads from a card to the packs, and from the packs to the menu. "Wrong game" works too.
 - **"Play again?" works as before.** "We're done" then leads to the menu, not to the end of the call.
 - **Too few or too many players:** the host says so, and the menu comes back.
 - **If the host restarts** in the middle of a game, it goes on with it. Anywhere else, it shows the menu.
@@ -38,7 +38,7 @@ chert dev --agent chert-imposter-host                                           
 
 ## To check on a real call
 
-- [ ] The voice, the mascot and the background change with the game, and back
+- [ ] The voice, the mascot and the background change with the game, and back (Would You Rather keeps the menu's voice)
 - [ ] The names of the games are heard, and talking it over doesn't pick one
 - [ ] "Go back" during a sign-up
 - [ ] A second game doesn't ask anyone to sign up again

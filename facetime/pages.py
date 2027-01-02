@@ -9,10 +9,11 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageDraw
 
-from facetime.look import ACCENT, INK, PANEL, SOFT, font as type_at
+from facetime.look import ACCENT, CENTRE, INK, PANEL, SOFT, font as type_at
 
 EDGE = 30  # from the side of the square to a panel
 LARGEST, SMALLEST = 50, 26
+MOST, LESS = CENTRE, "#2a3a78"  # the bar of the option most people pick, and of the other
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class Page:
     options: tuple[str, ...] = ()  # none, or two with an "or" between them
     foot: str = ""
     rows: tuple[tuple[str, str, str], ...] = ()  # a list instead: (number, name, a note)
+    shares: tuple[int, ...] = ()  # the percentage of each option, as a bar behind it
 
 
 def wrapped(draw, text: str, size: int, width: int) -> list[str]:
@@ -55,8 +57,8 @@ def fitted(draw, text: str, width: int, height: int, largest: int = LARGEST):
     return SMALLEST, wrapped(draw, text, SMALLEST, width)
 
 
-def draw_page(image: Image.Image, page: Page) -> Image.Image:
-    """`page` on `image`, the tile's background."""
+def draw_page(image: Image.Image, page: Page, grown: float = 1.0) -> Image.Image:
+    """`page` on `image`, the tile's background. `grown`: how far the bars have come, 0 to 1."""
     draw = ImageDraw.Draw(image)
     middle, side = image.width / 2, image.height
     width = side - 2 * EDGE
@@ -75,17 +77,36 @@ def draw_page(image: Image.Image, page: Page) -> Image.Image:
         write(page.title, side / 2, (width, 300), 84, INK)
     else:
         write(page.title, 50, (width, 60), 50, ACCENT)
-        room = (width - 50, 128)
+        room = (width - 50, 84 if page.shares else 128)
         size = min(fitted(draw, option, *room)[0] for option in page.options)  # both alike
-        for option, top in zip(page.options, (92, 290)):
-            draw.rounded_rectangle((middle - width / 2, top, middle + width / 2, top + 176), 40,
-                                   fill=PANEL)
-            write(option, top + 88, room, size, INK)
+        for index, (option, top) in enumerate(zip(page.options, (92, 290))):
+            box = (round(middle - width / 2), top, round(middle + width / 2), top + 176)
+            draw.rounded_rectangle(box, 40, fill=PANEL)
+            if not page.shares:
+                write(option, top + 88, room, size, INK)
+                continue
+            share, most = page.shares[index], page.shares[index] == max(page.shares)
+            _bar(image, box, share / 100 * grown, MOST if most else LESS)
+            # Clear of the "or": below it in the second panel, above it in the first.
+            words, number = (top + 54, top + 124) if index == 0 else (top + 66, top + 138)
+            write(option, words, room, size, INK)
+            draw.text((middle, number), f"{round(share * grown)}%", font=type_at(54),
+                      fill=ACCENT if most else SOFT, anchor="mm")
         draw.ellipse((middle - 32, 247, middle + 32, 311), fill=ACCENT)
         draw.text((middle, 278), "or", font=type_at(34), fill=PANEL, anchor="mm")
     if page.foot:
         write(page.foot, 503, (width, 40), 32, SOFT)
     return image
+
+
+def _bar(image, box, share: float, colour: str) -> None:
+    """The part of a panel, from its left, that `share` of people take up."""
+    left, top, right, bottom = box
+    size = right - left, bottom - top
+    mask = Image.new("L", size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0], size[1]), 40, fill=255)
+    mask.paste(0, (round(size[0] * share), 0, *size))
+    image.paste(Image.new("RGB", size, colour), (left, top), mask)
 
 
 def _draw_rows(draw, rows, left: float, width: int, top: int = 92, bottom: int = 466) -> None:
@@ -94,14 +115,16 @@ def _draw_rows(draw, rows, left: float, width: int, top: int = 92, bottom: int =
     tall = min(116, (bottom - top - gap * (len(rows) - 1)) / len(rows))
     y = (top + bottom - tall * len(rows) - gap * (len(rows) - 1)) / 2
     room = int(width - tall - 24)
-    size = min(fitted(draw, name, room, tall * 0.5, round(tall * 0.4))[0] for _, name, _ in rows)
+    largest = round(tall * (0.4 if any(note for _, _, note in rows) else 0.55))
+    size = min(fitted(draw, name, room, tall * 0.7, largest)[0] for _, name, _ in rows)
     for number, name, note in rows:
         draw.rounded_rectangle((left, y, left + width, y + tall), tall * 0.3, fill=PANEL)
         centre, radius = (left + tall / 2, y + tall / 2), tall * 0.3
         draw.ellipse((centre[0] - radius, centre[1] - radius, centre[0] + radius,
                       centre[1] + radius), fill=ACCENT)
         draw.text(centre, number, font=type_at(round(tall * 0.38)), fill=PANEL, anchor="mm")
-        draw.text((left + tall, y + tall * 0.35), name, font=type_at(size), fill=INK, anchor="lm")
-        draw.text((left + tall, y + tall * 0.73), note, font=type_at(round(tall * 0.24)),
-                  fill=SOFT, anchor="lm")
+        draw.text((left + tall, y + tall * (0.35 if note else 0.5)), name, font=type_at(size), fill=INK, anchor="lm")
+        if note:
+            draw.text((left + tall, y + tall * 0.73), note, font=type_at(round(tall * 0.24)),
+                      fill=SOFT, anchor="lm")
         y += tall + gap

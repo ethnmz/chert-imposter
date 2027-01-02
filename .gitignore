@@ -17,8 +17,6 @@ played_pairs.json
 played_pairs.json.tmp
 played_celebs.json
 played_celebs.json.tmp
-played_packs.json
-played_packs.json.tmp
 
 # Sound effects: ElevenLabs does not allow publishing them as loose files
 facetime/effects/

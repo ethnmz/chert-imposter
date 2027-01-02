@@ -21,7 +21,7 @@ KIND = "menu"
 
 @dataclass(frozen=True)
 class Listing:
-    """One game on the menu."""
+    """One game on the menu, or one of anything else a menu offers."""
 
     kind: str  # as in `app.session.GAMES`
     name: str
@@ -31,6 +31,8 @@ class Listing:
 
     @property
     def players(self) -> str:
+        if not self.low:  # not a game: a pack of cards, say
+            return ""
         return f"{self.low} to {self.high} players" if self.high else f"{self.low} or more players"
 
 
