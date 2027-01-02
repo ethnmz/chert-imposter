@@ -81,10 +81,10 @@ class Director:
         game = self._game
         self._saying = text
         if game.phase is Phase.LOBBY:
-            if text == script.text_your_name():
+            if text == script.text_your_name() or text.endswith(script.ANYONE_ELSE):
                 self._checking_in = True
             elif text.startswith((script.checked_in(list(game.players)),
-                                  script.too_few_checked_in(len(game.players), MIN_PLAYERS))):
+                                  script.too_few_joined(len(game.players), MIN_PLAYERS))):
                 self._checking_in = False
         elif game.phase is Phase.VOTING and text == script.vote_by_text():
             self._voting_by_text = True

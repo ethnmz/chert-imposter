@@ -20,6 +20,7 @@ class Page:
     title: str
     options: tuple[str, ...] = ()  # none, or two with an "or" between them
     foot: str = ""
+    rows: tuple[tuple[str, str, str], ...] = ()  # a list instead: (number, name, a note)
 
 
 def wrapped(draw, text: str, size: int, width: int) -> list[str]:
@@ -67,7 +68,10 @@ def draw_page(image: Image.Image, page: Page) -> Image.Image:
             draw.text((middle, y + (index - (len(lines) - 1) / 2) * size * 1.15), line,
                       font=type_at(size), fill=colour, anchor="mm")
 
-    if not page.options:
+    if page.rows:
+        _draw_rows(draw, page.rows, middle - width / 2, width)
+        write(page.title, 50, (width, 60), 40, ACCENT)
+    elif not page.options:
         write(page.title, side / 2, (width, 300), 84, INK)
     else:
         write(page.title, 50, (width, 60), 50, ACCENT)
@@ -82,3 +86,22 @@ def draw_page(image: Image.Image, page: Page) -> Image.Image:
     if page.foot:
         write(page.foot, 503, (width, 40), 32, SOFT)
     return image
+
+
+def _draw_rows(draw, rows, left: float, width: int, top: int = 92, bottom: int = 466) -> None:
+    """One panel a row: its number in a circle, its name, and the note below it."""
+    gap = 12
+    tall = min(116, (bottom - top - gap * (len(rows) - 1)) / len(rows))
+    y = (top + bottom - tall * len(rows) - gap * (len(rows) - 1)) / 2
+    room = int(width - tall - 24)
+    size = min(fitted(draw, name, room, tall * 0.5, round(tall * 0.4))[0] for _, name, _ in rows)
+    for number, name, note in rows:
+        draw.rounded_rectangle((left, y, left + width, y + tall), tall * 0.3, fill=PANEL)
+        centre, radius = (left + tall / 2, y + tall / 2), tall * 0.3
+        draw.ellipse((centre[0] - radius, centre[1] - radius, centre[0] + radius,
+                      centre[1] + radius), fill=ACCENT)
+        draw.text(centre, number, font=type_at(round(tall * 0.38)), fill=PANEL, anchor="mm")
+        draw.text((left + tall, y + tall * 0.35), name, font=type_at(size), fill=INK, anchor="lm")
+        draw.text((left + tall, y + tall * 0.73), note, font=type_at(round(tall * 0.24)),
+                  fill=SOFT, anchor="lm")
+        y += tall + gap

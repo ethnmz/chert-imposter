@@ -582,6 +582,12 @@ class Stage:
                                      old_card=self._old_card, swap=self._swap)
         return rtc.VideoFrame(WIDTH, HEIGHT, rtc.VideoBufferType.RGBA, data)
 
+    def become(self, who: Character, mood) -> None:
+        """Another game's mascot, background and scenes, in the middle of a call."""
+        _backdrop(who)  # ready before it is needed
+        self.who = who
+        self.follow(mood)
+
     def _read(self, page: Page, dt: float) -> rtc.VideoFrame:
         """A page of text on the background. Drawn once: it may be up for minutes."""
         if page != self._page:

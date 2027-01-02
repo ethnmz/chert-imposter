@@ -62,11 +62,13 @@ def talk_seconds(left: float | None, rounds: int) -> float:
 
 
 async def welcome(game: KissMarryKill, call, act, *, checkin=False, by_text=False,
-                  sleep=asyncio.sleep, veterans=()) -> bool:
+                  sleep=asyncio.sleep, veterans=(), menu=False) -> bool:
     """Greet, find out who is playing, and say the rules in one line."""
-    if checkin and not game.players:
+    if checkin and (menu or not game.players):
         if not await check_in(game, call, sleep, low=MIN_PLAYERS, high=MAX_PLAYERS,
-                              greeting=script.greeting(), note=""):  # they all talk at once
+                              greeting=shared.still_here(game.players) if game.players
+                              else script.greeting(),
+                              note="", menu=menu):  # no note: they all talk at once
             return False
     elif game.players:
         if not await read_back(call, script.welcome_back(game.players)):
@@ -230,7 +232,7 @@ async def show_card(room, result) -> None:
 async def host_session(game: KissMarryKill, call, *, deal, options=None,
                        recap=None, act=None, room=None, sleep=asyncio.sleep, checkin=False,
                        by_text=False, call_limit=None, clock=time.monotonic, veterans=(),
-                       max_games=10):
+                       max_games=10, menu=False):
     """A whole call: who is playing, then games until they stop.
 
     `deal(rounds)` returns three celebrities for each round (`game.kmk.celebs.Deck.deal`).
@@ -239,6 +241,8 @@ async def host_session(game: KissMarryKill, call, *, deal, options=None,
     `call_limit`: seconds until Chert ends the call, counted from now. A game gets only
     as many rounds as still fit, and "play again?" is asked only if two do.
     A game saved mid-play goes on where it was.
+    `menu`: the call goes on at the menu afterwards (CHE-77), so no goodbyes, and players who
+    are already signed up stay in.
     Returns the last Result, or None if nobody played.
     """
     act = act or direct(game)
@@ -254,7 +258,7 @@ async def host_session(game: KissMarryKill, call, *, deal, options=None,
         return game.result
     if game.phase is Phase.LOBBY:
         if not await welcome(game, call, act, checkin=checkin, by_text=by_text,
-                             sleep=sleep, veterans=veterans):
+                             sleep=sleep, veterans=veterans, menu=menu):
             await act(lambda g: g.end_session())
             return None
     elif game.phase in (Phase.PICKS, Phase.PICKED):
@@ -265,7 +269,8 @@ async def host_session(game: KissMarryKill, call, *, deal, options=None,
     for _ in range(max_games):
         if game.phase is Phase.LOBBY or (game.phase is Phase.RESULT and not game.reveal_pending):
             if len(game.players) + len(game.waiting) < MIN_PLAYERS:
-                await call.say(script.too_few_to_play())
+                await call.say(shared.too_few_checked_in(len(game.players), MIN_PLAYERS, menu=True)
+                               if menu else script.too_few_to_play())
                 break
             deck = deal(max(1, fit()))
             await act(lambda g: g.start_game(deck))
@@ -286,8 +291,10 @@ async def host_session(game: KissMarryKill, call, *, deal, options=None,
         try:
             if fit() < 2 or len(game.players) + len(game.waiting) < MIN_PLAYERS:
                 await act(lambda g: g.end_session())
-                await call.say(shared.call_back(recap is not None and bool(result.pairs)))
-                await effect(call, "bye")
+                texted = recap is not None and bool(result.pairs)
+                await call.say(shared.back_to_menu(texted) if menu else shared.call_back(texted))
+                if not menu:
+                    await effect(call, "bye")
                 return result
             again, _ = await ask(call, None, "again", shared.play_again_prompt())
         except asyncio.CancelledError:  # everyone hung up: nobody is watching the card
@@ -302,8 +309,12 @@ async def host_session(game: KissMarryKill, call, *, deal, options=None,
             break
     result = game.result
     await act(lambda g: g.end_session())
-    await call.say(script.goodbye(recap is not None and result is not None
-                                  and bool(result.pairs)))
+    texted = recap is not None and result is not None and bool(result.pairs)
+    if menu:
+        if result is not None:  # otherwise it has just said why there's no game
+            await call.say(shared.back_to_menu(texted))
+        return result
+    await call.say(script.goodbye(texted))
     await effect(call, "bye")
     return result
 
@@ -327,10 +338,10 @@ class KissMarryKillDirector(Director):
     def _says(self, text: str) -> None:
         self._saying = text
         if self._game.phase is Phase.LOBBY:
-            if text == script.greeting():
+            if text == script.greeting() or text.endswith(shared.ANYONE_ELSE):
                 self._checking_in = True
             elif text.startswith((shared.checked_in(list(self._game.players)),
-                                  shared.too_few_checked_in(len(self._game.players), MIN_PLAYERS))):
+                                  shared.too_few_joined(len(self._game.players), MIN_PLAYERS))):
                 self._checking_in = False
 
     def _plays(self, name: str) -> None:

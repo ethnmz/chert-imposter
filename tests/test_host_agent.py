@@ -561,6 +561,7 @@ def a_call(monkeypatch):
 
     for name in ("PLAYERS_FILE", "GAME_STORE", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(host_agent, "GAME", "impostor")
     monkeypatch.setattr(host_agent, "host_stt", lambda: None)
     monkeypatch.setattr(host_agent, "host_tts", lambda who: None)
     monkeypatch.setattr(host_agent, "AgentSession", FakeAgentSession)

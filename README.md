@@ -51,8 +51,9 @@ chert dev --agent chert-imposter-host                                           
 - Don't add `--minutes 15` for a real game: it closes the line after 15 minutes, even mid-game.
 - `PLAYERS_FILE` turns on texting: secret words, votes and the recap. Without it the host runs a rehearsal.
 - `GAME_STORE` (optional) saves the game, so a restarted host picks it up again.
-- `GAME=kmk` (optional) plays Kiss, Marry, Kill instead of Impostor: [docs/KISS_MARRY_KILL.md](docs/KISS_MARRY_KILL.md).
-- `GAME=wyr` (optional) plays Would You Rather: [docs/WOULD_YOU_RATHER.md](docs/WOULD_YOU_RATHER.md).
+- Players pick the game on the call, from a menu: [docs/MENU.md](docs/MENU.md). `GAME=impostor` goes straight to Impostor instead.
+- `GAME=kmk` (optional) goes straight to Kiss, Marry, Kill: [docs/KISS_MARRY_KILL.md](docs/KISS_MARRY_KILL.md).
+- `GAME=wyr` (optional) goes straight to Would You Rather: [docs/WOULD_YOU_RATHER.md](docs/WOULD_YOU_RATHER.md).
 - `MASCOT=shrimp` (optional) puts another mascot on the tile. All of them, and how to add one: [docs/MASCOTS.md](docs/MASCOTS.md).
 - Both files hold players' details. They stay out of git.
 - The checks for a playtest are in [docs/TUESDAY_CHECKLIST.md](docs/TUESDAY_CHECKLIST.md).

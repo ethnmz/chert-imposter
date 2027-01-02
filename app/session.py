@@ -27,6 +27,7 @@ from typing import Protocol
 
 from game import Game, name_key
 from game.kmk import KIND as KISS_MARRY_KILL, KissMarryKill
+from game.menu import Menu
 from game.would_you_rather import KIND as WOULD_YOU_RATHER, WouldYouRather
 
 # What a saved game is turned back into, by its "kind". Impostor saves have none.
@@ -54,7 +55,7 @@ def _digits(phone: str) -> str:
 
 
 class GameSession:
-    def __init__(self, game: Game | KissMarryKill | WouldYouRather | None = None,
+    def __init__(self, game: Game | KissMarryKill | WouldYouRather | Menu | None = None,
                  store: Path | None = None) -> None:
         self.game = game or Game()
         self.phones: dict[str, str] = {}  # player name -> phone number
@@ -65,6 +66,10 @@ class GameSession:
         self.mascot: str | None = None
         self._store = store
         self._lock = asyncio.Lock()
+
+    def store_in(self, store: Path | None) -> None:
+        """Save to this file from now on, in place of whatever game is in it."""
+        self._store = store
 
     async def run[T](self, action: Callable[[Game], T]) -> T:
         """Apply one action to the game, alone, then save.

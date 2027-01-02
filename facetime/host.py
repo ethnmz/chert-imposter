@@ -43,6 +43,7 @@ CALL_MARGIN = 30  # seconds kept spare when deciding if another game fits in the
 MAX_REDEALS = 2  # deals in a row that a failed word text may end before the host gives up
 CANNOT_TEXT = ("I can't text enough of you to play right now. Check that everyone has "
                "texted me, then call me back.")
+CANNOT_TEXT_MENU = "I can't text enough of you to play that right now. Back to the menu!"
 
 
 class Call(Protocol):
@@ -137,7 +138,7 @@ def spoken_list(names):
 
 
 async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5, *,
-                   low=None, high=None, greeting=None, note=ONE_AT_A_TIME):
+                   low=None, high=None, greeting=None, note=ONE_AT_A_TIME, menu=False):
     """Players join by text (`imessage.play.check_in` adds them).
 
     The host can't know how many are coming: a saved player may be absent and a
@@ -145,12 +146,13 @@ async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5, *,
     new has for CHECKIN_QUIET seconds, and never waits past CHECKIN_SECONDS.
     True once at least `low` have joined (default: MIN_PLAYERS), up to `high`.
     `greeting` is another game's first line, and `note` what follows the names, if anything.
+    `menu`: with too few, the call goes on at the menu (CHE-77).
     """
     from game import MAX_PLAYERS, MIN_PLAYERS
 
     low, high = low or MIN_PLAYERS, high or MAX_PLAYERS
+    waited, reminded, greeted = 0.0, False, len(game.players)  # from an earlier game
     await call.say(greeting or script.text_your_name())
-    waited, reminded, greeted = 0.0, False, 0
     joined, last_join = 0, 0.0
 
     async def greet():
@@ -173,7 +175,7 @@ async def check_in(game: "Game", call: Call, sleep=asyncio.sleep, poll=0.5, *,
         waited += poll
     await greet()  # anyone who joined in the last moment
     if len(game.players) < low:
-        await call.say(script.too_few_checked_in(len(game.players), low))
+        await call.say(script.too_few_checked_in(len(game.players), low, menu))
         return False
     await call.say(f"{script.checked_in(list(game.players))} {note}".strip())
     return True
@@ -229,7 +231,7 @@ def all_known(players, veterans) -> bool:
 
 
 async def welcome(game: "Game", call: Call, count: int | None = None, act=None, *,
-                  checkin: bool = False, sleep=asyncio.sleep, veterans=()):
+                  checkin: bool = False, sleep=asyncio.sleep, veterans=(), menu=False):
     """Greet and settle the roster, then explain the rules.
 
     `veterans`: names known from earlier calls. If that's everyone, this is a
@@ -238,12 +240,15 @@ async def welcome(game: "Game", call: Call, count: int | None = None, act=None, 
     `checkin`: the host asks everyone to text in and waits for them. With players
     already joined (a resumed game), it reads them out and asks the group to
     confirm. With neither, it collects names by voice (rehearsals).
+    `menu`: players already joined come from another game on this call (CHE-77), so
+    they stay in, and others can still text in.
     """
     from game import MAX_PLAYERS, MIN_PLAYERS
 
     act = act or direct(game)
-    if checkin and not game.players:
-        if not await check_in(game, call, sleep):
+    if checkin and (menu or not game.players):
+        if not await check_in(game, call, sleep, menu=menu, greeting=script.still_here(
+                game.players) if game.players else None):
             return False
     elif game.players:
         if not await read_back(call, script.welcome(game.players)):
@@ -599,7 +604,7 @@ async def show_card(room, result):
 async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, questions=None,
                        story=None, recap=None, ballot=None, act=None, room=None, sleep=asyncio.sleep,
                        max_games=10, checkin=False, text_votes=False, call_limit=None,
-                       clock=time.monotonic, veterans=()):
+                       clock=time.monotonic, veterans=(), menu=False):
     """A whole call: settle the roster, then games until players stop.
 
     `pick_pair()` returns a WordPair (`game.words.choose_pair`).
@@ -613,10 +618,11 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
     `call_limit`: seconds until Chert ends the call, counted from now (CHE-32).
     "Play again?" is asked only if another game still fits; otherwise the host
     says goodbye and asks the group to call back. None: no limit.
+    `menu`: the call goes on at the menu afterwards (CHE-77), so no goodbyes.
     A game saved mid-play resumes at its phase, restarting that phase's timer.
     Returns the last Result, or None if the group never got going.
     """
-    from game import GameError, Phase
+    from game import MIN_PLAYERS, GameError, Phase
 
     act = act or direct(game)
     started = clock()
@@ -637,7 +643,7 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
         await call.say(script.back_for_reveal())
     if game.phase == Phase.LOBBY and not await welcome(game, call, act=act,
                                                          checkin=checkin, sleep=sleep,
-                                                         veterans=veterans):
+                                                         veterans=veterans, menu=menu):
         await act(lambda g: g.end_session())
         return None
     if game.phase == Phase.WORDS:  # resumed during the pause to read the words
@@ -651,8 +657,9 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
             try:
                 await act(lambda g: g.start_game(pair))
             except GameError:
-                await call.say("We need at least three players to play. Find another friend "
-                               "and call me back!")
+                await call.say(script.too_few_checked_in(len(game.players), MIN_PLAYERS, menu=True)
+                               if menu else "We need at least three players to play. Find "
+                               "another friend and call me back!")
                 break
             await deliver_words(game, call, act)
             if game.phase == Phase.REVEAL:
@@ -661,7 +668,7 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
                 # name the player who couldn't be texted. Deal again instead.
                 redeals += 1
                 if redeals > MAX_REDEALS:
-                    await call.say(CANNOT_TEXT)
+                    await call.say(CANNOT_TEXT_MENU if menu else CANNOT_TEXT)
                     result = last_played
                     break
                 await call.say(script.redeal())
@@ -679,8 +686,10 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
         try:
             if not game.format.play_again or not another_fits():  # it would be cut off
                 await act(lambda g: g.end_session() if g.phase != Phase.ENDED else None)
-                await call.say(script.call_back(recap is not None))
-                await effect(call, "bye")
+                await call.say(script.back_to_menu(recap is not None) if menu
+                               else script.call_back(recap is not None))
+                if not menu:
+                    await effect(call, "bye")
                 return result
             again, _ = await ask(call, None, "again", script.play_again_prompt())
         except asyncio.CancelledError:  # everyone hung up: nobody is watching the card
@@ -694,6 +703,10 @@ async def host_session(game: "Game", call: Call, *, pick_pair, deliver_words, qu
         if not play_again(again):
             break
     await act(lambda g: g.end_session() if g.phase != Phase.ENDED else None)
+    if menu:
+        if last_played is not None:  # otherwise it has just said why there's no game
+            await call.say(script.back_to_menu(recap is not None))
+        return result
     await call.say(script.goodbye() if recap is not None
                    else "That's a wrap! Thanks for playing, I'm heading out.")
     await effect(call, "bye")

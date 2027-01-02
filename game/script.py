@@ -102,10 +102,24 @@ def checked_in(players: list[str]) -> str:
     return f"Great, I've got {_join(players)}."
 
 
-def too_few_checked_in(count: int, needed: int) -> str:
+def too_few_joined(count: int, needed: int) -> str:
     have = "nobody" if count == 0 else f"only {count}"
-    return (f"I have {have}, and we need at least {needed} to play. "
-            "Text me your names, then call me back.")
+    return f"I have {have}, and we need at least {needed} to play."
+
+
+def too_few_checked_in(count: int, needed: int, menu: bool = False) -> str:
+    """`menu`: the call goes on at the menu (CHE-77)."""
+    after = "Back to the menu!" if menu else "Text me your names, then call me back."
+    return f"{too_few_joined(count, needed)} {after}"
+
+
+ANYONE_ELSE = ("Anyone else playing? Text me at this same number: just say hi if you've played "
+               "before, or your first name and phone number if you're new.")
+
+
+def still_here(players: list[str]) -> str:
+    """The sign-up for another game on the same call: nobody has to do it twice (CHE-77)."""
+    return f"I've still got {_join(players)}. {ANYONE_ELSE}"
 
 
 def player_joined_mid_game(name: str) -> str:
@@ -625,6 +639,11 @@ def play_again_prompt() -> str:
 
 def goodbye() -> str:
     return "That's a wrap! I'll text the group a recap. Thanks for playing, I'm heading out."
+
+
+def back_to_menu(recap: bool = True) -> str:
+    """Instead of a goodbye, when the menu comes next (CHE-77)."""
+    return "That's a wrap! The recap's in your texts." if recap else "That's a wrap!"
 
 
 def call_back(recap: bool = True) -> str:

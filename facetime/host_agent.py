@@ -25,7 +25,8 @@ GAME_FORMAT picks how long a game runs: `full` (default: up to 3 rounds) or
 lets a call last: the host offers another game only if it still fits (CHE-32).
 See docs/RULES.md.
 
-GAME picks the game: `impostor` (default), `kmk` for Kiss, Marry, Kill
+Players pick the game on the call, from a menu (docs/MENU.md). GAME goes straight to one
+game instead, and ends the call after it: `impostor`, `kmk` for Kiss, Marry, Kill
 (docs/KISS_MARRY_KILL.md) or `wyr` for Would You Rather (docs/WOULD_YOU_RATHER.md). KMK_FIELD keeps Kiss, Marry, Kill to one
 kind of celebrity ("athletes"),
 and KMK_HISTORY (default played_celebs.json) remembers who was up on earlier calls.
@@ -49,6 +50,7 @@ from dotenv import load_dotenv
 from livekit.agents import (Agent, AgentServer, AgentSession, AutoSubscribe, JobContext, cli,
                             inference, room_io)
 
+from app.session import GAMES
 from facetime import mascots, sounds, visualizer
 from facetime.bridge import RoomClosed, wait_for_bridge
 from facetime.delivery import direct, takes_directions
@@ -57,6 +59,7 @@ from facetime.greet import greet_on_bridge_ready
 from facetime.host import WORD_PAUSE, effect, host_session, texted
 from facetime.voice import VoiceCall
 from game.kmk import KIND as KISS_MARRY_KILL
+from game.menu import KIND as MENU
 from game.would_you_rather import KIND as WOULD_YOU_RATHER
 
 load_dotenv()
@@ -84,10 +87,12 @@ STABILITY, SIMILARITY = 0.5, 0.75
 GAME_FORMAT = os.environ.get("GAME_FORMAT") or "full"
 CALL_LIMIT = float(os.environ.get("CALL_LIMIT") or 900)
 # Which game this host runs: see `chosen_game`.
-GAME = os.environ.get("GAME") or "impostor"
+GAME = os.environ.get("GAME") or MENU
 # Who is on the tile, and whose voice it is: a game ("trivia") or a file in facetime/mascots
 # ("egg"). By default, the mascot of the game being played.
 MASCOT = os.environ.get("MASCOT")
+PLAIN = "impostor"  # whose voice and background the menu borrows: Mellow's, without the mascot
+QUICKEST_GAME = 90.0  # a game without a fixed length is offered if this many seconds are left
 CLOSE_ROOM_SECONDS = 5.0  # LiveKit kills a job whose shutdown takes 10 s
 
 server = AgentServer()
@@ -117,12 +122,13 @@ def game_format(name: str | None = None):
     return FORMATS.get(name, FULL)
 
 
-GAME_NAMES = {"impostor": "impostor", "kmk": KISS_MARRY_KILL, "kissmarrykill": KISS_MARRY_KILL,
+GAME_NAMES = {MENU: MENU, "impostor": "impostor", "kmk": KISS_MARRY_KILL, "kissmarrykill": KISS_MARRY_KILL,
               "wyr": WOULD_YOU_RATHER, "wouldyourather": WOULD_YOU_RATHER}
 
 
 def chosen_game(name: str | None = None) -> str:
-    """The game named by GAME, as saves and mascots know it. An unknown name is Impostor."""
+    """The game named by GAME, as saves and mascots know it, or the menu. An unknown name
+    is Impostor."""
     wanted = "".join(c for c in (name or GAME).casefold() if c.isalnum())
     if wanted not in GAME_NAMES:
         log.warning("unknown GAME %r; playing Impostor", name or GAME)
@@ -383,11 +389,11 @@ class Host(Agent):
 
     def __init__(self, volume: float = 0.0):
         super().__init__(instructions="Scripted game host. Never reply on your own.")
-        self._volume = volume
+        self.volume = volume  # changes with the voice: see `change_voice`
 
     async def tts_node(self, text, model_settings):
         async for frame in Agent.default.tts_node(self, text, model_settings):
-            yield sounds.louder(frame, self._volume)
+            yield sounds.louder(frame, self.volume)
 
 
 def line_direction():
@@ -412,7 +418,7 @@ def impostor(session, messenger, call, **options):
     return host_session(
         session.game, call, pick_pair=pick_pair,
         deliver_words=texted_words(session, messenger) if messenger else rehearsal_words,
-        questions=questions, story=story, recap=recap, ballot=ballot, call_limit=CALL_LIMIT,
+        questions=questions, story=story, recap=recap, ballot=ballot,
         text_votes=messenger is not None, **options)
 
 
@@ -426,14 +432,17 @@ async def entrypoint(ctx: JobContext) -> None:
 
 async def run_call(ctx: JobContext) -> None:
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
-    kind = chosen_game()
-    stt, who = host_stt(), mascots.pick(MASCOT or kind)
+    clock, kind = asyncio.get_running_loop().time, chosen_game()
+    first = PLAIN if kind == MENU else kind
+    stt, who = host_stt(), mascots.pick(MASCOT or first)
     voice_session = AgentSession(stt=stt, tts=host_tts(who))  # no LLM: scripted host
     ctx.add_shutdown_callback(observe(ctx.room, voice_session))
 
     caller = await wait_for_bridge(ctx.room)
+    answered = clock()
+    host = Host(host_volume(who))
     await voice_session.start(
-        agent=Host(host_volume(who)),
+        agent=host,
         room=ctx.room,
         # Player privacy: upload no call audio, transcript, traces or logs to
         # LiveKit Cloud (the SDK default uploads all four).
@@ -457,85 +466,309 @@ async def run_call(ctx: JobContext) -> None:
     ready = asyncio.Event()
     stop_waiting = greet_on_bridge_ready(ctx.room, ready.set)
 
-    # The host's FaceTime tile: a mascot that floats and talks with its voice. Decoration only, so
-    # a failure is logged inside `visualizer.start` and the call goes on.
-    wyr = None
-    if kind == WOULD_YOU_RATHER:
-        from facetime import would_you_rather as wyr  # a page of text on the tile, no mascot
-    stage = await visualizer.start(ctx.room, voice_session, who,
-                                   mood=(lambda: wyr.OPENING) if wyr else None)
+    # The host's FaceTime tile: a mascot that floats and talks with its voice, or a page of
+    # text. Decoration only, so a failure is logged inside `visualizer.start` and the call goes on.
+    stage = await visualizer.start(ctx.room, voice_session, who, mood=opening(kind))
     if stage is not None:
         ctx.add_shutdown_callback(stage.aclose)
 
     store = os.environ.get("GAME_STORE")
-    session = open_session(Path(store) if store else None, kind=kind)
-    session.mascot = MASCOT  # the cards by text have whoever is on the tile
     roster_file = os.environ.get("PLAYERS_FILE")
     messenger = poller = roster = None
-    veterans = ()
     if roster_file:
         from app.config import Settings
         from imessage.client import ChertMessenger
-        from imessage import kmk as kmk_texts, would_you_rather as wyr_texts
-        from imessage.play import handle_text, load_roster, poll_forever
+        from imessage.play import load_roster, poll_current
 
         messenger = ChertMessenger.from_settings(Settings.from_env())
         # Nobody is joined up front: the host can't see who is on the call, so
         # each player texts in at the start (`host.check_in`).
-        # In Would You Rather nobody joins at all.
-        roster = load_roster(Path(roster_file)) if not wyr else None
-        veterans = tuple(roster or ())  # a copy: check-in adds this call's new players to `roster`
-        poller = asyncio.create_task(poll_forever(
-            session, messenger, roster=roster, roster_file=Path(roster_file),
-            handle={KISS_MARRY_KILL: kmk_texts.handle_text,
-                    WOULD_YOU_RATHER: wyr_texts.handle_text}.get(kind, handle_text)))
+        roster = load_roster(Path(roster_file))
+
+    table = Table(ctx.room, voice_session, host, stt, stage, messenger, roster,
+                  Path(roster_file) if roster_file else None, Path(store) if store else None,
+                  left=lambda: CALL_LIMIT - (clock() - answered), who=who)
+    if kind == MENU:
+        table.open_menu()
+    else:
+        table.sit(kind, open_session(table.store, kind=kind))
+    if messenger:
+        poller = asyncio.create_task(poll_current(table.texts, messenger))
 
     async def on_shutdown() -> None:
         stop_waiting()
         if poller:
             poller.cancel()
         # Everyone left or the call dropped: end the session (docs/EDGE_CASES.md).
-        await session.run(lambda g: g.end_session())
+        await table.session.run(lambda g: g.end_session())
         if messenger:
             await messenger.aclose()
 
     ctx.add_shutdown_callback(on_shutdown)
     await ready.wait()  # the host's first line is the greeting, inside Chert's 10 s
-
-    game = session.game
-    if not wyr and sounds.missing():
+    if kind != WOULD_YOU_RATHER and sounds.missing():
         log.warning("no sound effect files for: %s", ", ".join(sounds.missing()))
-    voice = VoiceCall(voice_session, text=texted(game) if messenger and kind == "impostor" else None,
-                      direct=wyr.read_out if wyr and line_direction() else line_direction())
-    call = voice.call
-    if stage is not None and wyr:
-        stage.follow(lambda: wyr.screen(game, by_text=messenger is not None))
-    elif stage is not None:  # the tile follows the game: names, icons, the countdown
-        from facetime.kmk import KissMarryKillDirector
-        from facetime.scenes import Director
 
-        director = (Director if kind == "impostor" else KissMarryKillDirector)(game)
-        stage.follow(director.scene)
-        call = director.watch(call)
-    act = session.run if wyr else hint_names(stt, game, session.run)
-    if kind == "impostor":
-        playing = impostor(session, messenger, call, act=act, room=ctx.room,
-                           checkin=roster is not None, veterans=veterans)
-    elif wyr:
-        playing = wyr.host_session(game, call, deal=dilemmas(random.Random()), act=act)
-    else:
-        from facetime import kmk
-
-        playing = kmk.host_session(
-            game, call, act=act, room=ctx.room, checkin=roster is not None, veterans=veterans,
-            call_limit=CALL_LIMIT, **kiss_marry_kill(session, messenger, random.Random()))
-
-    try:
-        result = await until_closed(voice_session, playing, room=ctx.room)
-        log.info("session over: %s", getattr(result, "outcome", "played") if result else "no game")
-    finally:
-        voice.close()
+    playing = table.evening() if kind == MENU else table.play()
+    result = await until_closed(voice_session, playing, room=ctx.room)
+    log.info("session over: %s", getattr(result, "outcome", "played") if result else "no game")
     ctx.shutdown(reason="game over")
+
+
+def opening(kind: str):
+    """What the tile shows from the first frame, or None for the mascot."""
+    if kind == MENU:
+        from facetime import menu
+        from game.menu import Menu
+
+        return lambda: menu.screen(Menu())
+    if kind == WOULD_YOU_RATHER:
+        from facetime import would_you_rather
+
+        return lambda: would_you_rather.OPENING
+    return None
+
+
+class Table:
+    """Who is being played with, and what: one call, which can go from game to game (CHE-77).
+
+    `sit` takes a game, `play` plays it, and `evening` does that again and again from the
+    menu. Everything that belongs to one game is set up in `play`: the mascot, her voice and
+    background, how texts are read, and what the tile follows. `left()`: seconds until Chert
+    ends the call.
+    """
+
+    def __init__(self, room, voice_session, host, stt, stage, messenger, roster, roster_file,
+                 store, left, who=None):
+        self.room, self.voice_session, self.host, self.stt = room, voice_session, host, stt
+        self.stage, self.messenger, self.store, self.left = stage, messenger, store, left
+        self.roster, self.roster_file = roster, roster_file
+        # A copy: check-in adds this call's new players to `roster`.
+        self.veterans = tuple(roster or ())
+        self.taught: dict[str, set[str]] = {}  # game -> who has played it on this call
+        self.signed_up: dict[str, str] = {}  # name -> phone, kept from game to game
+        self.back = asyncio.Event()  # someone asked for the menu
+        self.from_menu = False
+        self.kind = self.session = None
+        self.who = who  # the mascot whose voice and background are on now
+
+    # ---- what is on the table -----------------------------------------------------
+
+    def sit(self, kind: str, session) -> None:
+        """From now on texts are for this game."""
+        self.kind, self.session = kind, session
+        session.mascot = MASCOT  # the cards by text have whoever is on the tile
+        self.back = asyncio.Event()
+
+    def open_menu(self, offered=None) -> None:
+        from app.session import GameSession
+        from game.menu import GAMES as EVERY_GAME, Menu
+
+        self.from_menu = True
+        self.sit(MENU, GameSession(Menu(EVERY_GAME if offered is None else offered)))
+        self.session.phones = dict(self.signed_up)  # so LEAVE GAME still works
+
+    def deal_in(self, kind: str) -> None:
+        """A new game, with everyone who already signed up on this call."""
+        session = open_session(None, kind=kind)
+        session.store_in(self.store)
+        if kind in SIGN_UP:
+            for name, phone in self.signed_up.items():
+                session.game.add_player(name)
+                session.phones[name] = phone
+        self.sit(kind, session)
+
+    def texts(self) -> dict:
+        """What `imessage.play.poll_once` needs, for what is on the table now."""
+        from imessage import kmk, menu, play, would_you_rather
+
+        handle = {MENU: menu.handle_text, KISS_MARRY_KILL: kmk.handle_text,
+                  WOULD_YOU_RATHER: would_you_rather.handle_text}.get(self.kind, play.handle_text)
+        return {"session": self.session, "handle": handle, "first": self.heads_back,
+                # Only these games have a sign-up: nobody joins the others at all.
+                "roster": self.roster if self.kind in SIGN_UP else None,
+                "roster_file": self.roster_file}
+
+    def may_go_back(self) -> bool:
+        """"Go back" counts until the sign-up is over, or at any time without one."""
+        return self.from_menu and self.kind != MENU and (
+            self.kind not in SIGN_UP or self.session.game.phase == "lobby")
+
+    def heads_back(self, text: str) -> bool:
+        """Takes a text that asks for the menu."""
+        from game.menu.choices import wants_menu
+
+        if not self.may_go_back() or not wants_menu(text):
+            return False
+        self.back.set()
+        return True
+
+    def look(self, who, mood) -> None:
+        """Another mascot, and her voice."""
+        changed, self.who = who is not self.who, who
+        if changed:
+            change_voice(self.voice_session, self.host, who)
+        if self.stage is not None and changed:
+            self.stage.become(who, mood)
+        elif self.stage is not None:
+            self.stage.follow(mood)
+
+    # ---- playing it -----------------------------------------------------------------
+
+    async def play(self):
+        """Play the game on the table, until they stop or ask for the menu."""
+        from facetime.menu import WayBack, until
+
+        kind, session, game = self.kind, self.session, self.session.game
+        by_text = self.messenger is not None
+        wyr = None
+        if kind == WOULD_YOU_RATHER:
+            from facetime import would_you_rather as wyr  # a page of text, no mascot
+        voice = VoiceCall(self.voice_session,
+                          text=texted(game) if by_text and kind == "impostor" else None,
+                          direct=wyr.read_out if wyr and line_direction() else line_direction())
+        call = way_back = WayBack(voice.call, self.may_go_back, self.back)
+        if wyr:
+            mood = lambda: wyr.screen(game, by_text)  # noqa: E731
+        else:  # the tile follows the game: names, icons, the countdown
+            from facetime.kmk import KissMarryKillDirector
+            from facetime.scenes import Director
+
+            director = (Director if kind == "impostor" else KissMarryKillDirector)(game)
+            mood = director.scene
+            call = director.watch(call)
+        self.look(mascots.pick(MASCOT or kind), mood)
+        act = session.run if wyr else hint_names(self.stt, game, session.run)
+        options = {"act": act, "menu": self.from_menu,
+                   "call_limit": self.left() if self.from_menu else CALL_LIMIT,
+                   "checkin": self.roster is not None, "room": self.room,
+                   "veterans": self.veterans + tuple(self.taught.get(kind, ()))}
+        if by_text and self.may_go_back() and kind in SIGN_UP:
+            way_back.listen()
+        try:
+            result = await until(self.back, STARTS[kind](session, self.messenger, call, **options))
+        finally:
+            await way_back.close()
+            voice.close()
+        if result is not None and kind in SIGN_UP:
+            self.taught.setdefault(kind, set()).update(game.players)
+        return result
+
+    async def evening(self):
+        """The menu, a game, the menu again, until they're done or the call is. Returns the
+        last game's result."""
+        from facetime import menu
+        from game.menu import GAMES as EVERY_GAME, script
+
+        line, result = script.WELCOME, None
+        saved = saved_game(self.store)
+        if saved is not None:
+            self.signed_up = dict(saved.phones)
+            if saved.game.phase != "lobby":  # the host restarted in the middle of a game
+                self.sit(next(k for k, game in GAMES.items() if type(saved.game) is game), saved)
+                result = await self._one_game()
+                line = script.ANOTHER if self.back.is_set() else script.NEXT
+        while True:
+            offered = [game for game in EVERY_GAME if self.fits(game.kind)]
+            self.open_menu(offered)
+            voice = VoiceCall(self.voice_session, direct=line_direction())
+            game, by_text = self.session.game, self.messenger is not None
+            self.look(mascots.pick(MASCOT or PLAIN), lambda game=game: menu.screen(game, by_text))
+            try:
+                if not offered:
+                    await voice.call.say(script.NO_TIME)
+                    await effect(voice.call, "bye")
+                    return result
+                picked = await menu.choose(game, voice.call, line, act=self.session.run)
+                self.signed_up = dict(self.session.phones)
+                if picked is None:
+                    await voice.call.say(script.GOODBYE)
+                    await effect(voice.call, "bye")
+                    return result
+                players = len(self.signed_up)
+                if picked.kind in SIGN_UP and picked.high and players > picked.high:
+                    line = script.too_many(picked, players)
+                    continue
+                if not self.fits(picked.kind):  # they took their time
+                    line = script.too_late(picked)
+                    continue
+                self.deal_in(picked.kind)  # before the line: someone may already be texting
+                await voice.call.say(script.starting(picked))
+            finally:
+                voice.close()
+            result = await self._one_game() or result
+            line = script.ANOTHER if self.back.is_set() else script.NEXT
+
+    async def _one_game(self):
+        self.from_menu = True
+        kind, session = self.kind, self.session
+        result = await self.play()
+        await session.run(lambda g: g.end_session())
+        if kind in SIGN_UP:  # those who left are gone, those who joined stay
+            self.signed_up = dict(session.phones)
+        return result
+
+    def fits(self, kind: str) -> bool:
+        """There is time left on the call for this game, sign-up and all."""
+        from facetime import kmk
+        from facetime.host import CALL_MARGIN, CHECKIN_MIN
+        from game import MIN_PLAYERS
+
+        left = self.left()
+        if kind == "impostor":
+            players = max(MIN_PLAYERS, len(self.signed_up))
+            return left >= game_format().worst_case_seconds(players) + CHECKIN_MIN + CALL_MARGIN
+        if kind == KISS_MARRY_KILL:
+            return kmk.rounds_that_fit(left - CHECKIN_MIN) >= 2
+        return left >= QUICKEST_GAME
+
+
+def saved_game(store: Path | None):
+    """The game a host that restarted was in the middle of, if any."""
+    from app.session import GameSession
+
+    if store is None or not store.exists():
+        return None
+    session = GameSession.load(store)
+    return None if session.game.phase == "ended" else session
+
+
+def change_voice(voice_session, host, who) -> None:
+    """The next line is in `who`'s voice. With one voice for everyone there is no change."""
+    if os.environ.get("HOST_VOICE", "elevenlabs").lower() == "cartesia" or ELEVEN_VOICE_ID:
+        return
+    try:
+        voice_session.tts.update_options(voice_id=who.voice)
+        host.volume = host_volume(who)
+    except Exception:  # the wrong voice beats no game
+        log.warning("could not change the host's voice", exc_info=True)
+
+
+# ---- how each game starts ---------------------------------------------------------
+
+
+def start_impostor(session, messenger, call, **options):
+    return impostor(session, messenger, call, **options)
+
+
+def start_kiss_marry_kill(session, messenger, call, **options):
+    from facetime import kmk
+
+    return kmk.host_session(session.game, call, **options,
+                            **kiss_marry_kill(session, messenger, random.Random()))
+
+
+def start_would_you_rather(session, messenger, call, *, act, **_options):
+    from facetime import would_you_rather
+
+    return would_you_rather.host_session(session.game, call, deal=dilemmas(random.Random()), act=act)
+
+
+# A game on the menu (`game.menu.GAMES`) needs a line here, and one in SIGN_UP if players
+# have to text in.
+STARTS = {"impostor": start_impostor, KISS_MARRY_KILL: start_kiss_marry_kill,
+          WOULD_YOU_RATHER: start_would_you_rather}
+SIGN_UP = frozenset({"impostor", KISS_MARRY_KILL})
 
 
 if __name__ == "__main__":
