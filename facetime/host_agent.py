@@ -229,11 +229,11 @@ def this_or_that(session, messenger, rng):
     return {"deal": deck.deal, "recap": recap if texting else None, "by_text": texting}
 
 
-def picks(game):
-    """Whether words heard so far already name one of This or That's two options."""
-    from game.this_or_that.answers import read_choice
+def shouted(game):
+    """The This or That picks in some words heard, in the order they were said."""
+    from game.this_or_that.answers import read_picks
 
-    return lambda text: game.prompt is not None and read_choice(text, game.prompt) is not None
+    return lambda text: read_picks(text, game.prompt) if game.prompt is not None else []
 
 
 async def rehearsal_words(game, call, act):
@@ -514,7 +514,7 @@ async def run_call(ctx: JobContext) -> None:
         log.warning("no sound effect files for: %s", ", ".join(sounds.missing()))
     voice = VoiceCall(voice_session, text=texted(game) if messenger and kind == "impostor" else None,
                       direct=line_direction(),
-                      accepts={"choice": picks(game)} if kind == THIS_OR_THAT else None)
+                      shouts=shouted(game) if kind == THIS_OR_THAT else None)
     call = voice.call
     if stage is not None:  # the tile follows the game: names, icons, the countdown
         from facetime.kmk import KissMarryKillDirector

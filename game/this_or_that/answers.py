@@ -66,3 +66,36 @@ def read_choice(text: str | None, prompt: Prompt) -> str | None:
     if len(picked) != 1:
         return None
     return prompt.options[picked.pop()]
+
+
+# Words before "one" that make it part of a phrase and not a pick: "the second one".
+_NOT_A_ONE = {"the", "first", "second", "that", "this", "another", "which", "no", "every", "each"}
+
+
+def read_picks(text: str | None, prompt: Prompt) -> list[str]:
+    """Every pick in `text`, in the order said: "tacos pizza tacos" is three people.
+
+    The words of one name ("ice cream") are one pick; the same word again is the next one.
+    """
+    said = words(text or "")
+    own = _own_words(prompt)
+    in_options = {w for option in prompt.options for w in words(option)}
+    picks: list[int] = []
+    used: set[str] = set()  # words of the pick being said
+    for i, word in enumerate(said):
+        index = next((n for n in (0, 1) if _matches(word, own[n])), None)
+        if index is None and word in _NUMBERS and (word.isdigit() or word not in in_options):
+            if not (word == "one" and i and said[i - 1] in _NOT_A_ONE):
+                picks.append(_NUMBERS[word])
+                used = set()
+            continue
+        if index is None:
+            if word not in _SMALL:
+                used = set()
+            continue
+        stem = _stem(word)
+        if not used or picks[-1] != index or stem in used:
+            picks.append(index)
+            used = set()
+        used.add(stem)
+    return [prompt.options[n] for n in picks]

@@ -6,7 +6,7 @@ import pytest
 
 from game import GameError
 from game.this_or_that import KIND, ROUNDS, Phase, Prompt, Result, ThisOrThat, script
-from game.this_or_that.answers import read_choice
+from game.this_or_that.answers import read_choice, read_picks
 from game.this_or_that.machine import alone_on, is_unanimous, lone_wolf, pairs_alike, sides
 from game.this_or_that.packs import MAX_OPTION, PACKS, Deck, find_pack, is_valid, load_packs
 
@@ -351,12 +351,12 @@ def test_how_the_group_split_is_said(picks, players, line):
 
 def test_the_prompt_is_read_as_a_question():
     assert script.ask(PIZZA, 1, 8) == "First one. Pizza, or Tacos?"
-    assert script.ask(PIZZA, 4, 8) == "Pizza, or Tacos?"
-    assert script.ask(PIZZA, 8, 8) == "Last one. Pizza, or Tacos?"
+    assert script.ask(PIZZA, 4, 8) == "Pizza, or Tacos? Go!"
+    assert script.ask(PIZZA, 8, 8) == "Last one. Pizza, or Tacos? Go!"
 
 
 def test_the_rules_are_one_line():
-    assert len(script.RULES.split()) <= 20 and "shout" in script.RULES
+    assert len(script.RULES.split()) <= 20 and "Shout" in script.RULES
 
 
 @pytest.mark.parametrize("rounds, names", [
@@ -394,18 +394,31 @@ def test_a_duo_that_never_matches_scores_zero():
     assert script.caption(result) == "0 out of 3" and script.facts(result) == []
 
 
-def test_the_order_is_kept_and_starts_one_further_on_each_prompt():
+def test_the_order_is_kept_all_game():
     game = ThisOrThat()
     for name in ("Ana", "Ben", "Cy"):
         game.add_player(name)
-    game.start_game([PIZZA, DEBATE, MILK], order=["cy", "Ana"])
+    game.start_game([PIZZA, DEBATE], order=["cy", "Ana"])
     assert game.turn_order == ["Cy", "Ana", "Ben"]
+    game.record_answer("Cy", "Pizza")
+    game.retract(["Cy"])
+    assert game.pending == ["Ana", "Ben", "Cy"]
     game.close_answers()
     game.next_round()
-    assert game.turn_order == ["Ana", "Ben", "Cy"]
-    game.remove_player("Ben")
-    assert game.turn_order == ["Ana", "Cy"]
-    assert ThisOrThat.from_dict(game.to_dict()).turn_order == ["Ana", "Cy"]
+    assert game.turn_order == ["Cy", "Ana", "Ben"]
+    game.remove_player("Ana")
+    assert ThisOrThat.from_dict(game.to_dict()).turn_order == ["Cy", "Ben"]
+
+
+@pytest.mark.parametrize("prompt, text, picks", [
+    (PIZZA, "tacos pizza tacos tacos", ["Tacos", "Pizza", "Tacos", "Tacos"]),
+    (PIZZA, "Um, definitely tacos! Pizza.", ["Tacos", "Pizza"]),
+    (PIZZA, "two one the second one", ["Tacos", "Pizza", "Tacos"]),
+    (PIZZA, "lol what", []),
+    (Prompt("Ice cream", "Cake"), "ice cream ice cream cake", ["Ice cream", "Ice cream", "Cake"]),
+])
+def test_reading_every_shout_in_a_burst(prompt, text, picks):
+    assert read_picks(text, prompt) == picks
 
 
 def test_a_big_group_is_counted_not_listed():

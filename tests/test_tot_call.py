@@ -61,7 +61,9 @@ class Table:
 
     async def receive(self, player, kind, source):
         self.asked.append((player, kind))
-        if kind == "choice":
+        if kind == "shouts":
+            player = next(p for p in self.game.turn_order if p in self.game.pending)
+            self.asked[-1] = (player, kind)
             answer = self.answers.get(player, "1")
             if callable(answer):
                 answer = answer(self)
@@ -79,9 +81,10 @@ class Table:
 
     async def run(self, **options):
         options = {"deal": deal, "checkin": True, "by_text": True, "call_limit": 900,
+                   "rng": random.Random(0),
                    "recap": lambda: texts.send_recap(self.session, self.messenger), **options}
         return await asyncio.wait_for(tot.host_session(
-            self.game, self.call, act=self.session.run, sleep=self.sleep, rng=random.Random(0),
+            self.game, self.call, act=self.session.run, sleep=self.sleep,
             clock=lambda: self.now, **options), 10)
 
 
@@ -96,7 +99,7 @@ async def test_a_call_from_hello_to_goodbye():
     assert script.pack_intro("Food") in t.said
     asked = [script.ask(p, n, ROUNDS) for n, p in enumerate(DECK, 1)]
     assert [line for line in t.said if line in asked] == asked
-    assert sum(line.startswith("The order is ") for line in t.said) == 1  # the first only
+    assert sum(line.startswith("Shout in this order") for line in t.said) == 1  # the first only
     split = script.split(DECK[0], {"This 1": ["Ana", "Ben"], "That 1": ["Cy"]}, 3)
     assert sum("Defend yourself" in line for line in t.said) == ROUNDS
     assert split.endswith("Defend yourself.") and t.said.count(script.moving_on()) == ROUNDS
@@ -104,7 +107,7 @@ async def test_a_call_from_hello_to_goodbye():
         script.result_start(result), "Ana and Ben!", script.result_rest(result), script.goodbye())]
     assert order == sorted(order)
     assert result.lone_wolf == "Cy" and "lone wolf: Cy" in script.result_rest(result)
-    assert [kind for _, kind in t.asked] == ["choice"] * 3 * ROUNDS + ["again"]
+    assert [kind for _, kind in t.asked] == ["shouts"] * 3 * ROUNDS + ["again"]
     assert t.effects.count("votes_done") == ROUNDS and t.effects[-1] == "bye"
     assert t.messenger.send_card.await_count == 3  # only the recap: picks are shouted
 
@@ -114,9 +117,7 @@ async def test_the_host_never_says_who_picked_what_before_everyone_is_in():
     await t.run(deal=lambda _: [PIZZA])
     asked = t.said.index(script.ask(PIZZA, 1, 1))
     told = next(i for i, line in enumerate(t.said) if "Defend yourself" in line)
-    calls = {script.order_is(t.game.order), "Ana?", "Ben?", "Cy?"}
-    between = [line for line in t.said[asked:told] if line not in calls]
-    assert between == [script.ask(PIZZA, 1, 1)]  # only names being called, never a pick
+    assert t.said[asked:told] == [script.ask(PIZZA, 1, 1), script.order_is(t.game.order)]
 
 
 async def test_unanimous_prompts_move_straight_on():
@@ -125,20 +126,27 @@ async def test_unanimous_prompts_move_straight_on():
     assert "Unanimous! Everyone's with Pizza." in t.said and script.moving_on() not in t.said
 
 
-async def test_someone_silent_gets_one_more_try_then_is_left_out():
+async def test_a_missed_turn_is_heard_again_from_the_top_then_left_out():
     t = Table(answers={"Cy": None})
     result = await t.run(deal=lambda _: [PIZZA], call_limit=None)
-    assert t.asked.count(("Cy", "choice")) == 2
-    assert script.ask_again("Cy", PIZZA) == "Pizza or Tacos, Cy?"
-    assert t.said.count(script.ask_again("Cy", PIZZA)) == 1
-    assert sorted(result.rounds[0]["answers"]) == ["Ana", "Ben"]
+    order = t.game.order
+    before = order[:order.index("Cy")]
+    if before:
+        first = order[0]
+        assert t.said.count(script.again(first, len(before))) == 1
+    assert "Cy" not in result.rounds[0]["answers"]
+    assert list(result.rounds[0]["answers"]) == before
     assert "You both picked Pizza. Cute." not in t.said  # three were asked
 
 
 async def test_the_second_try_counts():
-    again = lambda t: "tacos" if t.said[-1].startswith("Pizza or Tacos,") else None
-    result = await Table(answers={"Cy": again}).run(deal=lambda _: [PIZZA])
-    assert result.rounds[0]["answers"]["Cy"] == "Tacos"
+    again = lambda t: "tacos" if any(l.startswith("I only caught") for l in t.said) else None
+    t = Table(answers={"Cy": again})
+    t.answers = {"Cy": again}
+    game_order = ["Ana", "Ben", "Cy"]
+    result = await t.run(deal=lambda _: [PIZZA], rng=SimpleNamespace(sample=lambda *_: game_order))
+    assert result.rounds[0]["answers"] == {"Ana": "Pizza", "Ben": "Pizza", "Cy": "Tacos"}
+    assert t.said.count(script.again("Ana", 2)) == 1
 
 
 async def test_chatter_on_a_turn_records_nothing():
@@ -154,17 +162,16 @@ async def test_a_text_on_your_turn_counts_and_the_host_moves_on():
             texts.handle_text(t.session, PHONES["Cy"][-4:], "tacos")))
     t = Table(answers={"Cy": texting})
     result = await t.run(deal=lambda _: [PIZZA])
-    assert result.rounds[0]["answers"]["Cy"] == "Tacos" and t.asked.count(("Cy", "choice")) == 1
+    assert result.rounds[0]["answers"]["Cy"] == "Tacos" and t.asked.count(("Cy", "shouts")) == 1
 
 
-async def test_players_are_called_in_the_announced_order_which_moves_on_each_prompt():
+async def test_the_order_is_said_once_and_no_names_are_called():
     t = Table(names=("Ana", "Ben", "Cy"))
     await t.run(deal=lambda _: [PIZZA, DEBATE, MILK])
     order = t.game.order
-    assert script.order_is(order) in t.said
-    called = [player for player, kind in t.asked if kind == "choice"]
-    assert called == order + order[1:] + order[:1] + order[2:] + order[:2]
-    assert "Ana?" in t.said
+    assert t.said.count(script.order_is(order)) == 1
+    assert [player for player, kind in t.asked if kind == "shouts"] == order * 3
+    assert not any(line in ("Ana?", "Ben?", "Cy?") for line in t.said)
 
 
 async def test_eight_players_play_a_whole_game():
@@ -224,7 +231,7 @@ async def test_a_rehearsal_needs_no_texts():
               spoken={"count": "two", "name": lambda _: next(names), "confirmation": "yes"})
     result = await t.run(checkin=False, by_text=False, recap=None, call_limit=None)
     assert sorted(t.game.players) == ["Ana", "Ben"] and result.pairs[0]["matches"] == 0
-    assert sum(kind == "choice" for _, kind in t.asked) == 2 * ROUNDS
+    assert sum(kind == "shouts" for _, kind in t.asked) == 2 * ROUNDS
     assert "recap" not in t.said[-1] and "text" not in " ".join(t.said).lower().replace("next", "")
 
 
@@ -480,7 +487,7 @@ async def test_the_worker_runs_this_or_that(monkeypatch, tmp_path):
 
     async def receive(self, player, kind, source):
         return {"count": "two", "name": next(names) if kind == "name" else "",
-                "confirmation": "yes", "choice": "one", "again": "no"}[kind]
+                "confirmation": "yes", "shouts": "1", "again": "no"}[kind]
     monkeypatch.setattr("facetime.turns.TurnCall.receive", receive)
     job = FakeJob([])
     await asyncio.wait_for(host_agent.run_call(job), 10)
@@ -519,73 +526,60 @@ class Speech:
             SimpleNamespace(transcript=text, is_final=final))
 
 
-async def turn(voice, player, prompt=None):
-    await voice.call.say(prompt or f"{player}?")
-    waiting = asyncio.ensure_future(voice.call.receive(player, "choice", "voice"))
+def shouting():
+    speech = Speech()
+    return speech, VoiceCall(speech, shouts=host_agent.shouted(table("Ana", "Ben")))
+
+
+async def shout(voice):
+    waiting = asyncio.ensure_future(voice.call.receive(None, "shouts", "voice"))
     await asyncio.sleep(0)
     return waiting
 
 
-def shouting():
-    speech = Speech()
-    return speech, VoiceCall(speech, accepts={"choice": host_agent.picks(table("Ana", "Ben"))})
-
-
 async def test_a_pick_is_caught_while_it_is_still_being_said():
     speech, voice = shouting()
-    waiting = await turn(voice, "Ana")
-    speech.state("speaking", "listening")
+    waiting = await shout(voice)
     speech.hear("um")
     assert not waiting.done()
     speech.hear("um tacos")
-    await asyncio.sleep(0)
-    assert waiting.done() and waiting.result() == "um tacos"
+    assert await waiting == "Tacos"
 
 
-async def test_the_rest_of_one_shout_never_answers_the_next_turn():
+async def test_picks_run_together_are_each_taken_once():
     speech, voice = shouting()
-    first = await turn(voice, "Ana")
-    speech.state("speaking", "listening")
+    first = await shout(voice)
     speech.hear("tacos")
-    assert await first == "tacos"
-    speech.state("listening", "speaking")
-    second = await turn(voice, "Ben")
-    speech.hear("Tacos.", final=True)  # Ana's, arriving late
+    assert await first == "Tacos"
+    speech.hear("tacos pizza tacos")  # two more before the next turn opens
+    assert await (await shout(voice)) == "Pizza"
+    assert await (await shout(voice)) == "Tacos"
+    last = await shout(voice)
+    speech.hear("Tacos, pizza, tacos.", final=True)  # the same speech again
     await asyncio.sleep(0)
-    assert not second.done()
-    speech.state("speaking", "listening")
-    speech.hear("tacos", final=True)  # Ben agrees
-    assert await second == "tacos"
+    assert not last.done()
+    speech.hear("pizza", final=True)
+    assert await last == "Pizza"
 
 
-async def test_two_players_in_one_piece_of_speech_are_taken_in_turn():
+async def test_a_late_final_never_answers_the_next_question():
     speech, voice = shouting()
-    first = await turn(voice, "Ana")
-    speech.state("speaking", "listening")
+    first = await shout(voice)
     speech.hear("tacos")
     await first
-    second = await turn(voice, "Ben")
-    speech.state("listening", "speaking")
-    speech.state("speaking", "listening")
-    speech.hear("tacos pizza")
-    assert await second == "pizza"
-
-
-async def test_an_echo_of_the_second_try_is_not_a_pick():
-    speech, voice = shouting()
-    await voice.call.say("x")
-    speech.state("speaking", "listening")
-    waiting = await turn(voice, "Ana", "Pizza or Tacos, Ana?")
-    speech.hear("Ana", final=True)
+    await voice.call.say("Dogs, or cats? Go!")
+    speech.hear("Tacos.", final=True)
+    waiting = await shout(voice)
     await asyncio.sleep(0)
     assert not waiting.done()
     waiting.cancel()
 
 
-async def test_a_game_without_eager_turns_still_waits_for_the_final_words():
+async def test_other_games_still_wait_for_the_final_words():
     speech = Speech()
     voice = VoiceCall(speech, settle=0)
-    waiting = await turn(voice, "Ana")
+    waiting = asyncio.ensure_future(voice.call.receive("Ana", "clue", "voice"))
+    await asyncio.sleep(0)
     speech.state("speaking", "listening")
     speech.hear("tacos")
     await asyncio.sleep(0.01)

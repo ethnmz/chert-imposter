@@ -28,7 +28,7 @@ from game.this_or_that.machine import sides
 
 log = logging.getLogger(__name__)
 
-TURN_SECONDS = 5  # to shout after your name; over as soon as a pick is heard
+TURN_SECONDS = 5  # to shout when it is your turn; over as soon as a pick is heard
 DEFEND_SECONDS = 8  # after a split of two, or someone alone: time to argue it out
 POLL = 0.1  # how often a turn looks for a texted pick
 
@@ -78,12 +78,9 @@ async def welcome(game: ThisOrThat, call, act, *, checkin=False, by_text=False,
 # ---- a prompt ----------------------------------------------------------------------
 
 
-async def hear(game: ThisOrThat, call, player: str, line: str, sleep=asyncio.sleep,
-               act=None) -> None:
-    """One player's turn: say `line`, then wait for their pick. The voice side records it the
-    moment it hears one (`record_pick`); a text counts too."""
-    await call.say(line)
-    listening = asyncio.ensure_future(call.receive(player, "choice", "voice"))
+async def hear(game: ThisOrThat, call, player: str, sleep=asyncio.sleep, act=None) -> bool:
+    """Wait for `player`'s turn to be shouted, or texted. False if nothing came."""
+    listening = asyncio.ensure_future(call.receive(None, "shouts", "voice"))
     waited = 0.0
     try:
         while not listening.done() and player in game.pending and waited < TURN_SECONDS:
@@ -97,6 +94,7 @@ async def hear(game: ThisOrThat, call, player: str, line: str, sleep=asyncio.sle
         raise heard
     if isinstance(heard, str):
         await record_pick(game, player, heard, act)
+    return player not in game.pending
 
 
 async def record_pick(game: ThisOrThat, player: str, heard: str, act=None) -> None:
@@ -109,23 +107,36 @@ async def record_pick(game: ThisOrThat, player: str, heard: str, act=None) -> No
     await (act or direct(game))(apply)
 
 
-async def play_round(game: ThisOrThat, call, act, sleep) -> None:
-    """Read the two options, call each player in turn, say how it split, and move on. Leaves
-    the game in the next prompt's ANSWERS, or in RESULT."""
+async def listen_round(game: ThisOrThat, call, act, sleep=asyncio.sleep) -> list[str]:
+    """Give each pick to the next player in the order, until one doesn't come. The host says
+    nothing in between. Returns who got one."""
+    number, got = game.round, []
+    for player in game.turn_order:
+        if game.phase is not Phase.ANSWERS or game.round != number:
+            break
+        if player in game.pending:  # not already texted, or gone
+            if not await hear(game, call, player, sleep, act):
+                break  # the next shout can't be told apart from this one
+            got.append(player)
+    return got
+
+
+async def play_round(game: ThisOrThat, call, act, sleep, *, say_order=False) -> None:
+    """Read the two options, listen for the picks in order, say how it split, and move on.
+    Leaves the game in the next prompt's ANSWERS, or in RESULT."""
     prompt, asked = game.prompt, len(game.players)
     await effect(call, "round")
     await call.say(script.ask(prompt, game.round, len(game.deck)))
-    if game.round == 1:
+    if say_order or game.round == 1:
         await call.say(script.order_is(game.turn_order))
-    round_number = game.round
-    open_ = lambda: game.phase is Phase.ANSWERS and game.round == round_number
-    for player in game.turn_order:
-        if open_() and player in game.pending:  # may have texted, or left
-            await hear(game, call, player, script.your_turn(player), sleep, act)
-    if open_() and game.answers:  # one more try for anyone missed
-        for player in game.turn_order:
-            if open_() and player in game.pending:
-                await hear(game, call, player, script.ask_again(player, prompt), sleep, act)
+    got = await listen_round(game, call, act, sleep)
+    # A turn nobody took: someone may have gone early, so hear the whole order once more.
+    if game.phase is Phase.ANSWERS and got and game.pending:
+        await act(lambda g: g.retract([p for p in got if p in g.players])
+                  if g.phase is Phase.ANSWERS else None)
+        first = next(p for p in game.turn_order if p in game.pending)
+        await call.say(script.again(first, len(got)))
+        await listen_round(game, call, act, sleep)
     await act(lambda g: g.close_answers() if g.phase is Phase.ANSWERS else None)
     if game.phase is not Phase.ANSWERED:
         return  # too few players left
@@ -219,9 +230,10 @@ async def host_session(game: ThisOrThat, call, *, deal, recap=None, act=None,
                              sleep=sleep, veterans=veterans):
             await act(lambda g: g.end_session())
             return None
-    elif game.phase in (Phase.ANSWERS, Phase.ANSWERED):
+    resumed = game.phase in (Phase.ANSWERS, Phase.ANSWERED)  # the order needs saying again
+    if resumed:
         await call.say(script.back_mid_round())
-    elif game.reveal_pending:
+    if game.reveal_pending:
         await call.say(script.back_for_result())
 
     for _ in range(max_games):
@@ -241,7 +253,8 @@ async def host_session(game: ThisOrThat, call, *, deal, recap=None, act=None,
             if game.phase is Phase.ANSWERED:  # the host restarted between two prompts
                 await act(lambda g: g.next_round() if g.phase is Phase.ANSWERED else None)
                 continue
-            await play_round(game, call, act, sleep)
+            await play_round(game, call, act, sleep, say_order=resumed)
+            resumed = False
         await tell(game, call, act, recap)
         result = game.result
         # The card stays up while the host talks, as in Impostor (CHE-26).
@@ -305,6 +318,8 @@ class ThisOrThatDirector(Director):
     def _now(self) -> Scene:
         game, saying = self._game, self._saying
         player, kind, _ = self._waiting or (None, "", "")
+        if kind == "shouts":  # whose turn it is, in the order
+            player = next((p for p in game.turn_order if p in game.pending), None)
         if player and player not in game.players:
             player = None
         if game.phase is Phase.LOBBY:

@@ -21,6 +21,10 @@ strict rule.
 The discussion is different: nobody is addressed and people talk over each other
 without a pause, so every finished piece of speech is passed on as it arrives.
 
+Shouted picks (This or That) come one after another with no pause, so they are read from
+the words while speech-to-text is still hearing them, and one piece of speech can hold
+several. They queue up, and each "shouts" turn takes the next.
+
 Run the session with no LLM (`AgentSession(stt=..., tts=...)`): it then never
 replies on its own (livekit-agents skips the reply when `llm is None`), and
 all speech comes from the deterministic host script.
@@ -40,7 +44,7 @@ from game.script import without_fillers
 SETTLE_SECONDS = 0.8
 
 # Any words are a valid answer to these, so losing one is worse than a stray word.
-OPEN_ANSWERS = frozenset({"clue", "explanation", "picks", "choice"})
+OPEN_ANSWERS = frozenset({"clue", "explanation", "picks"})
 # Sounds some speech-to-text writes down: "(laughs)", "[music]".
 SOUND_TAG = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 
@@ -69,11 +73,11 @@ class VoiceCall:
     def __init__(self, session: Any, text: TextListener | None = None,
                  settle: float = SETTLE_SECONDS,
                  direct: Callable[[str], str] | None = None,
-                 accepts: dict[str, Callable[[str], bool]] | None = None):
-        # For these kinds of turn, the first words that pass are the answer, at once: no
-        # waiting for the speech to end (This or That's shouted picks).
-        self._accepts = accepts or {}
-        self._used: list[str] = []          # words of the speech in progress already answered
+                 shouts: Callable[[str], list[str]] | None = None):
+        self._split = shouts                # the picks in some words, in order
+        self._shouting = False              # picks are being collected
+        self._shouts: list[str] = []        # heard, and not yet taken by a turn
+        self._taken = 0                     # picks already read from the speech in progress
         self._session = session
         self._text = text
         self._settle = settle
@@ -104,7 +108,7 @@ class VoiceCall:
     async def say(self, text: str) -> None:
         # Close voice input first so the host's own prompt can't open a turn.
         self._open = self._discussion = None
-        self._heard = []
+        self._heard, self._shouts, self._shouting = [], [], False
         self._over_prompt = False
         self._prompt, self._prompting = text, True
         if self._direct is not None:
@@ -125,7 +129,7 @@ class VoiceCall:
         if not frames:
             return
         self._open = self._discussion = None
-        self._heard = []
+        self._heard, self._shouts, self._shouting = [], [], False
 
         async def audio():
             for frame in frames:
@@ -151,6 +155,11 @@ class VoiceCall:
     def _open_voice(self, turn: Turn) -> None:
         self._reset()
         prompt, self._prompt = self._prompt, ""
+        if turn.kind == "shouts":
+            self._open, self._discussion, self._shouting = turn, None, True
+            if self._shouts:
+                self._next_shout()
+            return
         if turn.kind == "discussion":
             if self._discussion is None:
                 # The piece in progress may be the host's own "say let's vote",
@@ -204,14 +213,11 @@ class VoiceCall:
                 self._schedule()
 
     def _on_transcript(self, ev: Any) -> None:
-        turn = self._speech or self._open or self._pending_turn
-        accept = self._accepts.get(turn.kind) if turn is not None else None
-        heard = self._unused(SOUND_TAG.sub("", ev.transcript).strip())  # "(laughs)" isn't an answer
-        if ev.is_final:
-            self._used = []
-        elif accept is None:
+        words = SOUND_TAG.sub("", ev.transcript).strip()  # "(laughs)" isn't an answer
+        if self._split is not None and self._hear_shouts(words, ev.is_final):
             return
-        words = heard
+        if not ev.is_final:
+            return
         if not re.search(r"\w", words):  # nor is "..."
             return
         if self._discussion is not None:
@@ -227,37 +233,29 @@ class VoiceCall:
             if waiting := self._open or self._pending_turn:  # never log the words
                 log.info("%s: dropped speech that began before the turn", waiting.kind)
             return
-        if accept is not None:
-            self._take(ev, accept, without_echo(words, self._echo))
-            return
         self._parts.append(words)
         if not self._speaking:
             self._schedule()
 
-    def _take(self, ev: Any, accept: Callable[[str], bool], text: str) -> None:
-        """Answer the turn with `text` if it already says enough; otherwise keep listening."""
-        turn = self._speech
-        if not text or not accept(text):
-            return
-        if not ev.is_final:  # the rest of this speech, and its final, repeat these words
-            self._used = SOUND_TAG.sub("", ev.transcript).split()
-        self._reset()
-        self._open = None
-        self.call.submit(turn, turn.player, text)
+    def _hear_shouts(self, words: str, final: bool) -> bool:
+        """Queue the picks that are new in the speech so far. True if they were wanted.
 
-    def _unused(self, text: str) -> str:
-        """`text` minus the words that have already answered a turn."""
-        if not self._used:
-            return text
+        Each transcript repeats the whole piece of speech, so the picks already read are
+        counted off, including in a final that arrives after its question is over."""
+        picks = self._split(words)
+        new = picks[self._taken:]
+        self._taken = 0 if final else max(self._taken, len(picks))
+        if not self._shouting:
+            return False
+        self._shouts += new
+        if self._shouts:
+            self._next_shout()
+        return True
 
-        def start(word):
-            return re.sub(r"\W", "", word.casefold())[:3]
-
-        heard = text.split()
-        if [start(w) for w in heard[:len(self._used)]] != [start(w) for w in self._used]:
-            self._used = []  # new speech
-            return text
-        return " ".join(heard[len(self._used):])
+    def _next_shout(self) -> None:
+        if self._open is not None and self.call.submit(self._open, None, self._shouts[0]):
+            self._shouts.pop(0)
+            self._open = None
 
     def _schedule(self) -> None:
         if self._flush:

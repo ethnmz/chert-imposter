@@ -21,10 +21,10 @@ chert dev --agent chert-imposter-host                                           
 ## The rules
 
 - **2 to 8 players, 8 prompts a game, all from one pack.**
-- **Turns, as in Impostor's clues:** the order is random, the host announces it after the first prompt, then calls each name. Each prompt starts one player further on.
-- **Shout your pick** after your name: the option's name ("tacos"), or "one" or "two". The host takes it the moment it hears it and calls the next name. The tile shows the two options, numbered. Texting 1 or 2 works too.
+- **One order, said once:** it is random. After the first prompt the host says "Shout in this order: Maya, Jon and Sam. Go!" and then only listens. No names are called. The tile shows whose turn it is.
+- **Shout your pick** in that order: the option's name ("tacos"), or "one" or "two". The first pick heard is the first player's, the next is the second's, and so on. Texting 1 or 2 works too.
 - **After everyone's turn the host says how it went:** "Unanimous!", who picked what (just the counts for more than four), or "Cy, you're on your own with tacos. Defend yourself." A split between two players, or one player alone, gets about 8 seconds to argue.
-- **Missed a turn:** after 5 seconds the host moves on, and gives everyone missed one more try. Talk that names neither option, or both, is ignored. The first pick heard counts.
+- **Missed a turn:** if 5 seconds pass with picks still owed, the host says "I only caught 2. Again, starting with Maya. Go!" and hears the whole order once more, since it can't tell who was skipped. On the second try, whoever is at the end without a pick sits that prompt out.
 - **The ending:** the two players most in sync (with two players: how many they matched), how many prompts everyone agreed on, and the lone wolf: the one player who was alone on their side most often, at least twice. The recap by text has the same, plus who picked what on every prompt.
 - **Nobody wins points.**
 - "Play again?" comes if at least half a game (4 prompts) still fits in the call. The next game takes the next pack.
@@ -62,7 +62,7 @@ All in `facetime/this_or_that.py`: `TURN_SECONDS` (5), `DEFEND_SECONDS` (8). Pro
 
 ## Catching shouts
 
-- The host acts on words while speech-to-text is still transcribing them (`VoiceCall(accepts=...)` in `facetime/voice.py`), without waiting for a pause.
-- The call is one mixed audio track, so the pick goes to whoever's turn it is. Someone else shouting on your turn counts as you.
-- A shout made while the host is still saying your name may be missed; the second try covers it.
-- **Not tried on a real call yet.** How fast it feels depends on FaceTime and speech-to-text delay.
+- The host reads picks from the words while speech-to-text is still transcribing them (`VoiceCall(shouts=...)` in `facetime/voice.py`), and several from one burst.
+- The call is one mixed audio track, so picks go by order. Someone going out of turn, or extra talk naming an option, shifts who gets what.
+- Two people shouting at the same instant may be heard as one.
+- **Not tried on a real call yet.** How fast it feels, and how often shouts run into each other, needs a real call.

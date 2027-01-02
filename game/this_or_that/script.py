@@ -11,7 +11,7 @@ from game.this_or_that.machine import Prompt, Result
 
 # ---- start and join ---------------------------------------------------------
 
-RULES = "Two choices, one answer. When I say your name, shout your pick."
+RULES = "Two choices, one answer. Shout your picks, one after another."
 
 
 def greeting() -> str:
@@ -50,25 +50,22 @@ def too_few_to_play() -> str:
 
 
 def ask(prompt: Prompt, number: int, total: int) -> str:
-    """The prompt itself. The board on the tile numbers the two."""
+    """The prompt itself. The board on the tile numbers the two. Every prompt but the first
+    ends on "Go!", so an echo of it is never taken for a pick."""
     question = f"{prompt.this}, or {prompt.that}?"
     if number == 1:
         return f"First one. {question}"
-    return f"Last one. {question}" if number == total else question
+    return f"Last one. {question} Go!" if number == total else f"{question} Go!"
 
 
 def order_is(names: list[str]) -> str:
-    """After the first prompt only."""
-    return f"The order is {_join(names)}."
+    """Said once, before anyone shouts."""
+    return f"Shout in this order: {_join(names)}. Go!"
 
 
-def your_turn(name: str) -> str:
-    return f"{name}?"
-
-
-def ask_again(name: str, prompt: Prompt) -> str:
-    """The second try. It ends on the name, so an echo of it is never taken for a pick."""
-    return f"{prompt.this} or {prompt.that}, {name}?"
+def again(name: str, heard: int) -> str:
+    """Too few picks to know whose is whose. `name` goes first."""
+    return f"I only caught {heard}. Again, starting with {name}. Go!"
 
 
 def split(prompt: Prompt, sides: dict[str, list[str]], players: int) -> str:

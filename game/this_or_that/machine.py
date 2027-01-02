@@ -164,11 +164,8 @@ class ThisOrThat:
 
     @property
     def turn_order(self) -> list[str]:
-        """Who is called on this prompt, first to last. Each prompt starts one player further
-        on, so nobody is always the one who has heard everyone else."""
-        order = self.order or self.players
-        start = (self.round - 1) % len(order) if order else 0
-        return [p for p in order[start:] + order[:start] if p in self.players]
+        """Who shouts first, second and so on, the same all game: it is only said once."""
+        return [p for p in self.order or self.players if p in self.players]
 
     @property
     def pending(self) -> list[str]:
@@ -187,6 +184,12 @@ class ThisOrThat:
         self.answers[player] = chosen
         if not self.pending:
             self.close_answers()
+
+    def retract(self, names: Sequence[str]) -> None:
+        """Forget these players' picks on this prompt, to hear them again."""
+        self._require(Phase.ANSWERS)
+        for name in names:
+            self.answers.pop(name, None)
 
     def close_answers(self) -> None:
         """Everyone has answered, or time ran out: whoever is missing sits this one out."""
