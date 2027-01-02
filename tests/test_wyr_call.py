@@ -246,6 +246,13 @@ async def test_every_dilemma_is_readable_on_the_card():
                 assert size >= 34 and " ".join(lines) == option
 
 
+async def test_no_word_is_left_alone_on_the_last_line():
+    draw = ImageDraw.Draw(Image.new("RGB", (9, 9)))
+    lines = pages.evened(draw, "Have every chair you sit in spin", 36, 430)
+    assert lines == ["Have every chair", "you sit in spin"]
+    assert pages.evened(draw, "Fly", 50, 430) == ["Fly"]
+
+
 async def test_a_page_stays_inside_the_square_a_group_call_shows():
     who = mascots.pick("would you rather")
     for page in (wyr.OPENING.page, wyr.card(DECK[0], True), wyr.again(True)):

@@ -33,6 +33,17 @@ def wrapped(draw, text: str, size: int, width: int) -> list[str]:
     return lines
 
 
+def evened(draw, text: str, size: int, width: int) -> list[str]:
+    """`text` on as few lines as fit, all about as long: no word left alone at the end."""
+    lines = wrapped(draw, text, size, width)
+    for narrower in range(width - 10, width // 3, -10):
+        tighter = wrapped(draw, text, size, narrower)
+        if len(tighter) > len(lines):
+            break
+        lines = tighter
+    return lines
+
+
 def fitted(draw, text: str, width: int, height: int, largest: int = LARGEST):
     """(size, lines): the largest type in which all of `text` fits. Never cut short."""
     for size in range(largest, SMALLEST - 1, -2):
@@ -50,7 +61,8 @@ def draw_page(image: Image.Image, page: Page) -> Image.Image:
     width = side - 2 * EDGE
 
     def write(text, y, box, largest, colour):
-        size, lines = fitted(draw, text, *box, largest)
+        size = fitted(draw, text, *box, largest)[0]
+        lines = evened(draw, text, size, box[0])
         for index, line in enumerate(lines):
             draw.text((middle, y + (index - (len(lines) - 1) / 2) * size * 1.15), line,
                       font=type_at(size), fill=colour, anchor="mm")
