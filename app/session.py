@@ -27,9 +27,10 @@ from typing import Protocol
 
 from game import Game, name_key
 from game.kmk import KIND as KISS_MARRY_KILL, KissMarryKill
+from game.trivia import KIND as TRIVIA, Trivia
 
 # What a saved game is turned back into, by its "kind". Impostor saves have none.
-GAMES = {"impostor": Game, KISS_MARRY_KILL: KissMarryKill}
+GAMES = {"impostor": Game, KISS_MARRY_KILL: KissMarryKill, TRIVIA: Trivia}
 
 
 class Messenger(Protocol):
@@ -53,7 +54,8 @@ def _digits(phone: str) -> str:
 
 
 class GameSession:
-    def __init__(self, game: Game | KissMarryKill | None = None, store: Path | None = None) -> None:
+    def __init__(self, game: Game | KissMarryKill | Trivia | None = None,
+                 store: Path | None = None) -> None:
         self.game = game or Game()
         self.phones: dict[str, str] = {}  # player name -> phone number
         # Who each number on the vote card stands for. Not saved: a host that restarts
