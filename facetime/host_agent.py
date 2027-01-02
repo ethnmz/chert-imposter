@@ -25,9 +25,11 @@ GAME_FORMAT picks how long a game runs: `full` (default: up to 3 rounds) or
 lets a call last: the host offers another game only if it still fits (CHE-32).
 See docs/RULES.md.
 
-GAME picks the game: `impostor` (default) or `kmk` for Kiss, Marry, Kill
-(docs/KISS_MARRY_KILL.md). KMK_FIELD keeps that one to one kind of celebrity ("athletes"),
-and KMK_HISTORY (default played_celebs.json) remembers who was up on earlier calls.
+GAME picks the game: `impostor` (default), `kmk` for Kiss, Marry, Kill
+(docs/KISS_MARRY_KILL.md) or `tot` for This or That (docs/THIS_OR_THAT.md). KMK_FIELD keeps
+Kiss, Marry, Kill to one kind of celebrity ("athletes"), and KMK_HISTORY (default
+played_celebs.json) remembers who was up on earlier calls. TOT_PACK keeps This or That to
+one pack ("food"), and TOT_HISTORY (default played_prompts.json) remembers its prompts.
 
 PAIR_HISTORY (default played_pairs.json) remembers the word pairs already
 played, so the next call gets a fresh one (CHE-31).
@@ -53,6 +55,7 @@ from facetime.greet import greet_on_bridge_ready
 from facetime.host import WORD_PAUSE, effect, host_session, texted
 from facetime.voice import VoiceCall
 from game.kmk import KIND as KISS_MARRY_KILL
+from game.this_or_that import KIND as THIS_OR_THAT
 
 load_dotenv()
 
@@ -112,7 +115,8 @@ def game_format(name: str | None = None):
     return FORMATS.get(name, FULL)
 
 
-GAME_NAMES = {"impostor": "impostor", "kmk": KISS_MARRY_KILL, "kissmarrykill": KISS_MARRY_KILL}
+GAME_NAMES = {"impostor": "impostor", "kmk": KISS_MARRY_KILL, "kissmarrykill": KISS_MARRY_KILL,
+              "tot": THIS_OR_THAT, "thisorthat": THIS_OR_THAT}
 
 
 def chosen_game(name: str | None = None) -> str:
@@ -205,6 +209,31 @@ def kiss_marry_kill(session, messenger, rng):
     texting = messenger is not None
     return {"deal": deck.deal, "options": options if texting else None,
             "recap": recap if texting else None, "by_text": texting}
+
+
+def this_or_that(session, messenger, rng):
+    """What `facetime.this_or_that.host_session` needs: the prompts, and the recap by text."""
+    from game.this_or_that.packs import Deck, find_pack
+    from imessage import this_or_that as texts
+
+    wanted = os.environ.get("TOT_PACK")
+    pack = find_pack(wanted)
+    if wanted and pack is None:
+        log.warning("unknown TOT_PACK %r; taking the packs in turn", wanted)
+    deck = Deck(rng, Path(os.environ.get("TOT_HISTORY") or "played_prompts.json"), pack)
+
+    async def recap():
+        log.info("recap sent: %s", await texts.send_recap(session, messenger))
+
+    texting = messenger is not None
+    return {"deal": deck.deal, "recap": recap if texting else None, "by_text": texting}
+
+
+def shouted(game):
+    """The This or That picks in some words heard, in the order they were said."""
+    from game.this_or_that.answers import read_picks
+
+    return lambda text: read_picks(text, game.prompt) if game.prompt is not None else []
 
 
 async def rehearsal_words(game, call, act):
@@ -455,7 +484,7 @@ async def run_call(ctx: JobContext) -> None:
     if roster_file:
         from app.config import Settings
         from imessage.client import ChertMessenger
-        from imessage import kmk as kmk_texts
+        from imessage import kmk as kmk_texts, this_or_that as tot_texts
         from imessage.play import handle_text, load_roster, poll_forever
 
         messenger = ChertMessenger.from_settings(Settings.from_env())
@@ -465,7 +494,8 @@ async def run_call(ctx: JobContext) -> None:
         veterans = tuple(roster)  # a copy: check-in adds this call's new players to `roster`
         poller = asyncio.create_task(poll_forever(
             session, messenger, roster=roster, roster_file=Path(roster_file),
-            handle=handle_text if kind == "impostor" else kmk_texts.handle_text))
+            handle={"impostor": handle_text, KISS_MARRY_KILL: kmk_texts.handle_text,
+                    THIS_OR_THAT: tot_texts.handle_text}[kind]))
 
     async def on_shutdown() -> None:
         stop_waiting()
@@ -483,25 +513,34 @@ async def run_call(ctx: JobContext) -> None:
     if sounds.missing():
         log.warning("no sound effect files for: %s", ", ".join(sounds.missing()))
     voice = VoiceCall(voice_session, text=texted(game) if messenger and kind == "impostor" else None,
-                      direct=line_direction())
+                      direct=line_direction(),
+                      shouts=shouted(game) if kind == THIS_OR_THAT else None)
     call = voice.call
     if stage is not None:  # the tile follows the game: names, icons, the countdown
         from facetime.kmk import KissMarryKillDirector
         from facetime.scenes import Director
+        from facetime.this_or_that import ThisOrThatDirector
 
-        director = (Director if kind == "impostor" else KissMarryKillDirector)(game)
+        director = {"impostor": Director, KISS_MARRY_KILL: KissMarryKillDirector,
+                    THIS_OR_THAT: ThisOrThatDirector}[kind](game)
         stage.follow(director.scene)
         call = director.watch(call)
     act = hint_names(stt, game, session.run)
     if kind == "impostor":
         playing = impostor(session, messenger, call, act=act, room=ctx.room,
                            checkin=roster is not None, veterans=veterans)
-    else:
+    elif kind == KISS_MARRY_KILL:
         from facetime import kmk
 
         playing = kmk.host_session(
             game, call, act=act, room=ctx.room, checkin=roster is not None, veterans=veterans,
             call_limit=CALL_LIMIT, **kiss_marry_kill(session, messenger, random.Random()))
+    else:
+        from facetime import this_or_that as tot
+
+        playing = tot.host_session(
+            game, call, act=act, room=ctx.room, checkin=roster is not None, veterans=veterans,
+            call_limit=CALL_LIMIT, **this_or_that(session, messenger, random.Random()))
 
     try:
         result = await until_closed(voice_session, playing, room=ctx.room)

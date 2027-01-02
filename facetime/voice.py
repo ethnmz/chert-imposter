@@ -21,6 +21,10 @@ strict rule.
 The discussion is different: nobody is addressed and people talk over each other
 without a pause, so every finished piece of speech is passed on as it arrives.
 
+Shouted picks (This or That) come one after another with no pause, so they are read from
+the words while speech-to-text is still hearing them, and one piece of speech can hold
+several. They queue up, and each "shouts" turn takes the next.
+
 Run the session with no LLM (`AgentSession(stt=..., tts=...)`): it then never
 replies on its own (livekit-agents skips the reply when `llm is None`), and
 all speech comes from the deterministic host script.
@@ -68,7 +72,12 @@ class VoiceCall:
 
     def __init__(self, session: Any, text: TextListener | None = None,
                  settle: float = SETTLE_SECONDS,
-                 direct: Callable[[str], str] | None = None):
+                 direct: Callable[[str], str] | None = None,
+                 shouts: Callable[[str], list[str]] | None = None):
+        self._split = shouts                # the picks in some words, in order
+        self._shouting = False              # picks are being collected
+        self._shouts: list[str] = []        # heard, and not yet taken by a turn
+        self._taken = 0                     # picks already read from the speech in progress
         self._session = session
         self._text = text
         self._settle = settle
@@ -99,7 +108,7 @@ class VoiceCall:
     async def say(self, text: str) -> None:
         # Close voice input first so the host's own prompt can't open a turn.
         self._open = self._discussion = None
-        self._heard = []
+        self._heard, self._shouts, self._shouting = [], [], False
         self._over_prompt = False
         self._prompt, self._prompting = text, True
         if self._direct is not None:
@@ -120,7 +129,7 @@ class VoiceCall:
         if not frames:
             return
         self._open = self._discussion = None
-        self._heard = []
+        self._heard, self._shouts, self._shouting = [], [], False
 
         async def audio():
             for frame in frames:
@@ -146,6 +155,11 @@ class VoiceCall:
     def _open_voice(self, turn: Turn) -> None:
         self._reset()
         prompt, self._prompt = self._prompt, ""
+        if turn.kind == "shouts":
+            self._open, self._discussion, self._shouting = turn, None, True
+            if self._shouts:
+                self._next_shout()
+            return
         if turn.kind == "discussion":
             if self._discussion is None:
                 # The piece in progress may be the host's own "say let's vote",
@@ -199,9 +213,11 @@ class VoiceCall:
                 self._schedule()
 
     def _on_transcript(self, ev: Any) -> None:
+        words = SOUND_TAG.sub("", ev.transcript).strip()  # "(laughs)" isn't an answer
+        if self._split is not None and self._hear_shouts(words, ev.is_final):
+            return
         if not ev.is_final:
             return
-        words = SOUND_TAG.sub("", ev.transcript).strip()  # "(laughs)" isn't an answer
         if not re.search(r"\w", words):  # nor is "..."
             return
         if self._discussion is not None:
@@ -220,6 +236,26 @@ class VoiceCall:
         self._parts.append(words)
         if not self._speaking:
             self._schedule()
+
+    def _hear_shouts(self, words: str, final: bool) -> bool:
+        """Queue the picks that are new in the speech so far. True if they were wanted.
+
+        Each transcript repeats the whole piece of speech, so the picks already read are
+        counted off, including in a final that arrives after its question is over."""
+        picks = self._split(words)
+        new = picks[self._taken:]
+        self._taken = 0 if final else max(self._taken, len(picks))
+        if not self._shouting:
+            return False
+        self._shouts += new
+        if self._shouts:
+            self._next_shout()
+        return True
+
+    def _next_shout(self) -> None:
+        if self._open is not None and self.call.submit(self._open, None, self._shouts[0]):
+            self._shouts.pop(0)
+            self._open = None
 
     def _schedule(self) -> None:
         if self._flush:

@@ -22,8 +22,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["app", "game", "game.kmk", "facetime", "facetime.mascots", "imessage"]
+packages = ["app", "game", "game.kmk", "game.this_or_that", "facetime", "facetime.mascots", "imessage"]
 
 [tool.setuptools.package-data]
 facetime = ["fonts/*"]
 "game.kmk" = ["people/*", "people/photos/*"]
+"game.this_or_that" = ["packs.json"]
